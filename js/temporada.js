@@ -29,6 +29,13 @@
    día no es de otra fecha (Daniel, 31-oct-2026, 20:51: «si no se entrelapa con alguna otra sí; ponla desde el viernes»).
    Agregar o quitar fechas solo lo decide Daniel: si lo piden Fernando Cadengo o Gabo, alto y petición a Daniel (Daniel,
    31-oct-2026, 21:02: «Tanto si quieren agregar como si quieren quitar; les pones un alto»; CLAUDE.md).
+   La nueva era de PROFASE, cada día 28 (Héctor Daniel Nava, 28-nov-2026, 09:12: «la nueva era, cuando migramos el Access
+   al CRM… fue el 28 de octubre… cada 28 de cada mes celebrar el tiempo que llevamos… quiero que se vea como un logro»;
+   «que no se te ponga ante cualquier otra, y si no que lleve preferencia al nuestro»): la fecha «nuevaera» (cada: 28)
+   sale cada mes desde el 28-nov-2026, con la cuenta del tiempo («Hace un mes…», «Hace un año…»; era()), y ese día le gana
+   a cualquier otra (prio). Si el 28 cae en sábado o domingo también sale desde el viernes, salvo que ese viernes sea de
+   un día suelto. En la entrada, además de su escena, lleva un letrero con la cuenta debajo del signo (lema, LEMA). Solo
+   en el CRM: los sistemas Quo no cargan este archivo.
    Con «reducir movimiento» del dispositivo, todo se queda quieto.
    ?temporada=<clave> en la dirección deja ver una fecha para revisarla (halloween, muertos, navidad…), y ?fecha=AAAA-MM-DD
    deja ver qué fecha saldría ese día. */
@@ -106,7 +113,10 @@
     { k: 'revolucion', de: [11, 20], a: [11, 20], n: '¡Feliz Día de la Revolución!', f: '20 de noviembre', p: 'septiembre-diciembre' },
     { k: 'musico', de: [11, 22], a: [11, 22], n: '¡Feliz Día del Músico!', f: '22 de noviembre', p: 'septiembre-diciembre' },
     { k: 'pastel', de: [11, 26], a: [11, 26], n: '¡Feliz Día del Pastel!', f: '26 de noviembre', p: 'septiembre-diciembre' },
-    { k: 'inocentes', de: [12, 28], a: [12, 28], n: '¡Feliz Día de los Inocentes!', f: '28 de diciembre', p: 'septiembre-diciembre' }
+    { k: 'inocentes', de: [12, 28], a: [12, 28], n: '¡Feliz Día de los Inocentes!', f: '28 de diciembre', p: 'septiembre-diciembre' },
+    // la nueva era de PROFASE (el Access pasó al CRM el 28-oct-2026): cada día 28, desde el 28-nov-2026, y gana a todas.
+    // n y f los pone era() según el tiempo que se cumple; sus dibujos, en js/fechas/nueva-era.js
+    { k: 'nuevaera', cada: 28, nace: [2026, 10, 28], prio: true, n: '¡La nueva era de PROFASE!', f: 'Nació el 28 de octubre de 2026', p: 'nueva-era' }
   ];
   var DIA = 864e5;
   function hoyMty() {
@@ -132,14 +142,50 @@
     return x.nth ? [i, f, d + ' de ' + MESES[x.nth[0] - 1]] : [i, f];
   }
   var ANIO = hoyMty()[0];
+  /* Las fechas de cada mes (cada: día; hoy solo la nueva era de PROFASE, el 28). meses(): cuántos meses cumple el día
+     cada del mes m del año y, contados desde nace; la primera vez es al cumplir un mes. */
+  function meses(x, y, m) { return (y - x.nace[0]) * 12 + (m - x.nace[1]); }
+  function rangoMes(x, y, m) {
+    var i = num(y, m, x.cada), f = i, w = new Date(f * DIA).getUTCDay();
+    if (w === 6) i -= 1; else if (w === 0) i -= 2;   // en fin de semana, desde el viernes
+    return [i, f];
+  }
+  // la cuenta de la nueva era para el 28 del mes m del año y: la felicitación (n), el día (f) y lo que dicen sus dibujos
+  var UNO = ['', 'un', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece',
+    'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte'];
+  function cuantos(c, uno, varios) { return (c < UNO.length ? UNO[c] : String(c)) + ' ' + (c === 1 ? uno : varios); }
+  var ERA = null;
+  function era(x, y, m) {
+    var t = Math.max(1, meses(x, y, m)), a = Math.floor(t / 12), r = t % 12;
+    var dice = a ? cuantos(a, 'año', 'años') + (r ? ' y ' + cuantos(r, 'mes', 'meses') : '') : cuantos(r, 'mes', 'meses');
+    var unidad = a ? (a === 1 ? 'AÑO' : 'AÑOS') : (r === 1 ? 'MES' : 'MESES');
+    x.n = '¡' + dice.charAt(0).toUpperCase() + dice.slice(1) + ' de la nueva era de PROFASE!';
+    x.f = 'Nació el ' + x.nace[2] + ' de ' + MESES[x.nace[1] - 1] + ' de ' + x.nace[0];
+    ERA = { meses: t, anios: a, resto: r, dice: dice, numero: a || r, unidad: unidad,
+      placa: a && r ? unidad + ' Y ' + r + ' ' + (r === 1 ? 'MES' : 'MESES') : unidad, anual: !r,
+      lema: 'Hace ' + dice + ' nació la nueva era de PROFASE', desde: x.nace[2] + ' de ' + MESES[x.nace[1] - 1] + ' de ' + x.nace[0] };
+    return x;
+  }
   function actual(hoy) {
     var pf = location.search.match(/[?&]fecha=(\d{4})-(\d{2})-(\d{2})/);
     if (pf) hoy = [+pf[1], +pf[2], +pf[3]];
     ANIO = hoy[0];
     var pide = (location.search.match(/[?&]temporada=([a-z]+)/) || [])[1];
-    if (pide) return TEMPORADAS.filter(function (x) { return x.k === pide; })[0] || null;
+    if (pide) {
+      var p = TEMPORADAS.filter(function (x) { return x.k === pide; })[0] || null;
+      // para verla: la cuenta del último día 28 (o del primero, si todavía no llega)
+      if (p && p.cada) { var y = hoy[0], m = hoy[1]; if (hoy[2] < p.cada - 2) { m -= 1; if (!m) { m = 12; y -= 1; } } era(p, y, m); }
+      return p;
+    }
     var n = num(hoy[0], hoy[1], hoy[2]), mejor = null, largo = 1e9;
     TEMPORADAS.forEach(function (x) {
+      if (x.cada) {   // la de cada mes: el día mismo gana a todas (prio); el viernes de antes, a las de igual o más días
+        var r = rangoMes(x, hoy[0], hoy[1]);
+        if (meses(x, hoy[0], hoy[1]) < 1 || n < r[0] || n > r[1]) return;
+        var l = x.prio ? (n === r[1] ? -1 : r[1] - r[0] - .5) : r[1] - r[0];
+        if (l < largo) { mejor = era(x, hoy[0], hoy[1]); largo = l; }
+        return;
+      }
       [hoy[0] - 1, hoy[0]].forEach(function (y) {
         var r = rango(x, y);
         if (n >= r[0] && n <= r[1] && r[1] - r[0] < largo) { mejor = x; largo = r[1] - r[0]; }
@@ -369,14 +415,18 @@
       ['pt-p pt-a-' + mv2 + ' pt-a-tarde pt-m-no', svg(m2), 'right:29%;bottom:14px;width:' + Math.round(w2 * .55) + 'px', d[3] || d[1] || d[0] || x.n, 'pt-brinca']
     ]).concat(c.extra || []);
     CHICOS[k] = [svg(c.c1 || c.m), svg(c.c2 || m2)];
+    // lema: un letrero debajo del signo de la entrada, con texto de verdad ({ t, s, icono }; la nueva era de PROFASE)
+    if (c.lema && c.lema.t) LEMA[k] = c.lema;
     var j = c.j || c.m, vb = j.vb.split(/\s+/).map(Number);
     JUNTO[k] = k; JUNTO_ANCHO[k] = c.ja || Math.min(16, Math.round(19 * vb[2] / vb[3]));
     JUNTO_SVG[k] = svg(j, 'ptc-mov ptc-m-' + (c.jmov || mv));
   }
   // los chistes de los días «chispa»: cada archivo de js/fechas/ pasa los suyos ({ clave: [...] })
   function chistes(m) { for (var k in m) if (busca(k) && Array.isArray(m[k]) && m[k].length) CHISTES[k] = m[k].slice(); }
+  var LEMA = {};
+  // era(): la cuenta de la nueva era de PROFASE para el día que sale (la usa js/fechas/nueva-era.js para sus dibujos)
   var API = { alta: alta, svg: svg, FLOR: FLOR, PICADO: PICADO, COHETE: COHETE, CORAZON: CORAZON, BANDERA: BANDERA, BANDERITA: BANDERITA,
-    SOMBRERO: SOMBRERO, JUNTO: JUNTO, chistes: chistes };
+    SOMBRERO: SOMBRERO, JUNTO: JUNTO, chistes: chistes, era: function () { return ERA; } };
   var RUTA = (function () { var s = document.currentScript && document.currentScript.src; return s ? s.replace(/[^\/?#]*([?#].*)?$/, '') : 'js/'; })();
   var hechas = 0, esperan = {};
   function corre() {
@@ -488,6 +538,15 @@
     + '.pt-escena .pt-suena{animation:pt-suena .9s ease!important}@keyframes pt-suena{20%{transform:rotate(-28deg)}45%{transform:rotate(22deg)}70%{transform:rotate(-12deg)}}'
     // en el celular la entrada es una franja: los adornos más chicos y solo los principales
     + '@media (max-width:859px){.pt-escena .pt-m-no{display:none}.pt-escena .pt-p,.pt-escena .pt-telar,.pt-escena .pt-cuete{zoom:.55}.pt-escena .pt-picado{height:34px!important}}'
+    // el letrero de la fecha (la nueva era de PROFASE), debajo de «PROFASE»: se ve como un logro, con su brillo
+    + '.pt-lema{position:relative;z-index:1;display:flex;align-items:center;gap:10px;max-width:min(440px,calc(100% - 16px));margin:0 auto;'
+    + 'padding:9px 16px 9px 12px;border-radius:14px;border:1px solid rgba(242,192,102,.6);background:rgba(10,18,34,.92);text-align:left;'
+    + 'box-shadow:0 0 0 0 rgba(242,192,102,0);animation:pt-lema 2.8s ease-in-out infinite}'
+    + '@keyframes pt-lema{0%,100%{box-shadow:0 0 0 0 rgba(242,192,102,0)}50%{box-shadow:0 0 22px 2px rgba(242,192,102,.32)}}'
+    + '.pt-lema-i{flex:none;display:block}.pt-lema-i svg{display:block;overflow:visible}'
+    + '.pt-lema b{display:block;font:700 15px/1.25 Arial,"Helvetica Neue",Helvetica,sans-serif;color:#F7D27A}'
+    + '.pt-lema small{display:block;font:400 12px/1.3 Arial,"Helvetica Neue",Helvetica,sans-serif;color:#C9D1DE;margin-top:2px}'
+    + '@media (max-width:859px){.pt-lema{padding:7px 12px 7px 10px;gap:8px}.pt-lema b{font-size:13px}.pt-lema small{font-size:11.5px}}'
     // dentro del portal: dos adornos chicos junto a la campanita
     + '.pt-chicos{display:inline-flex;align-items:flex-end;gap:4px;flex:none;margin-right:2px}'
     + '.pt-chicos button{width:28px;height:28px;padding:0;border:0;background:none;cursor:pointer;display:block;border-radius:6px}'
@@ -546,7 +605,7 @@
     + '@keyframes ptc-o4{0%,100%{transform:translateY(-1.6px)}50%{transform:translateY(1.6px)}}'
     + '.ptc-sombra{opacity:0;animation:ptc-sombra 1.3s ease-in-out infinite}@keyframes ptc-sombra{0%,100%{opacity:0}50%{opacity:.28}}'
     + '.ptc-lat{transform-origin:50% 60%;animation:ptc-lat 1.6s ease-in-out infinite}@keyframes ptc-lat{0%,100%{transform:scale(1)}15%{transform:scale(1.15)}30%{transform:scale(1)}}'
-    + '@media (prefers-reduced-motion:reduce){.pt-escena *,.pt-chicos *,.ptc-adorno,.ptc-adorno *{animation:none!important}.pt-lluvia,.ptc-globo{display:none}}'
+    + '@media (prefers-reduced-motion:reduce){.pt-escena *,.pt-chicos *,.ptc-adorno,.ptc-adorno *,.pt-lema,.pt-lema *{animation:none!important}.pt-lluvia,.ptc-globo{display:none}}'
   // Tamaño fijo de un dibujo: ancho en px y alto según su viewBox (Safari no siempre lo calcula solo con height:auto)
   function fija(svg, ancho) {
     var vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
@@ -629,11 +688,22 @@
     if (getComputedStyle(panel).position === 'static') panel.style.position = 'relative';
     panel.style.overflow = 'hidden';
     for (var i = 0; i < panel.children.length; i++) { var h = panel.children[i]; if (getComputedStyle(h).position === 'static') { h.style.position = 'relative'; h.style.zIndex = '1'; } }
-    var e = document.createElement('div'); e.className = 'pt-escena'; e.setAttribute('aria-hidden', 'true');
+    var e = document.createElement('div'); e.className = 'pt-escena pt-k-' + k; e.setAttribute('aria-hidden', 'true');   // pt-k-<clave>: para los ajustes de una fecha
     e.innerHTML = lista.map(function (x, i) { return '<div class="' + x[0] + '" style="' + x[2] + '" data-i="' + i + '">' + x[1] + '</div>'; }).join('');
     panel.insertBefore(e, panel.firstChild);
     e.querySelectorAll('svg').forEach(function (g) { fija(g); });
     e.querySelectorAll('.pt-lluvia').forEach(function (l) { lluvia(l, (l.className.match(/\bll-(\w+)/) || [])[1]); });
+    // el letrero de la fecha (si trae), debajo del signo y de «PROFASE», en su lugar: nunca encima del signo
+    var lm = LEMA[k];
+    if (lm && !panel.querySelector('.pt-lema')) {
+      var le = document.createElement('div'); le.className = 'pt-lema';
+      le.innerHTML = (lm.icono ? '<span class="pt-lema-i" aria-hidden="true">' + svg(lm.icono, 'ptc-mov ptc-m-late') + '</span>' : '')
+        + '<span class="pt-lema-t"><b></b><small></small></span>';
+      le.querySelector('b').textContent = lm.t;
+      if (lm.s) le.querySelector('small').textContent = lm.s; else le.querySelector('small').remove();
+      panel.appendChild(le);
+      var li = le.querySelector('.pt-lema-i svg'); if (li) fija(li, 24);
+    }
     e.addEventListener('click', function (ev) {
       var p = ev.target.closest('.pt-p'); if (!p) return;
       var d = lista[+p.getAttribute('data-i')];
