@@ -88,7 +88,9 @@
    cada compañía (tbc_resumen_libre()) y, en la que paga las comisiones de la dirección, lo que queda libre después de restar
    la Comisión HDN por pagar y lo de SV por entregar. Esas dos restas se le piden a Comisiones de dirección con sus mismas
    funciones (cdir_pago_hdn y cdir_dev, que revisan quién las ve): son los mismos números de esa pantalla, ya cerrados (la
-   Comisión HDN a miles desde octubre de 2026, 470; lo de SV a cientos); aquí solo se restan. A un lado, lo que dice el Excel, para ver si coincide. Nada se guarda. */
+   Comisión HDN a miles desde octubre de 2026, 470; lo de SV a cientos); aquí solo se restan. A un lado, lo que dice el Excel, para ver si coincide. Nada se guarda.
+   568 (28-nov-2026): en la compañía que guarda la reserva, también se resta lo que hay en ella, por partes (la reserva laboral,
+   el 5 %, lo demás y las comisiones del equipo por pagar), con cdir_reserva_saldo (la de Comisiones de dirección). */
 :root{
   --bg:#F3F5F9; --surface:#FFFFFF; --surface-2:#EEF2F7; --ink:#132036; --muted:#5A6577; --line:#DCE2EB; --line-strong:#C4CDDA;
   --navy:#1F3864; --navy-ink:#FFFFFF; --navy-soft:#E6ECF6; --band-dim:#B9C7DE;
@@ -545,12 +547,19 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
   /* Lo que hay en el banco de cada compañía y lo que queda libre (17-nov-2026). Los saldos, de tbc_resumen_libre(); las dos
      restas, de Comisiones de dirección con sus mismas funciones: lo por pagar de la Comisión HDN de cada mes abierto (ya
      cerrado a cientos) y lo que toca entregar a SV (la pila «Por entregar a SV», también a cientos). Aquí solo se restan. */
-  var RL = null, RCOM = null, RSV = null, RFALLA = '';
+  var RL = null, RCOM = null, RSV = null, RFALLA = '', RRES = null, RRFALLA = '';
   function irA(k) { try { if (window.parent && window.parent !== window && window.parent.PORTAL_MENU) return window.parent.PORTAL_MENU.ir(k); } catch (e) { /* abierta sola */ } return false; }
   function mesTxt(p) { var x = String(p || '').split('-'); return x.length < 2 ? String(p || '') : MESES_L[+x[1] - 1] + ' ' + x[0]; }
   async function cargaRes() {
     RL = await rpc('tbc_resumen_libre') || {};
-    RCOM = null; RSV = null; RFALLA = '';
+    RCOM = null; RSV = null; RFALLA = ''; RRES = null; RRFALLA = '';
+    /* 568 (Héctor Daniel Nava, 28-nov-2026: «en Decomsa descuentes el ahorro o la reserva de los 30,000 pesos y lo que se debe de
+       comisiones… para nunca usar dinero de más»): en la compañía que guarda la reserva se resta lo que hay en ella, por partes
+       (la reserva laboral, el 5 %, lo demás y las comisiones del equipo por pagar). Lo da Comisiones de dirección con su
+       función (la que revisa quién la ve); aquí solo se resta. */
+    if ((RL.bancos || []).some(function (b) { return b.reserva; })) {
+      try { RRES = await rpc('cdir_reserva_saldo') || null; } catch (e) { RRES = null; RRFALLA = falla(e); }
+    }
     if (!(RL.bancos || []).some(function (b) { return b.restas; })) return;
     try {
       var anio = +String(RL.hoy || HOY).slice(0, 4), c = await rpc('cdir_pago_hdn', { p_anio: anio }) || {}, meses = (c.meses || []).slice();
@@ -566,11 +575,30 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
   // lo de una compañía: saldo, restas, libre y lo que dice el Excel
   function cuentaRes(b) {
     var saldo = b.saldo == null ? null : Number(b.saldo), con = !!b.restas && !!RCOM && !!RSV && saldo != null;
-    var com = con ? RCOM.monto : 0, sv = con ? RSV.monto : 0, libre = con ? Math.round((saldo - com - sv) * 100) / 100 : null;
+    // 568: la compañía que guarda la reserva
+    var res = !!b.reserva && !!RRES && saldo != null;
+    var lab = res ? Number(RRES.laboral) || 0 : 0, cin = res ? Number(RRES.cinco) || 0 : 0, otr = res ? Number(RRES.otros) || 0 : 0, ceq = res ? Number(RRES.comisiones) || 0 : 0;
+    var com = con ? RCOM.monto : 0, sv = con ? RSV.monto : 0;
+    var resta = com + sv + lab + cin + otr + ceq, libre = con || res ? Math.round((saldo - resta) * 100) / 100 : null;
     var xl = b.excel_libre == null ? null : Number(b.excel_libre);
-    return { saldo: saldo, con: con, com: com, sv: sv, libre: libre, xl: xl, dif: con && xl != null ? Math.round((libre - xl) * 100) / 100 : null,
+    return { saldo: saldo, con: con, res: res, com: com, sv: sv, lab: lab, cin: cin, otr: otr, ceq: ceq, resta: resta, libre: libre, xl: xl,
+             dif: (con || res) && xl != null ? Math.round((libre - xl) * 100) / 100 : null,
              xlResta: xl != null && saldo != null ? Math.round((saldo - xl) * 100) / 100 : null };
   }
+  // 568: los renglones de la reserva (en pantalla y en el Excel, los mismos)
+  function resRenglones(b) {
+    var R = RRES || {}, c = cuentaRes(b), L = [];
+    var mes = R.mes ? mesTxt(String(R.mes).slice(0, 7)).toLowerCase() : 'este mes';
+    L.push({ k: 'lab', l: 'Menos: Reserva laboral', d: 'Lo que hay guardado (la pone el sistema: ' + dinero(R.tope) + ' de la utilidad de cada mes o, si es menor, toda; con pérdida, nada).'
+      + (Number(R.mes_laboral) ? ' De ' + mes + ': ' + dinero(R.mes_laboral) + '.' : ''), v: c.lab });
+    L.push({ k: 'cin', l: 'Menos: Ahorro del ' + pctTxt(R.pct), d: 'El ' + pctTxt(R.pct) + ' de lo que queda después de la reserva laboral, mes por mes.'
+      + (Number(R.mes_cinco) ? ' De ' + mes + ': ' + dinero(R.mes_cinco) + '.' : ''), v: c.cin });
+    if (c.otr > 0.004) L.push({ k: 'otr', l: 'Menos: Otros de la reserva', d: 'Lo demás que se apartó en la reserva de Comisiones de dirección.', v: c.otr });
+    else if (c.otr < -0.004) L.push({ k: 'otr', l: 'Más: lo que ya se sacó de la reserva', d: 'Lo que se sacó de la reserva en Comisiones de dirección (capturado en negativo): ya no está apartado.', v: c.otr });
+    L.push({ k: 'ceq', l: 'Menos: Comisiones por pagar de ' + b.nombre, d: 'Lo que se le debe al equipo (Tesorería › Comisiones): lo calculado menos lo ya pagado, también lo que espera al SAT.', v: c.ceq });
+    return L;
+  }
+  function pctTxt(n) { return (Number(n || 0) * 100).toLocaleString('es-MX', { maximumFractionDigits: 2 }) + ' %'; }
   function pintaRes() {
     var B = (RL && RL.bancos) || [], k = '', h = '';
     if (!B.length) { $('k-res').innerHTML = ''; $('res-l').innerHTML = '<div class="vacio">Todavía no hay saldos.</div>'; return; }
@@ -578,6 +606,7 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
       var c = cuentaRes(b);
       k += '<div class="kpi"><div class="l">' + esc(b.nombre) + ' · en banco</div><div class="v">' + (c.saldo == null ? '—' : esc(dinero(c.saldo))) + '</div><div class="s">' + (b.fecha ? 'al ' + esc(fecha(b.fecha)) : 'sin saldo en el Excel') + '</div></div>';
       if (c.con) k += '<div class="kpi lib"><div class="l">' + esc(b.nombre) + ' · libre</div><div class="v' + (c.libre < 0 ? ' neg' : '') + '">' + esc(dinero(c.libre)) + '</div><div class="s">ya sin la Comisión HDN ni lo de SV</div></div>';
+      else if (c.res) k += '<div class="kpi lib"><div class="l">' + esc(b.nombre) + ' · libre</div><div class="v' + (c.libre < 0 ? ' neg' : '') + '">' + esc(dinero(c.libre)) + '</div><div class="s">ya sin la reserva ni las comisiones por pagar</div></div>';   // 568
     });
     $('k-res').innerHTML = k;
     B.forEach(function (b) {
@@ -597,15 +626,22 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
           + RSV.grupos.map(function (g) { return '<tr><td data-l="Cuándo toca" class="w">' + (g.pago ? 'Pago SV #' + esc(g.pago) + ' programado' + (g.paga_el ? ' para el ' + esc(fecha(g.paga_el)) : '') : (g.paga_el ? esc(fecha(g.paga_el)) : 'Sin fecha')) + (g.toca ? ' ' + chip('Ya toca', 'ojo') : '') + '</td><td data-l="Devoluciones">' + esc(g.n) + '</td><td data-l="Se le entrega" class="monto"><b>' + esc(dinero(g.a_pagar)) + '</b></td></tr>'; }).join('')
           + '</tbody></table></div><button class="lnk" type="button" data-ir="comisiones-direccion">Abrir Comisiones de dirección</button></details></td></tr>';
         h += '<tr class="tot"><td class="c">Libre</td><td class="monto' + (c.libre < 0 ? ' neg' : '') + '">' + esc(dinero(c.libre)) + '</td></tr>';
+      } else if (c.res) {
+        // 568: la reserva por partes y las comisiones del equipo por pagar
+        resRenglones(b).forEach(function (x) { h += '<tr><td class="c"><b>' + esc(x.l) + '</b><div class="mut">' + esc(x.d) + '</div></td><td class="monto">' + esc(dinero(-x.v)) + '</td></tr>'; });
+        h += '<tr class="sub"><td colspan="2"><button class="lnk" type="button" data-ir="comisiones-direccion">Abrir Comisiones de dirección</button></td></tr>';
+        h += '<tr class="tot"><td class="c">Libre</td><td class="monto' + (c.libre < 0 ? ' neg' : '') + '">' + esc(dinero(c.libre)) + '</td></tr>';
       }
       h += '</tbody></table></div>';
       var n = '';
+      if (b.reserva && !c.res && c.saldo != null) n += '<div class="msg ojo">' + esc(RRFALLA ? (window.PORTAL && PORTAL.falla ? PORTAL.falla({ message: RRFALLA }, 'No se pudo leer la reserva; se ve solo el saldo') : 'No se pudo leer la reserva; se ve solo el saldo.') : 'La reserva no se pudo leer; se ve solo el saldo. Qué hacer: vuelve a cargar la pantalla en un momento.') + '</div>';   // 568
       if (b.restas && !c.con && c.saldo != null) n += '<div class="msg ojo">' + (RFALLA ? esc(window.PORTAL && PORTAL.falla ? PORTAL.falla({ message: RFALLA }, 'No se pudieron leer las comisiones; se ve solo el saldo') : 'No se pudieron leer las comisiones; se ve solo el saldo.') : 'Las restas de las comisiones no se pudieron calcular; se ve solo el saldo. Qué hacer: vuelve a cargar la pantalla en un momento.') + '</div>';
-      if (c.con && c.xl != null) {
+      if ((c.con || c.res) && c.xl != null) {
         var igual = Math.abs(c.dif) < 1;
         n += '<div class="msg ' + (igual ? 'bien' : 'ojo') + '">En el Excel, el renglón «' + esc(b.excel_renglon || '') + '» dice <b>' + esc(dinero(c.xl)) + '</b>. '
-          + (igual ? 'Coincide con el CRM.' : 'El CRM da ' + esc(dinero(Math.abs(c.dif))) + (c.dif > 0 ? ' más' : ' menos') + ': el Excel resta ' + esc(dinero(c.xlResta)) + ' y el CRM, ' + esc(dinero(c.com + c.sv)) + ' (' + esc(dinero(c.com)) + ' de la Comisión HDN y ' + esc(dinero(c.sv)) + ' de SV).') + '</div>';
-      } else if (c.con) n += '<div class="mut">El Excel no trae su renglón de este saldo ya restado para ese día, así que no hay con qué compararlo.</div>';
+          + (igual ? 'Coincide con el CRM.' : 'El CRM da ' + esc(dinero(Math.abs(c.dif))) + (c.dif > 0 ? ' más' : ' menos') + ': el Excel resta ' + esc(dinero(c.xlResta)) + ' y el CRM, ' + esc(dinero(c.resta))
+            + (c.con ? ' (' + esc(dinero(c.com)) + ' de la Comisión HDN y ' + esc(dinero(c.sv)) + ' de SV).' : ' (la reserva y las comisiones por pagar).')) + '</div>';
+      } else if (c.con || c.res) n += '<div class="mut">El Excel no trae su renglón de este saldo ya restado para ese día, así que no hay con qué compararlo.</div>';
       if (c.con && RCOM.venir && Number(RCOM.venir.monto) > 0) n += '<div class="mut"><b>Por venir:</b> ' + esc(dinero(RCOM.venir.monto)) + ' de Comisión HDN de ' + (+RCOM.venir.facturas === 1 ? '1 factura' : esc(RCOM.venir.facturas) + ' facturas') + ' que el cliente todavía no paga. No se resta: ese dinero aún no está en el banco.</div>';
       h += (n ? '<div class="res-n">' + n + '</div>' : '') + '</div>';
     });
@@ -617,6 +653,12 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
     ((RL && RL.bancos) || []).forEach(function (b) {
       var c = cuentaRes(b);
       F.push([b.nombre, 'Saldo en banco', b.fecha ? 'Al ' + fecha(b.fecha) : '', c.saldo == null ? '' : c.saldo]);
+      if (c.res) {   // 568: la reserva por partes y las comisiones del equipo por pagar
+        resRenglones(b).forEach(function (x) { F.push([b.nombre, x.l, x.d, -x.v]); });
+        F.push([b.nombre, 'Libre', '', c.libre]);
+        if (c.xl != null) { F.push([b.nombre, 'En el Excel', b.excel_renglon || '', c.xl]); F.push([b.nombre, 'Diferencia (CRM menos Excel)', '', c.dif]); }
+        return;
+      }
       if (!c.con) return;
       F.push([b.nombre, 'Menos: Comisión HDN por pagar', 'Cada mes cerrado ' + (RCOM.meses.length && RCOM.meses.every(function (m) { return Number(m.cierre) === 1000; }) ? 'a miles' : 'a cientos'), -c.com]);
       RCOM.meses.forEach(function (m) { F.push([b.nombre, '   ' + mesTxt(m.periodo), m.en_curso ? 'Mes en curso' : 'Por pagar', -Number(m.por_pagar)]); });

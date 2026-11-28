@@ -961,7 +961,9 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var ru = (UTI_D.clave === perK() && UTI_D.d && UTI_D.d.resumen) || null;
     h += pila({ l: 'Utilidad ' + (T.b_utilidad || '') + ' · ' + mes, ir: 'uti', sub: 'res', ir_t: 'Ver el resultado',
       v: ru ? esc(dinero(ru.utilidad)) : '…',
-      d: ru ? ((ru.reparto || []).length ? (ru.reparto || []).map(function (x) { return esc(x.quien) + ' ' + esc(dinero(x.monto)); }).join(' · ') : (UTI_D.d.esquema === 'desde' ? 'Después de la reserva' : '')) : '' });
+      // 568: antes de guardar y lo que se guardó (reserva laboral y 5 %), luego el reparto
+      d: ru ? (UTI_D.d.esquema === 'desde' && ru.utilidad_antes != null ? 'Antes de guardar ' + esc(dinero(ru.utilidad_antes)) + ' · se guardó ' + esc(dinero(ru.guardado)) + ((ru.reparto || []).length ? ' · ' : '') : '')
+        + ((ru.reparto || []).length ? (ru.reparto || []).map(function (x) { return esc(x.quien) + ' ' + esc(dinero(x.monto)); }).join(' · ') : (UTI_D.d.esquema === 'desde' && ru.utilidad_antes == null ? 'Después de la reserva' : '')) : '' });
     // 3b. 559: la utilidad de Quo
     var rq = (UTI_Q.clave === perK() && UTI_Q.d && UTI_Q.d.resumen) || null;
     h += pila({ l: 'Utilidad QUO · ' + mes, ir: 'utq', sub: 'res', ir_t: 'Ver el resultado',
@@ -1157,7 +1159,9 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       d: 'Pagado ' + esc(dinero(Number(hd.pagado) + Number(hd.sin_fecha || 0))) + ' · por pagar ' + esc(dinero(hd.por_pagar))
         + (d.en_curso ? ' · ' + esc(cur) + ' va en ' + esc(dinero(hd.en_curso)) : '') + (Number(hd.excel) ? ' · en tu Excel ' + esc(dinero(hd.excel)) : '') });
     h += pilaT({ attr: 'data-at="emp"', on: ACU.tab === 'emp', l: 'Utilidad ' + LD + ' · ' + y, v: dineroH(de.utilidad), ir: 'Ver por empresa',
-      d: 'Ingresos ' + esc(dinero(de.ingresos)) + ' · gastos ' + esc(dinero(de.total_gastos)) + ' · reserva ' + esc(dinero(de.reserva)) });
+      // 568: antes de guardar y lo que se guardó (reserva laboral y 5 %)
+      d: de.utilidad_antes != null ? 'Antes de guardar ' + esc(dinero(de.utilidad_antes)) + ' · se guardó ' + esc(dinero(de.guardado)) + ' (reserva laboral y 5 %)'
+        : 'Ingresos ' + esc(dinero(de.ingresos)) + ' · gastos ' + esc(dinero(de.total_gastos)) + ' · reserva ' + esc(dinero(de.reserva)) });
     h += pilaT({ attr: 'data-at="emp"', on: ACU.tab === 'emp', l: 'Utilidad QUO · ' + y, v: dineroH(q.utilidad), ir: 'Ver por empresa',
       d: 'Cobró ' + esc(dinero(q.ingresos)) + ' sin IVA · gastos ' + esc(dinero(q.total_gastos)) });
     h += pilaT({ attr: 'data-at="mes"', on: ACU.tab === 'mes', l: 'Mes por mes · ' + y, v: esc(plural((d.meses || []).length, 'mes', 'meses')), ir: 'Ver mes por mes',
@@ -1178,10 +1182,17 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
         ['Gastos extraordinarios', de.ext, q.ext, j.ext, ''],
         ['De ahí, los costos de sistemas de Quo (automático)', null, q.ext_auto, null, 'sub'],
         ['Reembolsos a la dirección', de.reembolsos, q.reembolsos, j.reembolsos, ''],
-        ['Total de gastos', de.total_gastos, q.total_gastos, j.total_gastos, 'tg'],
-        ['Reserva', de.reserva, null, j.reserva, ''],
-        ['= Utilidad del año', de.utilidad, q.utilidad, j.utilidad, 'utl']
+        ['Total de gastos', de.total_gastos, q.total_gastos, j.total_gastos, 'tg']
       ];
+      if (de.utilidad_antes != null) {
+        // 568: la reserva por partes (Quo no lleva reserva: lo de las dos es lo de DECOMSA)
+        R.push(['Comisiones del equipo (se apartan para pagarlas)', de.res_comisiones, null, de.res_comisiones, '']);
+        if (Math.abs(Number(de.res_otros) || 0) > 0.004) R.push(['Otros movimientos de la reserva', de.res_otros, null, de.res_otros, '']);
+        R.push(['= Utilidad antes de guardar', de.utilidad_antes, q.utilidad, null, 'tg']);
+        R.push(['Reserva laboral (la pone el sistema)', de.res_laboral, null, de.res_laboral, '']);
+        R.push(['Ahorro del 5 % (lo pone el sistema)', de.res_cinco, null, de.res_cinco, '']);
+      } else R.push(['Reserva', de.reserva, null, j.reserva, '']);
+      R.push(['= Utilidad del año', de.utilidad, q.utilidad, j.utilidad, 'utl']);
       bd.innerHTML = R.map(function (r) {
         return '<tr' + (r[4] ? ' class="' + r[4] + '"' : '') + '><td data-l="" class="w">' + esc(r[0]) + '</td>' + celda(r[1], LD) + celda(r[2], 'QUO') + celda(r[3], 'Las dos') + '</tr>';
       }).join('');
@@ -1244,12 +1255,12 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       $('h-acu').textContent = 'Mes por mes';
       $('acu-sub').textContent = 'Pica un mes para ver su Resumen';
       var tit = '<tr class="tit"><th scope="col">Mes</th><th scope="col" class="monto">' + esc(T.l_comision || 'Comisión HDN') + '</th><th scope="col">Pago</th>'
-        + '<th scope="col" class="monto">Ingresos ' + esc(LD) + '</th><th scope="col" class="monto">Utilidad ' + esc(LD) + '</th>'
+        + '<th scope="col" class="monto">Ingresos ' + esc(LD) + '</th><th scope="col" class="monto">Se guardó ' + esc(LD) + '</th><th scope="col" class="monto">Utilidad ' + esc(LD) + '</th>'
         + '<th scope="col" class="monto">Cobró QUO</th><th scope="col" class="monto">Utilidad QUO</th><th scope="col" class="monto">Utilidad de las dos</th></tr>';
       var sumas = function () {
         return '<td data-l="" class="w">Total ' + esc(y) + '</td>' + celda(hd.cerrada, T.l_comision || 'Comisión HDN')
           + '<td data-l="Pago">' + esc(Number(hd.por_pagar) ? 'Por pagar ' + dinero(hd.por_pagar) : 'Al corriente') + '</td>'
-          + celda(de.ingresos, 'Ingresos ' + LD) + celda(de.utilidad, 'Utilidad ' + LD) + celda(q.ingresos, 'Cobró QUO') + celda(q.utilidad, 'Utilidad QUO')
+          + celda(de.ingresos, 'Ingresos ' + LD) + celda(de.guardado, 'Se guardó ' + LD) + celda(de.utilidad, 'Utilidad ' + LD) + celda(q.ingresos, 'Cobró QUO') + celda(q.utilidad, 'Utilidad QUO')
           + celda(t.juntas.utilidad, 'Utilidad de las dos');
       };
       hd1.innerHTML = tit + '<tr class="sumas">' + sumas() + '</tr>';
@@ -1259,12 +1270,12 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
           + '<td data-l="" class="w"><b>' + esc(nm) + '</b>' + (m.en_curso ? '<small>Va en curso</small>' : '') + '</td>'
           + celda(m.hdn.cerrada, T.l_comision || 'Comisión HDN')
           + '<td data-l="Pago"><span class="chip ' + esc(e[1]) + '">' + esc(e[0]) + '</span></td>'
-          + celda(m.decomsa.ingresos, 'Ingresos ' + LD) + celdaU(m.decomsa, 'Utilidad ' + LD, entMes(d, m.mes, 'decomsa'))
+          + celda(m.decomsa.ingresos, 'Ingresos ' + LD) + celda(m.decomsa.guardado, 'Se guardó ' + LD) + celdaU(m.decomsa, 'Utilidad ' + LD, entMes(d, m.mes, 'decomsa'))
           + celda(m.quo.ingresos, 'Cobró QUO') + celdaU(m.quo, 'Utilidad QUO', entMes(d, m.mes, 'quo'))
           + celda((m.juntas || {}).utilidad, 'Utilidad de las dos') + '</tr>';
       }).join('');
       ft.innerHTML = '<tr class="utl">' + sumas() + '</tr>';
-      nota = 'Las sumas del año van arriba y abajo. Cada renglón es lo que dice ese mes en su pestaña. «No se repartió»: ese mes trajo pérdida y no se repartió nada. «Cubrió la pérdida de antes»: lo que se ganó ese mes primero cubrió la pérdida de los meses de antes del año, y eso no se repartió.'
+      nota = 'Las sumas del año van arriba y abajo. Cada renglón es lo que dice ese mes en su pestaña. «Se guardó»: la reserva laboral y el ahorro del 5 % que puso el sistema ese mes (con pérdida, nada). «No se repartió»: ese mes trajo pérdida y no se repartió nada. «Cubrió la pérdida de antes»: lo que se ganó ese mes primero cubrió la pérdida de los meses de antes del año, y eso no se repartió.'
         + (d.entregas ? ' «Entregado» o «Por entregar»: si ya se le entregó a cada quien su parte del reparto de ese mes (se marca en la pestaña Utilidad de cada mes).' : '');
     }
     $('acu-nota').textContent = nota;
@@ -1844,7 +1855,10 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
          : au.origen === 'crm' ? 'Desde noviembre de 2026 salen solos de Tesorería › Comisiones: «calculadas», lo del equipo por los pagos de clientes del mes; «pagadas», lo que se le pagó al equipo en el mes'
            + (au.copiado ? ' (último cálculo: ' + PROFASE_FECHA.fechaHora(au.copiado) + ')' : '') + '. Los meses de antes son los que dejó el Access.'
            + (au.cierra ? (au.abierto ? ' Lo automático de este mes se sigue poniendo al día hasta el ' + fecha(au.cierra) + '; después queda fijo y lo que cambie entra solo como «Ajuste» en el mes abierto.'
-                                      : ' Lo automático de este mes quedó fijo el ' + fecha(au.cierra) + ' (su reparto ya no se mueve); lo que cambió después entra solo como «Ajuste» en el mes abierto.') : '') : '');
+                                      : ' Lo automático de este mes quedó fijo el ' + fecha(au.cierra) + ' (su reparto ya no se mueve); lo que cambió después entra solo como «Ajuste» en el mes abierto.') : '') : '')
+      // 568: la reserva laboral y el 5 % también los pone el sistema (desde abril de 2026); lo que se saca de la reserva sí se captura
+      + (((d.reserva || {}).regla || {}).aplica ? ' La reserva laboral (' + dinero(d.reserva.regla.tope) + ' de la utilidad del mes o, si es menor, toda) y el ahorro del ' + pct(d.reserva.regla.pct)
+          + ' de lo que queda también los pone el sistema; con pérdida no se guarda nada. Lo que se saque de la reserva (un finiquito, por ejemplo) sí se captura, en negativo.' : '');
     pintaResultado(d, mes);
   }
   // el resultado del mes (con lo de cada pestaña de abajo)
@@ -1875,7 +1889,22 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     $('ruti-sub').textContent = mes + ' · ' + (d.esquema === 'desde' ? 'esquema con reserva (desde ' + fecha(d.corte) + ')' : 'esquema hasta ' + fecha(d.corte));
     h += fila('Ingresos del mes', r.ingresos) + '<span class="t">Gastos</span>' + fila('Nómina', r.nomina) + fila('Gastos del personal', r.personal) + fila('Gastos extraordinarios', r.ext);
     if (r.reembolsos != null) h += fila('Reembolsos a la dirección', r.reembolsos);   // 288: lo que se le pagó a la dirección en el mes
-    if (d.esquema === 'desde') h += fila('Total de gastos', r.total_gastos, true) + fila('Subtotal', r.subtotal, true) + '<span class="t">Reserva</span>' + fila('Total a reservar', r.a_reservar) + fila('Utilidad después de la reserva', r.utilidad, true);
+    if (d.esquema === 'desde' && r.utilidad_antes != null) {
+      /* 568 (28-nov-2026): la reserva por partes. Héctor Daniel Nava: «Sigo sin entender cómo tengo pérdida si tengo dinero
+         guardado»; la reserva laboral ($30,000 o, si la utilidad es menor, toda) y el 5 % de lo que queda los pone el sistema
+         desde abril de 2026, y las comisiones del equipo se apartan una sola vez. Todo lo calcula la base: aquí solo se escribe. */
+      var rg = (d.reserva || {}).regla || {}, ua = Number(r.utilidad_antes) || 0;
+      h += fila('Total de gastos', r.total_gastos, true) + fila('Subtotal', r.subtotal, true)
+        + '<span class="t">Lo que se aparta</span>' + fila('Comisiones del equipo', r.res_comisiones)
+        + '<span class="nt">' + esc('Lo que se le debe al equipo por lo que se cobró en el mes (sale solo de Tesorería › Comisiones); se cuenta una sola vez, aquí.') + '</span>';
+      if (Math.abs(Number(r.res_otros) || 0) > 0.004) h += fila('Otros movimientos de la reserva', r.res_otros);
+      h += fila('Utilidad antes de guardar', r.utilidad_antes, true) + '<span class="t">Lo que se guarda</span>'
+        + fila('Reserva laboral', r.res_laboral) + fila('Ahorro del 5 %', r.res_cinco);
+      if (rg.aplica) h += '<span class="nt">' + esc(ua > 0.004
+          ? 'Los pone el sistema: la reserva laboral es de ' + dinero(rg.tope) + ' (si la utilidad es menor, toda la utilidad) y luego el ' + pct(rg.pct) + ' de lo que queda.'
+          : 'Con pérdida no se guarda nada: la reserva laboral y el ' + pct(rg.pct) + ' salen en cero.') + '</span>';
+      h += fila('Total a reservar', r.a_reservar) + fila('Utilidad después de la reserva', r.utilidad, true);
+    } else if (d.esquema === 'desde') h += fila('Total de gastos', r.total_gastos, true) + fila('Subtotal', r.subtotal, true) + '<span class="t">Reserva</span>' + fila('Total a reservar', r.a_reservar) + fila('Utilidad después de la reserva', r.utilidad, true);
     else h += '<span class="t">Reserva</span>' + fila('Reserva', r.reserva) + fila('Utilidad', r.utilidad, true);
     $('r-uti').innerHTML = h;
     repAcum(r.reparto && r.reparto.length ? r.reparto_acum : null);   // 566
@@ -3203,10 +3232,16 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
         ['Gastos extraordinarios', v(de.ext), v(q.ext), v(j.ext)],
         ['   De ahí, los costos de sistemas de Quo (automático)', '', v(q.ext_auto), ''],
         ['Reembolsos a la dirección', v(de.reembolsos), v(q.reembolsos), v(j.reembolsos)],
-        ['Total de gastos', v(de.total_gastos), v(q.total_gastos), v(j.total_gastos)],
-        ['Reserva', v(de.reserva), 'Sin reserva', v(j.reserva)],
+        ['Total de gastos', v(de.total_gastos), v(q.total_gastos), v(j.total_gastos)]
+      ].concat(de.utilidad_antes != null ? [   // 568: la reserva por partes, como en la pantalla (Quo no lleva reserva)
+        ['Comisiones del equipo (se apartan para pagarlas)', v(de.res_comisiones), 'Sin reserva', v(de.res_comisiones)]]
+        .concat(Math.abs(Number(de.res_otros) || 0) > 0.004 ? [['Otros movimientos de la reserva', v(de.res_otros), 'Sin reserva', v(de.res_otros)]] : [])
+        .concat([['Utilidad antes de guardar', v(de.utilidad_antes), v(q.utilidad), ''],
+                 ['Reserva laboral (la pone el sistema)', v(de.res_laboral), 'Sin reserva', v(de.res_laboral)],
+                 ['Ahorro del 5 % (lo pone el sistema)', v(de.res_cinco), 'Sin reserva', v(de.res_cinco)]])
+        : [['Reserva', v(de.reserva), 'Sin reserva', v(j.reserva)]]).concat([
         ['Utilidad del año', v(de.utilidad), v(q.utilidad), v(j.utilidad)]
-      ], [52, 18, 18, 18], [2, 3, 4]);
+      ]), [52, 18, 18, 18], [2, 3, 4]);
       var H = [['Pagos con comisión', v(hd.comisiones)], ['Reembolsos', v(hd.reembolsos)], ['Deducciones', v(hd.deducciones)],
                ['La comisión del año, exacta', v(hd.exacta)], ['La comisión del año, cerrada mes por mes (' + (acuCierres(d.meses) || 'como se paga') + ')', v(hd.cerrada)],
                ['Pagado en el CRM', v(hd.pagado)]];
@@ -3215,16 +3250,16 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       H.push(['Por pagar', v(hd.por_pagar)]);
       if (d.en_curso) H.push([MESES_L[(d.meses || []).length - 1] + ', el mes en curso, va en', v(hd.en_curso)]);
       hoja(LC, ['Concepto', 'Monto'], H, [56, 18], [2]);
-      var tot = ['Total ' + y, v(hd.cerrada), Number(hd.por_pagar) ? 'Por pagar ' + dinero(hd.por_pagar) : 'Al corriente', v(de.ingresos), v(de.total_gastos), v(de.reserva), v(de.utilidad), v(q.ingresos), v(q.total_gastos), v(q.utilidad), v(j.utilidad)];
+      var tot = ['Total ' + y, v(hd.cerrada), Number(hd.por_pagar) ? 'Por pagar ' + dinero(hd.por_pagar) : 'Al corriente', v(de.ingresos), v(de.total_gastos), v(de.reserva), v(de.guardado), v(de.utilidad), v(q.ingresos), v(q.total_gastos), v(q.utilidad), v(j.utilidad)];
       // 564: si ya se entregó el reparto de cada mes (dos columnas al final, solo si la base lo trae)
       var ce = !!d.entregas, et = function (m, k) { var x = entMes(d, m, k); return x ? x.t : ''; };
-      hoja('Mes por mes', ['Mes', LC, 'Pago', 'Ingresos ' + LD, 'Gastos ' + LD, 'Reserva ' + LD, 'Utilidad ' + LD, 'Cobró QUO', 'Gastos QUO', 'Utilidad QUO', 'Utilidad de las dos']
+      hoja('Mes por mes', ['Mes', LC, 'Pago', 'Ingresos ' + LD, 'Gastos ' + LD, 'Reserva ' + LD, 'Se guardó ' + LD + ' (laboral y 5 %)', 'Utilidad ' + LD, 'Cobró QUO', 'Gastos QUO', 'Utilidad QUO', 'Utilidad de las dos']
           .concat(ce ? ['Reparto ' + LD, 'Reparto QUO'] : []),
         (d.meses || []).map(function (m) {
           return [MESES_L[m.mes - 1] + (m.en_curso ? ' (en curso)' : ''), v(m.hdn.cerrada), estP({ estado: m.hdn.estado, en_curso: m.en_curso })[0],
-            v(m.decomsa.ingresos), v(m.decomsa.total_gastos), v(m.decomsa.reserva), v(m.decomsa.utilidad), v(m.quo.ingresos), v(m.quo.total_gastos), v(m.quo.utilidad),
+            v(m.decomsa.ingresos), v(m.decomsa.total_gastos), v(m.decomsa.reserva), v(m.decomsa.guardado), v(m.decomsa.utilidad), v(m.quo.ingresos), v(m.quo.total_gastos), v(m.quo.utilidad),
             v((m.juntas || {}).utilidad)].concat(ce ? [et(m.mes, 'decomsa'), et(m.mes, 'quo')] : []);
-        }), [16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 18].concat(ce ? [20, 20] : []), [2, 4, 5, 6, 7, 8, 9, 10, 11], tot.concat(ce ? ['', ''] : []), tot.concat(ce ? ['', ''] : []));
+        }), [16, 16, 16, 16, 16, 16, 18, 16, 16, 16, 16, 18].concat(ce ? [20, 20] : []), [2, 4, 5, 6, 7, 8, 9, 10, 11, 12], tot.concat(ce ? ['', ''] : []), tot.concat(ce ? ['', ''] : []));
       var RD = (t.reparto || {}).decomsa || [], RQ = (t.reparto || {}).quo || [], qn = [];
       RD.concat(RQ).forEach(function (x) { if (qn.indexOf(x.quien) < 0) qn.push(x.quien); });
       if (qn.length) {
@@ -3311,7 +3346,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     if (k === 'nomina') excel(b, 'Gastos de nomina' + Q + ' ' + per + ' PROFASE', 'Gastos de nómina', lin, ['Día', 'Persona', 'Nómina', 'Carga laboral', 'Total'], L.map(function (x) { return [x.dia, x.empleado || '', x.nomina, x.carga, x.total]; }), [3, 4, 5], [7, 40, 15, 15, 15], [['Suma del periodo', '', '', '', suma]]);
     else if (k === 'personal') excel(b, 'Gastos del personal' + Q + ' ' + per + ' PROFASE', 'Gastos del personal', lin, ['Día', 'Persona', 'Gasto', 'Monto'], L.map(function (x) { return [x.dia, x.empleado || '', x.concepto || '', x.monto]; }), [4], [7, 40, 30, 15], [['Suma del periodo', '', '', suma]]);
     else if (k === 'ext') excel(b, 'Gastos extraordinarios ' + per + ' PROFASE', 'Gastos extraordinarios', lin, ['Día', 'Gasto', 'Monto'], L.map(function (x) { return [x.dia, x.concepto || '', x.monto]; }), [3], [7, 44, 15], [['Suma del periodo', '', suma]]);
-    else { var rs = d.reserva || {}; excel(b, 'Reserva ' + per + ' PROFASE', 'Reserva', lin.concat(['Saldo inicial ' + dinero(rs.saldo_inicial) + ' · Saldo final ' + dinero(rs.saldo_final)]), ['Día', 'Descripción', 'Automático', 'Monto'], L.map(function (x) { return [x.dia, x.descripcion || '', x.automatico ? 'Sí' : 'No', x.monto]; }), [4], [7, 44, 12, 15], [['Movimientos del periodo', '', '', rs.movimientos]]); }
+    else { var rs = d.reserva || {}; excel(b, 'Reserva ' + per + ' PROFASE', 'Reserva', lin.concat(['Saldo inicial ' + dinero(rs.saldo_inicial) + ' · Saldo final ' + dinero(rs.saldo_final)]), ['Día', 'Descripción', 'Automático', 'Monto'], L.map(function (x) { return [x.dia, x.descripcion || '', x.virtual ? 'Lo pone el sistema' : x.automatico ? 'Sí' : 'No', x.monto]; }), [4], [7, 44, 18, 15], [['Movimientos del periodo', '', '', rs.movimientos]]); }
   }
   function excelRUti(b) {
     var d = UTI.d || {}, r = d.resumen || {}, per = mesTxt(PER.anio, PER.mes);
@@ -3328,7 +3363,12 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     }
     var F = [['Ingresos del mes', r.ingresos], ['Nómina', r.nomina], ['Gastos del personal', r.personal], ['Gastos extraordinarios', r.ext]];
     if (r.reembolsos != null) F.push(['Reembolsos a la dirección', r.reembolsos]);   // 288
-    if (d.esquema === 'desde') F = F.concat([['Total de gastos', r.total_gastos], ['Subtotal', r.subtotal], ['Total a reservar', r.a_reservar], ['Utilidad después de la reserva', r.utilidad]]);
+    if (d.esquema === 'desde' && r.utilidad_antes != null) {   // 568: la reserva por partes, como en la pantalla
+      F = F.concat([['Total de gastos', r.total_gastos], ['Subtotal', r.subtotal], ['Comisiones del equipo (se apartan)', r.res_comisiones]]);
+      if (Math.abs(Number(r.res_otros) || 0) > 0.004) F.push(['Otros movimientos de la reserva', r.res_otros]);
+      F = F.concat([['Utilidad antes de guardar', r.utilidad_antes], ['Reserva laboral (la pone el sistema)', r.res_laboral], ['Ahorro del 5 % (lo pone el sistema)', r.res_cinco],
+                    ['Total a reservar', r.a_reservar], ['Utilidad después de la reserva', r.utilidad]]);
+    } else if (d.esquema === 'desde') F = F.concat([['Total de gastos', r.total_gastos], ['Subtotal', r.subtotal], ['Total a reservar', r.a_reservar], ['Utilidad después de la reserva', r.utilidad]]);
     else F = F.concat([['Reserva', r.reserva], ['Utilidad', r.utilidad]]);
     (r.reparto || []).forEach(function (x) { F.push([x.quien, x.monto]); });
     excel(b, 'Resultado del mes ' + per + ' PROFASE', 'Resultado del mes', [(T.t_utilidad || ''), 'Periodo: ' + per, $('ruti-sub').textContent], ['Concepto', 'Monto'], F, [2], [36, 18]);
