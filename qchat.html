@@ -168,6 +168,14 @@ button,select,input,textarea{font:inherit;color:inherit}
 .tabs button{border:0;background:none;padding:10px 14px;font-weight:700;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap}
 .tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
 #qch-bar,#efi-bar{margin:0 0 12px}
+/* el periodo de Conversaciones: ‹ mes año › como en Comisiones de dirección, «Este mes» y «Todas las fechas» (28-nov-2026) */
+.qper{display:inline-flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0}
+.qper .flecha{width:38px;min-height:38px;padding:0;justify-content:center;font-size:18px;line-height:1}
+.qper select{font-weight:700}
+.qper.todas select{opacity:.55}
+.tabla .fec{white-space:nowrap;font-variant-numeric:tabular-nums}
+.tabla .fec .d{font-weight:700}
+.tabla .fec .h{display:block}
 .caja{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0;margin:0 0 16px}
 .caja>header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--navy-soft)}
 .caja h2{font-size:18px;font-weight:750;overflow-wrap:anywhere}
@@ -191,6 +199,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   .tabla td.der{text-align:left}
   .tabla td[data-e]::before{content:attr(data-e) " · ";color:var(--muted);font-size:12px;font-weight:600}
   .tabla .ult{max-width:none}
+  .tabla .fec .h{display:inline;margin-left:6px}
 }
 /* Eficiencia */
 .dos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:0 16px}
@@ -445,12 +454,17 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     <div id="p-conv" role="tabpanel" aria-labelledby="tab-conv">
       <div id="qch-bar" hidden>
         <input type="search" id="f-q" placeholder="Busca cliente, cuenta, tema o lo que escribió" aria-label="Buscar">
-        <select id="f-dias" aria-label="Periodo">
-          <option value="7">Abiertas y las de 7 días</option>
-          <option value="30" selected>Abiertas y las de 30 días</option>
-          <option value="90">Abiertas y las de 90 días</option>
-          <option value="365">Abiertas y las de un año</option>
-        </select>
+        <!-- El periodo (Héctor Daniel Nava, 28-nov-2026, 14:27, con la captura de la barra de Comisiones de dirección: «agrega un
+             visor de "todas las fechas" y/o el poder ver este mes el que sigue, el pasado»): el mes con ‹ › y sus dos listas, como
+             en Comisiones de dirección, «Este mes» para regresar y «Todas las fechas». Antes, «Abiertas y las de 30 días». -->
+        <span class="qper" id="f-per" role="group" aria-label="Periodo">
+          <button class="btn flecha" type="button" id="f-ant" aria-label="Mes anterior">‹</button>
+          <select id="f-mes" aria-label="Mes"></select>
+          <select id="f-anio" aria-label="Año"></select>
+          <button class="btn flecha" type="button" id="f-sig" aria-label="Mes siguiente">›</button>
+          <button class="btn" type="button" id="f-hoy" hidden>Este mes</button>
+          <button class="btn" type="button" id="f-todas" aria-pressed="false">Todas las fechas</button>
+        </span>
         <button class="btn" type="button" data-excel id="x-lista">Excel</button>
         <button class="btn" type="button" id="b-como">Cómo funciona</button>
         <button class="btn" type="button" id="b-rap" hidden>Respuestas rápidas</button>
@@ -464,7 +478,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       <section class="caja" id="caja-lista">
         <header><h2 id="t-lista">Conversaciones</h2><span class="mut" id="t-cuenta"></span></header>
         <div class="desliza"><table class="tabla" id="tabla">
-          <thead><tr><th>Cliente</th><th>Sistema</th><th>Cómo va</th><th>Lo último</th><th class="der">Espera</th><th>Atiende</th></tr></thead>
+          <thead><tr><th>Fecha</th><th>Cliente</th><th>Sistema</th><th>Cómo va</th><th>Lo último</th><th class="der">Espera</th><th>Atiende</th></tr></thead>
           <tbody id="lista"></tbody>
         </table></div>
         <div class="vacio" id="lista-vacia" hidden></div>
@@ -586,6 +600,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
   var YO = null, CONSULTA = false, DATOS = null, MET = null, Q = '', SIS = '', EST = '', AG = '', VISTA = '', PAG = null, BAR = null, EBAR = null;
   var LISTA = [], COLA = [], ABIERTO = null, CV = null, SALAS = [], TAB = 'conv', VISTO = {}, ULT_CLI = {}, PRIMERA = true;
+  // El periodo de Conversaciones (28-nov-2026): el mes que se ve (al abrir, este mes) o «Todas las fechas»
+  var PER = { anio: 0, mes: 0, todas: false, hoy: true };
   var TK = null, TKL = [], TKV = '', TQ = '', TPAG = null, TKBAR = null, TKA = null, TKCOLA = [], AUTO = {}, AVLL = {};
   var REC = {}, RUTAS = {}, SIN_REC = {};   // «Llevarlo de la mano»: la ruta escogida de cada conversación, las rutas de cada guía
   var IMGS = {}, IMGC = {}, DESC = {}, SUGT = null;   // las capturas (solo en la memoria de la página), el borrador descartado
@@ -690,9 +706,62 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     ['sin', 'Sin resolver', function (c) { return c.estado === 'cerrada' && (c.resuelta === false || c.calificacion === 0); }, 'ambar']
   ];
   function vista(k) { return VISTAS.filter(function (v) { return v[0] === k; })[0]; }
-  function baseLista() {
+
+  /* ---------- el periodo: ‹ mes año ›, «Este mes» y «Todas las fechas» (Héctor Daniel Nava, 28-nov-2026, 14:27) ----------
+     La fecha de cada conversación es el día en que empezó (creada), en Monterrey. Qué se ve:
+     - Este mes: las que empezaron este mes y, además, las que siguen abiertas (en la fila, en atención o con la asistente),
+       aunque hayan empezado antes: es el trabajo de hoy (lo mismo que hacía «Abiertas y las de 30 días»).
+     - Otro mes (el pasado, el que sigue o cualquiera): solo las que empezaron en ese mes.
+     - Todas las fechas: todas.
+     A Quo se le pide desde el día 1 del mes escogido hasta hoy (su lista llega hasta 400 días atrás y 600 conversaciones). */
+  var MESES_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  var ANIO_1 = 2026, DIAS_MAX = 400, TOPE_QUO = 600;   // lo más que trae la lista de Quo (qs_qchat_lista de 95_qs_qchat.sql)
+  var INICIO = Date.UTC(2026, 10, 1, 6);              // Q Chat empezó en noviembre de 2026 (1-nov, 00:00 de Monterrey)
+  var DIA_DE = {};
+  function diaDe(s) { if (!s) return ''; var d = DIA_DE[s]; if (d === undefined) { try { d = window.PROFASE_HORA.dia(s); } catch (e) { d = String(s).slice(0, 10); } DIA_DE[s] = d; } return d; }
+  function hoyPer() { var h = hoyMty(); return { anio: +h.slice(0, 4), mes: +h.slice(5, 7) }; }
+  function esEsteMes() { var h = hoyPer(); return !PER.todas && PER.anio === h.anio && PER.mes === h.mes; }
+  function claveMes(a, m) { return a + '-' + String(m).padStart(2, '0'); }
+  function perTxt() { return PER.todas ? 'Todas las fechas' : MESES_L[PER.mes - 1] + ' ' + PER.anio; }
+  // los días que se le piden a Quo: del día 1 del mes escogido (00:00 de Monterrey, que siempre es UTC-6) a hoy; con «Todas
+  // las fechas», desde que empezó Q Chat
+  function diasNecesarios() {
+    var desde = PER.todas ? INICIO : Math.max(INICIO, Date.UTC(PER.anio, PER.mes - 1, 1, 6));
+    return Math.max(1, Math.ceil((Date.now() - desde) / 864e5) + 1);
+  }
+  function diasPedir() { return Math.min(DIAS_MAX, diasNecesarios()); }
+  function enPeriodo(c) {
+    if (PER.todas) return true;
+    if (c.estado !== 'cerrada' && esEsteMes()) return true;
+    return diaDe(c.creada).slice(0, 7) === claveMes(PER.anio, PER.mes);
+  }
+  function pintaPer() {
+    var h = hoyPer(), A = [], a;
+    for (a = Math.max(h.anio, PER.anio) + (h.mes === 12 ? 1 : 0); a >= Math.min(ANIO_1, PER.anio); a--) A.push(a);
+    var sa = $('f-anio'), sm = $('f-mes');
+    if (sa.getAttribute('data-a') !== A.join(',')) { sa.innerHTML = A.map(function (x) { return '<option value="' + x + '">' + x + '</option>'; }).join(''); sa.setAttribute('data-a', A.join(',')); }
+    if (!sm.options.length) sm.innerHTML = MESES_L.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + '</option>'; }).join('');
+    sa.value = String(PER.anio); sm.value = String(PER.mes);
+    $('f-per').classList.toggle('todas', PER.todas);
+    $('f-todas').setAttribute('aria-pressed', PER.todas ? 'true' : 'false');
+    $('f-hoy').hidden = esEsteMes();
+  }
+  function cambiaPer(a, m, todas) {
+    if (m < 1) { m = 12; a--; } else if (m > 12) { m = 1; a++; }
+    if (a < ANIO_1) { a = ANIO_1; m = 1; }
+    var h = hoyPer();
+    PER = { anio: a, mes: m, todas: !!todas, hoy: !todas && a === h.anio && m === h.mes };   // hoy: sigue al mes de hoy
+    pintaPer();
+    if (PAG) PAG.inicio();
+    // si lo que ya llegó de Quo alcanza (un mes más reciente), solo se vuelve a pintar; si no, se le pide desde ese mes
+    if (diasPedir() > ((DATOS && DATOS.dias) || 0)) carga().catch(function (e) { error(falla(e)); });
+    else pinta();
+  }
+
+  function baseLista(sinPer) {
     var q = norm(Q).split(/\s+/).filter(Boolean);
     return conversaciones().filter(function (c) {
+      if (!sinPer && !enPeriodo(c)) return false;
       if (SIS && c.sistema !== SIS) return false;
       if (EST && c.estado !== EST) return false;
       if (AG && (AG === '-ia' ? c.agente : c.agente !== AG)) return false;
@@ -707,7 +776,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   function barra() {
     if (BAR || !window.PROFASE_PILAS) return;
     var d = window.PROFASE_FILTROS && window.PROFASE_FILTROS.deSelect;
-    BAR = PROFASE_PILAS.barra($('qch-bar'), { caja: true, buscar: $('f-q'), periodo: [$('f-dias')],
+    BAR = PROFASE_PILAS.barra($('qch-bar'), { caja: true, buscar: $('f-q'), periodo: [$('f-per')],
       filtros: d ? { grupos: [{ t: 'Q CHAT', campos: [d($('f-sis'), { t: 'SISTEMA' }), d($('f-est'), { t: 'CÓMO VA' }), d($('f-ag'), { t: 'ATENDIÓ' })] }],
         limpiar: function () { ['f-sis', 'f-est', 'f-ag'].forEach(function (i) { var x = $(i); if (x.value) { x.value = ''; x.dispatchEvent(new Event('change', { bubbles: true })); } }); },
         resultados: function () { return 'Ver ' + F0.format(LISTA.length) + (LISTA.length === 1 ? ' conversación' : ' conversaciones'); } } : null,
@@ -721,7 +790,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   }
   function pintaKpis() {
     if (!window.PROFASE_PILAS) return;
-    var b = baseLista(), fila = b.filter(vista('fila')[2]).length;
+    // la fila es la de hoy, se vea el mes que se vea: «Tomar el siguiente de la fila» siempre dice cuántos esperan
+    var b = baseLista(), fila = baseLista(true).filter(vista('fila')[2]).length;
     var libre = puede() && DATOS && DATOS.yo && DATOS.yo.disponible;
     PROFASE_PILAS.pinta($('kpis'), {
       titulo: 'Tu trabajo · Q Chat',
@@ -756,14 +826,22 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   }
   function yoAvisos() { return !!(YO && DATOS && (DATOS.agentes || []).some(function (a) { return a.usuario === YO.usuario && a.con_avisos; })); }
   function pinta() {
+    // si la pantalla se queda abierta al cambiar de mes y estaba en «este mes», pasa sola al mes nuevo
+    if (PER.hoy) { var hp = hoyPer(); if (PER.anio !== hp.anio || PER.mes !== hp.mes) { PER.anio = hp.anio; PER.mes = hp.mes; pintaPer(); } }
     LISTA = filtradas();
     var v = vista(VISTA);
     $('t-lista').textContent = v ? v[1] : 'Conversaciones';
-    $('t-cuenta').textContent = F0.format(LISTA.length) + (LISTA.length === 1 ? ' conversación' : ' conversaciones');
+    // cuántas y de qué periodo; si Quo no alcanza a traer todo (más de 600 o de más de 400 días atrás), se dice
+    $('t-cuenta').textContent = F0.format(LISTA.length) + (LISTA.length === 1 ? ' conversación' : ' conversaciones') + ' · '
+      + (PER.todas ? 'todas las fechas' : perTxt().toLowerCase() + (esEsteMes() ? ' y las abiertas' : ''))
+      + (conversaciones().length >= TOPE_QUO ? ' · las ' + F0.format(TOPE_QUO) + ' más recientes' : diasNecesarios() > DIAS_MAX ? ' · de los últimos ' + F0.format(DIAS_MAX) + ' días' : '');
     var pag = PAG ? PAG.corta(LISTA) : LISTA;
     $('lista').innerHTML = pag.map(function (c) {
       var esp = c.estado === 'fila' ? dur(c.espera_seg) : c.espera_seg != null ? dur(c.espera_seg) : '—';
       return '<tr class="fila' + (ABIERTO === c.id ? ' sel' : '') + '" tabindex="0" data-id="' + c.id + '">'
+        // la fecha en que empezó (dd/mm/aaaa y su hora, en Monterrey); se ordena por día y hora
+        + '<td data-e="Fecha" class="fec" data-orden="' + esc(diaDe(c.creada) + ' ' + hora(c.creada)) + '">'
+        + (c.creada ? '<span class="d">' + esc(window.PROFASE_FECHA.dia(c.creada)) + '</span><span class="h mut">' + esc(hora(c.creada)) + '</span>' : '<span class="mut">—</span>') + '</td>'
         + '<td data-e="Cliente"><div class="cli">' + esc(c.cliente || c.usuario || 'Cliente') + '</div><div class="mut">' + esc(c.cuenta || '') + (c.tema ? ' · ' + esc(c.tema) : '') + '</div></td>'
         + '<td data-e="Sistema">' + chipSis(c.sistema) + '</td>'
         + '<td data-e="Cómo va">' + comoVa(c) + '</td>'
@@ -772,7 +850,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
         + '<td data-e="Atiende">' + quien(c) + '</td></tr>';
     }).join('');
     $('lista-vacia').hidden = !!LISTA.length;
-    $('lista-vacia').textContent = conversaciones().length ? 'Nada con esos filtros.' : 'Todavía no hay conversaciones en este periodo.';
+    $('lista-vacia').textContent = conversaciones().some(enPeriodo) ? 'Nada con esos filtros.'
+      : PER.todas ? 'Todavía no hay conversaciones.' : 'No hay conversaciones de ' + perTxt().toLowerCase() + '. Cambia el mes con ‹ › o pica «Todas las fechas».';
     pintaKpis(); pintaYo();
   }
 
@@ -780,7 +859,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   // pre (15-nov-2026, revisión nocturna): la lista que ya se pidió al abrir, al mismo tiempo que qchat_estado
   async function carga(pre) {
     // la firma: si nada cambió, Quo no vuelve a armar la lista (solo dice «sin cambio»)
-    var f = { dias: Number($('f-dias').value) || 30 };
+    var f = { dias: diasPedir() };
     if (DATOS && DATOS.firma && DATOS.dias === f.dias) f.firma = DATOS.firma;
     // las llamadas de quien entró se piden al mismo tiempo que la lista (antes, después de ella): la misma respuesta
     var pSalas = rpc('qchat_salas_mias').then(function (x) { return x || []; }, function () { return []; });
@@ -885,7 +964,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     catch (e) { error(falla(e)); }
   }
   async function disponible(si) {
-    try { DATOS = await qc('disponible', { si: si, f: { dias: Number($('f-dias').value) || 30 } }); YO = DATOS.agente || YO; try { localStorage.setItem('profase-qch-disp', si ? '1' : '0'); } catch (e) {} pinta(); avisa(si ? 'Listo: cuando llegue alguien a la fila (o ya hay), te toca a ti.' : 'Ya no te tocan conversaciones nuevas. Las que tienes siguen contigo.'); }
+    try { DATOS = await qc('disponible', { si: si, f: { dias: diasPedir() } }); YO = DATOS.agente || YO; try { localStorage.setItem('profase-qch-disp', si ? '1' : '0'); } catch (e) {} pinta(); avisa(si ? 'Listo: cuando llegue alguien a la fila (o ya hay), te toca a ti.' : 'Ya no te tocan conversaciones nuevas. Las que tienes siguen contigo.'); }
     catch (e) { error(falla(e)); }
   }
 
@@ -2034,12 +2113,13 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     try {
       var L = PROFASE_ORDEN.lista('tabla', LISTA), titulo = 'Q Chat · conversaciones';   // en el orden de la tabla (js/ordenar.js)
       var MK = window.PROFASE_MARCA, EX = await MK.excelJS(), wb = MK.libro(EX, titulo), ws = wb.addWorksheet('Conversaciones');
-      var head = ['Cliente', 'Cuenta', 'Sistema', 'Cómo va', 'Tema', 'Empezó', 'Espera en la fila (min)', 'Atendió', 'Resolvió', 'Se resolvió', 'Le sirvió', 'Llamada'];
-      ws.columns = [28, 26, 16, 18, 26, 18, 14, 22, 16, 12, 12, 12].map(function (x) { return { width: x }; });
-      var f0 = MK.encabezado(wb, ws, head.length, { titulo: titulo, lineas: [L.length + (L.length === 1 ? ' conversación' : ' conversaciones') + (Q ? ' · búsqueda: ' + Q : ''), 'Exportado el ' + fechaHora(new Date().toISOString())] });
+      // la fecha en que empezó, primero, como en la tabla (28-nov-2026)
+      var head = ['Fecha', 'Cliente', 'Cuenta', 'Sistema', 'Cómo va', 'Tema', 'Espera en la fila (min)', 'Atendió', 'Resolvió', 'Se resolvió', 'Le sirvió', 'Llamada'];
+      ws.columns = [18, 28, 26, 16, 18, 26, 14, 22, 16, 12, 12, 12].map(function (x) { return { width: x }; });
+      var f0 = MK.encabezado(wb, ws, head.length, { titulo: titulo, lineas: [L.length + (L.length === 1 ? ' conversación' : ' conversaciones') + ' · ' + (PER.todas ? 'todas las fechas' : perTxt().toLowerCase() + (esEsteMes() ? ' y las abiertas' : '')) + (Q ? ' · búsqueda: ' + Q : ''), 'Exportado el ' + fechaHora(new Date().toISOString())] });
       ws.getRow(f0).values = head; MK.cabecera(ws, f0, 1, head.length);
       L.forEach(function (c, i) {
-        ws.getRow(f0 + 1 + i).values = [c.cliente || c.usuario || '', c.cuenta || '', SIS_TXT[c.sistema] || c.sistema, EST_TXT[c.estado] || c.estado, c.tema || '', fechaHora(c.creada),
+        ws.getRow(f0 + 1 + i).values = [fechaHora(c.creada), c.cliente || c.usuario || '', c.cuenta || '', SIS_TXT[c.sistema] || c.sistema, EST_TXT[c.estado] || c.estado, c.tema || '',
           c.espera_seg != null ? Math.round(c.espera_seg / 60) : '', c.agente_nombre || (c.resuelto_por === 'ia' ? 'La asistente' : ''),
           c.resuelto_por === 'ia' ? 'La asistente' : c.resuelto_por === 'llamada' ? 'Con llamada' : c.resuelto_por ? 'Una persona' : '',
           c.resuelta === true ? 'Sí' : c.resuelta === false ? 'No' : '', c.calificacion === 1 ? 'Sí' : c.calificacion === 0 ? 'No' : '', c.llamada ? 'Sí' : ''];
@@ -2128,7 +2208,13 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   $('b-como').onclick = como;
   $('b-rap').onclick = function () { if (sup()) editaRapidas(); };
   $('f-q').addEventListener('input', function () { Q = this.value; if (PAG) PAG.inicio(); pinta(); });
-  $('f-dias').onchange = function () { if (PAG) PAG.inicio(); carga().catch(function (e) { error(falla(e)); }); };
+  // el periodo: ‹ › pasan de mes, las listas escogen mes y año, «Este mes» regresa y «Todas las fechas» quita el mes
+  $('f-ant').onclick = function () { cambiaPer(PER.anio, PER.mes - 1); };
+  $('f-sig').onclick = function () { cambiaPer(PER.anio, PER.mes + 1); };
+  $('f-mes').onchange = function () { cambiaPer(PER.anio, +this.value); };
+  $('f-anio').onchange = function () { cambiaPer(+this.value, PER.mes); };
+  $('f-hoy').onclick = function () { var h = hoyPer(); cambiaPer(h.anio, h.mes); };
+  $('f-todas').onclick = function () { if (PER.todas) { var h = hoyPer(); cambiaPer(h.anio, h.mes); } else cambiaPer(PER.anio, PER.mes, true); };
   $('f-sis').onchange = function () { SIS = this.value; if (PAG) PAG.inicio(); pinta(); };
   $('f-est').onchange = function () { EST = this.value; if (PAG) PAG.inicio(); pinta(); };
   $('f-ag').onchange = function () { AG = this.value; if (PAG) PAG.inicio(); pinta(); };
@@ -2159,7 +2245,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       if (window.top === window.self) $('logo').hidden = false;
       // la lista de Quo se pide al mismo tiempo que el papel de quien entró (15-nov-2026; antes, una tras otra): si no le
       // toca, la función de Quo tampoco le da nada y se dice lo mismo de siempre
-      var preLista = qc('lista', { f: { dias: Number($('f-dias').value) || 30 } });
+      var h0 = hoyPer(); PER = { anio: h0.anio, mes: h0.mes, todas: false, hoy: true }; pintaPer();   // al abrir, este mes
+      var preLista = qc('lista', { f: { dias: diasPedir() } });
       preLista.catch(function () {});
       // 16-nov-2026: abierta desde «Tickets a desarrollo» (la opción del menú que se pidió), sus tickets también de una vez
       try {
