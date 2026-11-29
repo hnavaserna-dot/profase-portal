@@ -317,9 +317,29 @@
   };
   (function guardaPestanas() {
     if (!CV_OK) return;
+    /* Escondida, con el mismo ancho que tiene a la vista (revisión nocturna del 29-nov-2026): fija fuera de la vista con
+       width:100% medía lo de la ventana y no lo de su lugar; si algo de la página la mide escondida (eso la obliga a
+       acomodarse), se acomodaba a ese otro ancho y, al volver, el navegador tenía que acomodar toda su tabla otra vez (en la
+       prueba, con 4,000 renglones: 80 a 100 ms al volver, contra 3 ms con el ancho de su lugar). Aquí se guarda el ancho que
+       tiene a la vista (ResizeObserver: lo lee después de acomodar, sin obligar a nada) y, al esconderla, se le pone ese
+       mismo ancho (solo a ella: el ancho no se hereda, así sus renglones no cambian de estilo); al volver se le quita. Si la
+       ventana cambió de tamaño mientras estaba escondida, al volver se acomoda al ancho nuevo, como siempre. */
+    var ancho = window.ResizeObserver ? new ResizeObserver(function (es) {
+      for (var i = 0; i < es.length; i++) {
+        var e = es[i], s = e.target; if (s.hidden) continue;
+        try {
+          var bb = e.borderBoxSize && e.borderBoxSize[0], cb = e.contentBoxSize && e.contentBoxSize[0];
+          var w = getComputedStyle(s).boxSizing === 'border-box' ? (bb ? bb.inlineSize : 0) : (cb ? cb.inlineSize : e.contentRect.width);
+          if (w > 0) s.__pfAncho = w;
+        } catch (er) {}
+      }
+    }) : null;
     var aria = function (s) {
-      if (s.hidden) { if (s.getAttribute('aria-hidden') !== 'true') s.setAttribute('aria-hidden', 'true'); }
-      else {
+      if (s.hidden) {
+        if (s.getAttribute('aria-hidden') !== 'true') s.setAttribute('aria-hidden', 'true');
+        if (s.__pfAncho && s.hasAttribute('data-guarda-ya')) { s.style.setProperty('width', s.__pfAncho + 'px', 'important'); s.__pfAnchoPuesto = true; }
+      } else {
+        if (s.__pfAnchoPuesto) { s.style.removeProperty('width'); s.__pfAnchoPuesto = false; }
         if (s.getAttribute('aria-hidden') === 'true') s.removeAttribute('aria-hidden');
         if (!s.hasAttribute('data-guarda-ya')) s.setAttribute('data-guarda-ya', '');   // ya se vio: desde aquí guarda lo acomodado
       }
@@ -330,6 +350,7 @@
       for (var i = 0; i < l.length; i++) {
         var s = l[i]; if (s.__pfGuarda) continue; s.__pfGuarda = true;
         aria(s); if (mo) mo.observe(s, { attributes: true, attributeFilter: ['hidden'] });
+        if (ancho) ancho.observe(s);
       }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', busca); else busca();
