@@ -962,6 +962,23 @@ tr.total-row td{border-top:1px solid var(--line);font-weight:700;color:var(--ink
 #cqu-tb td b,#cqs-tb td b{color:var(--ink)}
 .cqa-fila{display:flex;align-items:flex-start;gap:8px;padding:6px 2px;font-size:.68rem;line-height:1.45;color:var(--ink);cursor:pointer}
 .cqa-fila input{margin-top:2px;flex:0 0 auto}
+/* ---------- Cobros por confirmar (575, 29-nov-2026): lo que paga cada cuenta que vino de Gold ---------- */
+#cqg-root{min-width:0}
+#cqg-t .cqg-tot th{background:var(--surface-2);font-size:.6rem;font-weight:700;color:var(--ink);text-transform:none;letter-spacing:0}
+#cqg-t .cqg-tot th.cq-mu{font-weight:500;color:var(--tenue)}
+#cqg-t tr.cqg-toca td:first-child{box-shadow:inset 3px 0 0 var(--naranja)}
+table.cq-t.cqg-kv{min-width:0!important;width:100%;table-layout:fixed}
+.cqg-kv th,.cqg-kv td{white-space:normal!important;overflow-wrap:anywhere;vertical-align:top}
+.cqg-kv th{width:36%;text-align:left;font-weight:600;color:var(--muted);text-transform:none!important;letter-spacing:0!important}
+@media (max-width:560px){.cqg-kv th{width:40%}}
+.cqg-per{display:inline-flex;max-width:100%}
+.cqg-menos{margin:10px 0;padding:10px 12px;border-radius:10px;background:var(--bad-bg);border:1px solid var(--bad-bd);color:var(--bad);font-size:.66rem;line-height:1.5}
+.cqg-dijo{font-size:.7rem;line-height:1.55;color:var(--ink);margin:0 0 10px}
+.cqg-prop{margin:0 0 10px}
+.cqg-listo b{display:block;font-size:.85rem;margin:0 0 6px;color:var(--ink)}
+.cqg-listo p{margin:0 0 12px;font-size:.7rem;line-height:1.5;color:var(--ink)}
+.cqg-forma .cq-acc{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 0}
+.cqg-forma .cq-acc .cq-mu{flex:1 1 200px}
 .cqa-lista{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin:0 0 10px;min-width:0}
 .cqa-seg{display:flex;flex-wrap:wrap;gap:6px 16px;margin:4px 0 8px;font-size:.68rem;color:var(--ink)}
 .cqa-seg label{display:flex;align-items:center;gap:6px;cursor:pointer}
@@ -1553,6 +1570,7 @@ function sinAdmin(){ return puedeAdmin===false; }
    arriba, y Panel, Padrón y grupos y Cotizaciones desde «Más ▾» de Clientes Quo (salen arriba mientras se ven). */
 const MODULOS=[
   {id:'cq',       label:'Clientes Quo'},
+  {id:'cqg',      label:'Cobros por confirmar'},   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
   {id:'panel',    label:'Panel', mas:true},
   {id:'clientes', label:'Padrón y grupos', mas:true},
   {id:'pagos',    label:'Pagos y vigencia'},
@@ -6578,18 +6596,413 @@ async function cqaSExcel(b){
 }
 
 // al llegar lo de Quo: los botones de «Más ▾» que dependen de quién eres y, si se está viendo, la gente o las solicitudes
+/* =========================================================
+   COBROS POR CONFIRMAR (575, 29-nov-2026; Héctor Daniel Nava, 27-nov-2026, 15:00 a 15:49, «regla muy importante»: la regla
+   que manda es la 24 de lo propio de quocontabilita-crm). Lo que paga cada cuenta que vino de Quo Gold: Fernando Cadengo dice
+   cuánto y lo confirma; Héctor Daniel Nava lo reconfirma (o se lo regresa con su porqué); nunca menos que en Gold sin su «sí»;
+   en su misma fecha de Gold, cada año; si llega el día sin las dos respuestas, se cobra lo de Gold. Héctor Nava Ramos lo ve
+   (solo consulta); nadie más. Todo vive en la base de Quo (por la función «quo-clientes»): aquí solo
+   se enseña y se manda lo que cada quien decide; el CRM no guarda nada. UX PROFASE y «Todo a la mano»: la barra (buscador,
+   FILTROS, Más ▾ y Excel), las pilas en el orden del trabajo, los totales arriba (y abajo), la lista por páginas y, al picar
+   un renglón, su ficha con lo de Gold, lo que dijo Fernando, lo decidido y, a quien le toca, su forma en la misma ventanita.
+   ========================================================= */
+const CQG={ d:null, err:'', prom:null, pila:'', q:'', f:{plazo:[], gold:[], quien:[]}, ui:null, fx:null, pg:null, rev:null, pide:null, visto:false };
+let CQG_LISTA=[], CQGV=null;
+const CQG_FORMAS={conf:false, reconf:false};   // las formas de quien contesta: «Confirmar» (Fernando) y «Reconfirmar» (Héctor Daniel)
+function cqGold(){ const y=(CQG.d&&CQG.d.yo)||(CQ.d&&CQ.d.yo)||{}; const g=['ve','confirma','reconfirma'].indexOf(y.gold)>=0?y.gold:null; return g&&soloLectura()?'ve':g; }
+window.__cqGold=function(){ return cqGold(); };   // para el «?» de la pantalla (guia_tab.js) y su recorrido
+const CQG_PER={mensual:'cada mes', anual:'cada año'};
+const CQG_PILAS=[
+  {k:'toca',   t:'Te toca',          d:'Lo que espera tu respuesta: Fernando Cadengo dice cuánto; Héctor Daniel Nava lo reconfirma.', tono:'naranja', toca:true, f:function(c){ return cqgTeToca(c); }},
+  {k:'oblig',  t:'Obligatorias',     d:'A 2 días o menos de su cobro y Fernando Cadengo todavía no dice cuánto: si llega el día así, se cobra lo de Gold.', tono:'rojo', f:function(c){ return c.estado==='por_confirmar' && c.obligatoria; }},
+  {k:'reconf', t:'Por reconfirmar',  d:'Fernando Cadengo ya dijo cuánto; falta que Héctor Daniel Nava lo reconfirme.', tono:'ambar', f:function(c){ return c.estado==='por_reconfirmar'; }},
+  {k:'sinpag', t:'Sin quién pague',  d:'Nadie que la administre ha entrado a Quo Contabilita: darle acceso antes de su fecha.', tono:'violeta', f:function(c){ return c.estado!=='listo' && c.sin_pagador; }},
+  {k:'listos', t:'Decididos',        d:'Ya reconfirmados o cobrados con lo de Gold, de los últimos 60 días.', tono:'verde', f:function(c){ return c.estado==='listo'; }}];
+function cqgTeToca(c){ const g=cqGold(); return (g==='confirma' && c.estado==='por_confirmar') || (g==='reconfirma' && c.estado==='por_reconfirmar'); }
+function cqgIva(){ const n=Number(CQG.d&&CQG.d.iva); return isFinite(n)&&n>=0&&n<1?n:0.16; }
+function cqgNum(v){ const n=Number(v); return v==null||v===''||!isFinite(n)?null:n; }
+function cqgNums(c){ const m=Array.isArray(c.maestras)?c.maestras.filter(function(x){ return x!=null && x!==''; }):[];
+  return (m.length?'Gold '+m.join(', '):'Gold sin número')+' · Quo '+c.cuenta_id; }
+function cqgDias(c){ const d=Number(c.dias); return !isFinite(d)?'':d<0?'ya pasó':d===0?'hoy':d===1?'mañana':'en '+d+' días'; }
+function cqgPer(p){ return CQG_PER[p]||'sin plazo'; }
+function cqgFuente(g){ return g&&g.fuente==='pagos'?'su último pago en Gold':'su lista de Gold con su descuento'; }
+function cqgCupones(g){ const l=g&&g.pagado&&Array.isArray(g.pagado.cupones)?g.pagado.cupones.filter(Boolean):[]; return l.join(', '); }
+function cqgEst(c){
+  if(c.estado==='por_confirmar') return c.obligatoria?['Obligatoria: falta Fernando','bad']:['Falta que Fernando diga cuánto','warn'];
+  if(c.estado==='por_reconfirmar') return [c.propuesto&&c.propuesto.menos?'Por reconfirmar · menos que en Gold':'Por reconfirmar','warn'];
+  return c.final&&c.final.fuente==='gold'?['Se cobra lo de Gold','neutral']:['Reconfirmado','ok'];
+}
+function cqgStripe(c){
+  if(c.estado!=='listo') return '';
+  if(c.aplicado) return c.tarjeta?'Ya quedó en su plan y en Stripe':'Ya quedó en su plan; Stripe lo cobra cuando el cliente deje su tarjeta';
+  return c.aplicado_falla?'Todavía no queda en su plan (se vuelve a intentar solo): '+c.aplicado_falla:'Se pasa a su plan en unos minutos (lo hace solo)';
+}
+function cqgArma(d){
+  const l=Array.isArray(d.cobros)?d.cobros:[];
+  l.forEach(function(c){
+    c.gold=c.gold||{}; c.vencida=!!c.vencida; c.obligatoria=!!c.obligatoria;
+    c.busca=cqNorm([c.cuenta, cqgNums(c), c.estado_txt, c.le_toca, c.propuesto&&c.propuesto.nota].join(' '));
+  });
+  return d;
+}
+function cqgCarga(forzar){
+  if(CQG.d && !forzar) return Promise.resolve(CQG.d);
+  if(CQG.prom && !forzar) return CQG.prom;
+  const pr=CQG.prom=cqaPide({accion:'gold_lista'}).then(function(d){ CQG.d=cqgArma(d); CQG.err=''; return CQG.d; })
+    .catch(function(e){ CQG.err=cqaFalla(e, 'traer los cobros por confirmar'); throw e; })
+    .finally(function(){ if(CQG.prom===pr) CQG.prom=null; });
+  return pr;
+}
+// la ventana obligatoria de Fernando Cadengo (qgo_tab.js) se quita cuando abre esta pantalla (576: quo_gold_oblig_abri)
+function cqgVisto(){
+  if(CQG.visto || cqGold()!=='confirma') return;
+  CQG.visto=true;
+  try{ const P=window.PORTAL; if(P&&P.sb) P.sb.rpc('quo_gold_oblig_abri').then(function(){}, function(){}); }catch(e){}   // una vez por visita; si falla, la ventana vuelve a salir y se reintenta
+}
+function cqgBase(){
+  const d=CQG.d; if(!d) return [];
+  const q=cqNorm(CQG.q).split(/\s+/).filter(Boolean), f=CQG.f;
+  return d.cobros.filter(function(c){
+    if(q.length && !q.every(function(w){ return c.busca.indexOf(w)>=0; })) return false;
+    if(f.plazo.length && f.plazo.indexOf(c.gold.periodo||'')<0) return false;
+    if(f.gold.length && f.gold.indexOf(c.vencida?'vencida':'fecha')<0) return false;
+    if(f.quien.length && f.quien.indexOf(c.estado)<0) return false;
+    return true; });
+}
+function cqgVis(){
+  const b=cqgBase(), pl=CQG_PILAS.find(function(z){ return z.k===CQG.pila; });
+  const l=pl?b.filter(pl.f):b.filter(function(c){ return c.estado!=='listo'; });
+  return l.sort(function(x, y){ return (x.estado==='listo'?1:0)-(y.estado==='listo'?1:0) || (cqgTeToca(y)?1:0)-(cqgTeToca(x)?1:0)
+    || String(x.fecha||'').localeCompare(String(y.fecha||'')) || x.id-y.id; });
+}
+function cqgVista(v){
+  if(!v.querySelector('#cqg-root')){
+    if(CQG.fx){ try{ CQG.fx.destruye(); }catch(e){} CQG.fx=null; }
+    v.innerHTML='<div id="cqg-root"><div id="cqg-barra"></div><div id="cqg-aviso" class="cq-aviso" role="status" hidden></div><div id="cqg-pilas"></div>'
+      +'<section class="card cq-card" id="cqg-card"><div class="card-head"><h2 id="cqg-tit">Cobros por confirmar</h2><span id="cqg-n" class="hint"></span></div>'
+      +'<div class="tablescroll"><table class="cq-t" id="cqg-t"><thead><tr><th>Cuenta</th><th>Su cobro</th><th class="r">En Gold</th><th class="r">Dijo Fernando</th><th class="r">Decidido</th><th>Cómo está</th></tr>'
+      +'<tr class="sumas cqg-tot" id="cqg-tot1"></tr></thead><tbody id="cqg-tb"></tbody><tfoot><tr class="sumas cqg-tot" id="cqg-tot2"></tr></tfoot></table></div><nav class="pgn" id="cqg-pg"></nav></section></div>';
+    cqgBarra();
+  }
+  if(!CQG.d && !CQG.prom && cqGold()) cqgCarga().then(cqgPinta, cqgPinta);
+  if(!CQ.d && !CQ.cargando) cqCarga();
+  cqgPinta();
+}
+function cqgBarra(){
+  const xl=document.createElement('button'); xl.type='button'; xl.className='btn'; xl.setAttribute('data-excel',''); xl.textContent='Excel';
+  xl.onclick=function(){ cqgExcel(xl); };
+  const mk=function(t, fn, title){ const b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=t; if(title) b.title=title; b.onclick=fn; return b; };
+  CQG.ui=window.PROFASE_PILAS.barra(document.getElementById('cqg-barra'), {
+    caja:true,
+    buscar:{ id:'cqg-q', placeholder:'Cuenta, número de Gold o de Quo', alEscribir:function(q){ CQG.q=q; if(CQG.pg) CQG.pg.inicio(); cqgPinta(); } },
+    filtros:{ grupos:[{ t:'COBROS', campos:[
+        { k:'quien', t:'CÓMO ESTÁ', tipo:'varios', lista:true, opciones:function(){ return [{v:'por_confirmar', t:'FALTA QUE FERNANDO DIGA CUÁNTO'}, {v:'por_reconfirmar', t:'FALTA QUE DANIEL LO RECONFIRME'}, {v:'listo', t:'DECIDIDOS'}]; },
+          valor:function(){ return CQG.f.quien; }, pon:function(v){ CQG.f.quien=v; } },
+        { k:'plazo', t:'EN GOLD PAGABA', tipo:'varios', lista:true, opciones:function(){ return [{v:'anual', t:'CADA AÑO'}, {v:'mensual', t:'CADA MES'}, {v:'', t:'SIN PLAZO'}]; },
+          valor:function(){ return CQG.f.plazo; }, pon:function(v){ CQG.f.plazo=v; } },
+        { k:'gold', t:'SU FECHA DE GOLD', tipo:'varios', lista:true, opciones:function(){ return [{v:'fecha', t:'SE COBRA EN SU FECHA'}, {v:'vencida', t:'YA VENCIÓ EN GOLD'}]; },
+          valor:function(){ return CQG.f.gold; }, pon:function(v){ CQG.f.gold=v; } }]}],
+      cambio:function(){ if(CQG.pg) CQG.pg.inicio(); cqgPinta(); }, limpiar:function(){ CQG.f={plazo:[], gold:[], quien:[]}; },
+      resultados:function(){ return 'VER '+cqgVis().length+' COBROS'; } },
+    botones:[xl],
+    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); })],
+         [mk('Volver a traer lo de Quo', function(){ cqgCarga(true).then(cqgPinta, cqgPinta); cqgPinta(); }), mk('Cómo se lee esta pantalla', cqgComo)]] });
+  CQG.fx=CQG.ui && CQG.ui.f;
+  try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
+  CQG.pg=window.PROFASE_PAGINAS.crea({ donde:document.getElementById('cqg-pg'), clave:'clientes-quo-cobros-gold', nombre:'Cobros',
+    arriba:document.getElementById('cqg-card'), cambio:cqgTabla });
+  const tb=document.getElementById('cqg-tb');
+  const abre=function(tr){ cqgFicha(Number(tr.getAttribute('data-g')), CQG_LISTA.map(function(x){ return x.id; })); };
+  tb.addEventListener('click', function(ev){ const tr=ev.target.closest('tr[data-g]'); if(tr) abre(tr); });
+  tb.addEventListener('keydown', function(ev){ if(ev.key!=='Enter' && ev.key!==' ') return; const tr=ev.target.closest('tr[data-g]'); if(tr){ ev.preventDefault(); abre(tr); } });
+}
+function cqgPinta(){
+  const root=document.getElementById('cqg-root'); if(!root || vista!=='cqg') return;
+  const av=document.getElementById('cqg-aviso'), g=cqGold(), d=CQG.d;
+  if(CQ.d && !g){ av.hidden=false; av.className='cq-aviso mal'; av.textContent='Tu usuario no ve «Cobros por confirmar». Qué hacer: pídeselo a la dirección.'; root.querySelector('#cqg-card').hidden=true; return; }
+  if(!g && !CQ.d){ av.hidden=false; av.className='cq-aviso'; av.textContent='Revisando tu usuario…'; return; }
+  if(g && !d && !CQG.prom && !CQG.err) cqgCarga().then(cqgPinta, cqgPinta);
+  if(CQG.err && !d){ av.hidden=false; av.className='cq-aviso mal'; av.innerHTML=esc(CQG.err)+' <button type="button" class="btn sm" id="cqg-otra">Volver a intentar</button>';
+    document.getElementById('cqg-otra').onclick=function(){ CQG.err=''; cqgCarga(true).then(cqgPinta, cqgPinta); cqgPinta(); }; }
+  else if(!d){ av.hidden=false; av.className='cq-aviso'; av.textContent='Trayendo los cobros por confirmar de Quo…'; }
+  else if(d.prendido===false){ av.hidden=false; av.className='cq-aviso'; av.textContent='El cobro de Gold está apagado en Quo: lo que se decida aquí se cobra hasta que se prenda.'; }
+  else av.hidden=true;
+  if(d) cqgVisto();
+  const b=cqgBase(), ve=g==='ve';
+  window.PROFASE_PILAS.pinta(document.getElementById('cqg-pilas'), {
+    titulo:'Tu trabajo · lo que paga cada cuenta de Gold', meta:d?b.filter(function(c){ return c.estado!=='listo'; }).length+' por decidir · se pregunta '+(d.pregunta_dias||7)+' días antes de cada cobro':'',
+    pilas:CQG_PILAS.filter(function(z){ return z.k!=='toca' || !ve; }).map(function(z){ const n=b.filter(z.f).length; return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:n, on:CQG.pila===z.k, tag:z.toca&&n?'Te toca':''}; }),
+    alPicar:function(k){ CQG.pila=CQG.pila===k?'':k; if(CQG.pg) CQG.pg.inicio(); cqgPinta(); },
+    boton:!ve?{ t:g==='confirma'?'Empezar a confirmar':'Empezar a reconfirmar', n:b.filter(cqgTeToca).length, alPicar:function(){ cqgSiguiente(null); } }:null });
+  const pl=CQG_PILAS.find(function(z){ return z.k===CQG.pila; });
+  document.getElementById('cqg-tit').textContent=pl?pl.t:'Cobros por confirmar';
+  root.querySelector('#cqg-card').hidden=false;
+  CQG_LISTA=cqgVis();
+  if(CQG.fx){ try{ CQG.fx.pinta(); }catch(e){} }
+  cqgTabla();
+  if(d && CQG.pide){ const id=CQG.pide; CQG.pide=null; const c=d.cobros.find(function(x){ return x.id===id; });
+    if(c) cqgFicha(id, CQG_LISTA.map(function(x){ return x.id; })); else avisar('Ese cobro ya no está por confirmar. Qué hacer: revisa la pila «Decididos» o vuelve a traer lo de Quo.'); }
+}
+function cqgTotales(L){
+  const iva=cqgIva(), s=function(f){ return L.reduce(function(a, c){ const n=cqgNum(f(c)); return a+(n||0); }, 0); };
+  const gold=s(function(c){ return c.gold.con_iva; }), dijo=s(function(c){ return c.propuesto&&c.propuesto.con_iva; }), fin=s(function(c){ return c.final&&c.final.con_iva; });
+  return '<th>Totales · '+L.length+' cobro'+(L.length===1?'':'s')+'</th><th class="cq-mu">con IVA ('+Math.round(iva*100)+' %), cada uno en su plazo</th>'
+    +'<th class="r">'+money(gold)+'</th><th class="r">'+money(dijo)+'</th><th class="r">'+money(fin)+'</th><th></th>';
+}
+function cqgTabla(){
+  const tb=document.getElementById('cqg-tb'); if(!tb) return;
+  const L=CQG_LISTA, pag=CQG.pg?CQG.pg.corta(L):L, d=CQG.d;
+  document.getElementById('cqg-n').textContent=d?L.length+' de '+d.cobros.length:'';
+  ['cqg-tot1','cqg-tot2'].forEach(function(id){ const t=document.getElementById(id); if(t){ t.innerHTML=d&&L.length?cqgTotales(L):''; t.hidden=!(d&&L.length); } });
+  if(!d){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(CQG.err?esc(CQG.err):'Trayendo los cobros…')+'</td></tr>'; return; }
+  if(!L.length){
+    const filtro=CQG.q||CQG.pila||CQG.f.plazo.length||CQG.f.gold.length||CQG.f.quien.length;
+    tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(filtro?'Nada con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.'
+      :'No hay cobros de Gold por decidir. Qué sigue: una semana antes de cada cobro llega aquí su pregunta (y el aviso a la campanita y al correo); lo ya decidido está en la pila «Decididos».')+'</td></tr>';
+    return;
+  }
+  tb.innerHTML=pag.map(function(c){
+    const e=cqgEst(c), g=c.gold, p=c.propuesto, f=c.final;
+    const cob='<b>'+esc(cqFecha(c.fecha))+'</b><div class="cq-mu">'+esc(cqgDias(c))+(c.vencida?' · ya venció en Gold: fecha provisional':'')+'</div>';
+    const gl=cqgNum(g.con_iva)==null?'<span class="cq-mu">No se sabe bien</span>':'<b>'+money(g.con_iva)+'</b><div class="cq-mu">'+esc(cqgPer(g.periodo))+'</div>';
+    const dj=p?'<b>'+money(p.con_iva)+'</b><div class="cq-mu">'+esc(cqgPer(p.periodo))+(p.menos?' · menos que en Gold':'')+'</div>':'<span class="cq-mu">—</span>';
+    const fn=f?'<b>'+money(f.con_iva)+'</b><div class="cq-mu">'+esc(f.fuente==='gold'?'lo de Gold':'reconfirmado')+'</div>':'<span class="cq-mu">—</span>';
+    const marcas=(c.sin_pagador&&c.estado!=='listo'?' '+cqChip('Sin quién pague','bad'):'')+(c.seguro===false&&c.estado!=='listo'?' '+cqChip('No se cobra solo','warn'):'');
+    return '<tr data-g="'+c.id+'" tabindex="0" title="Abrir su cobro"'+(cqgTeToca(c)?' class="cqg-toca"':'')+'><td><b>'+esc(c.cuenta||'Sin nombre')+'</b><div class="cq-mu">'+esc(cqgNums(c))+'</div></td>'
+      +'<td>'+cob+'</td><td class="r">'+gl+'</td><td class="r">'+dj+'</td><td class="r">'+fn+'</td>'
+      +'<td>'+cqChip(e[0], e[1])+marcas+(c.le_toca?'<div class="cq-mu">Le toca a '+esc(c.le_toca)+'</div>':'')+'</td></tr>';
+  }).join('');
+}
+/* La ficha de un cobro: arriba qué es, abajo sus pestañas y, a quien le toca, su forma en la misma ventanita */
+function cqgFicha(id, lista){
+  const d=CQG.d; if(!d) return;
+  const c=d.cobros.find(function(x){ return x.id===id; }); if(!c) return;
+  if(CQGV){ const o=CQGV; CQGV=null; try{ o.cerrar(); }catch(e){} }
+  const L=(lista&&lista.length?lista:CQG_LISTA.map(function(x){ return x.id; })), pos=L.indexOf(id);
+  const g=cqGold(), iva=cqgIva(), e=cqgEst(c), gd=c.gold, p=c.propuesto, f=c.final;
+  const s=function(t, v){ return '<span>'+t+' <b>'+v+'</b></span>'; };
+  const resumen='<div class="cq-rs">'+cqChip(e[0], e[1])+(c.sin_pagador&&c.estado!=='listo'?' '+cqChip('Sin quién pague','bad'):'')+'</div><div class="r2">'
+    +s('Gold', esc(cqgNums(c).replace(/ · Quo.*$/, '').replace(/^Gold /, '')))+s('Quo', c.cuenta_id)
+    +s('Su cobro', esc(cqFecha(c.fecha))+' ('+esc(cqgDias(c))+')')
+    +s('En Gold', cqgNum(gd.con_iva)==null?'no se sabe bien':money(gd.con_iva)+' con IVA '+esc(cqgPer(gd.periodo)))
+    +(c.le_toca?s('Le toca a', esc(c.le_toca)):'')+'</div>';
+  const falta=[];
+  if(c.estado==='por_confirmar') falta.push(['no', (c.obligatoria?'<b>Obligatoria:</b> ':'')+'Falta que Fernando Cadengo diga cuánto se le cobra. Si llega el '+esc(cqFecha(c.fecha))+' sin su respuesta y la reconfirmación de Héctor Daniel Nava, se cobra lo de Gold'+(c.seguro===false?' (esta no: de Gold no sabemos bien cuánto pagaba, así que sin las dos respuestas no se cobra nada)':'')+'.']);
+  else falta.push(['si', 'Fernando Cadengo ya dijo cuánto'+(p&&p.por?' ('+esc(p.por)+(p.en?', '+esc(cqCuando(p.en)):'')+')':'')+'.']);
+  if(c.estado==='por_reconfirmar') falta.push(['no', 'Falta que Héctor Daniel Nava lo reconfirme'+(p&&p.menos?': es <b>menos</b> que en Gold y solo se cobra así con su «sí»':'')+'.']);
+  else if(c.estado==='listo') falta.push(['si', f&&f.fuente==='gold'?'Se cobra lo de Gold (llegó el día sin las dos respuestas).':'Héctor Daniel Nava lo reconfirmó'+(f&&f.en?' ('+esc(cqCuando(f.en))+')':'')+'.']);
+  if(c.estado!=='listo' && c.sin_pagador) falta.push(['no', 'Nadie que administre esta cuenta ha entrado a Quo Contabilita, así que nadie puede dejar su tarjeta. Qué hacer: dale acceso a quien paga antes de su fecha (en Clientes Quo, su ficha › «Usuarios»).']);
+  if(c.estado==='listo') falta.push([c.aplicado?'si':'va', esc(cqgStripe(c))+'.']);
+  const fila=function(t, v){ return '<tr><th>'+t+'</th><td>'+v+'</td></tr>'; };
+  const cup=cqgCupones(gd);
+  const tabGold='<div class="cq-tw"><table class="cq-t cq-mini cqg-kv"><tbody>'
+    +fila('Lo que pagaba', cqgNum(gd.monto)==null?'De Gold no sabemos bien cuánto pagaba'+(c.motivo?' ('+esc(c.motivo)+')':'')+': sin las dos respuestas no se cobra nada solo.'
+      :'<b>'+money(gd.monto)+'</b> antes de IVA · <b>'+money(gd.con_iva)+'</b> con IVA')
+    +fila('Cada cuándo', esc(cqgPer(gd.periodo))+(gd.periodo==='mensual'?' (se confirma una vez al año; entre año y año se cobra cada mes lo decidido)':''))
+    +fila('De dónde salió', esc(cqgFuente(gd))+(gd.pagado&&gd.pagado.fecha?' (del '+esc(cqFecha(gd.pagado.fecha))+')':''))
+    +fila('Su cupón', cup?esc(cup):'Sin cupón')
+    +(cqgNum(gd.lista)!=null?fila('Su lista en Gold', money(gd.lista)+' antes de IVA'):'')
+    +fila('Vencía en Gold', gd.vence_gold?esc(cqFecha(gd.vence_gold))+(c.vencida?' · ya venció: su primer cobro lo dice Fernando Cadengo':''):'Sin fecha')
+    +fila('¿Se cobra solo lo de Gold?', c.seguro===false?'No: de Gold no se sabe bien (o su plazo no cuadra con su lista); sin las dos respuestas no se cobra nada y se sigue preguntando.':'Sí: si llega el día sin las dos respuestas, se cobra esto.')
+    +'</tbody></table></div>';
+  const tabDec='<div class="cq-tw"><table class="cq-t cq-mini cqg-kv"><tbody>'
+    +fila('Dijo Fernando', p?'<b>'+money(p.monto)+'</b> antes de IVA · <b>'+money(p.con_iva)+'</b> con IVA, '+esc(cqgPer(p.periodo))+(p.fecha?' · primer cobro el '+esc(cqFecha(p.fecha)):'')+(p.menos?' · <b>menos que en Gold</b>':''):'Todavía nada')
+    +(p&&p.nota?fila('Su nota', esc(p.nota)):(!p&&c.propuesto_nota?fila('Nota', esc(c.propuesto_nota)):''))
+    +(p?fila('Quién y cuándo', esc(p.por||'—')+(p.en?' · '+esc(cqCuando(p.en)):'')):'')
+    +fila('Decidido', f?'<b>'+money(f.monto)+'</b> antes de IVA · <b>'+money(f.con_iva)+'</b> con IVA, '+esc(cqgPer(f.periodo))+' · cobro del '+esc(cqFecha(f.fecha))
+      +' · '+esc(f.fuente==='gold'?'lo de Gold (sin las dos respuestas)':'reconfirmado por '+(f.por||'Héctor Daniel Nava')+(f.en?' el '+cqCuando(f.en):''))+(f.menos_si?' · con su «sí» de cobrar menos':''):'Todavía nada')
+    +(f?fila('En su plan y en Stripe', esc(cqgStripe(c))):'')
+    +'</tbody></table></div>';
+  const pest=[{id:'gold', t:'Lo de Gold', html:tabGold}, {id:'dec', t:'Lo dicho y lo decidido', html:tabDec}];
+  let abrir='gold';
+  if(CQG_FORMAS.conf && g==='confirma' && c.estado==='por_confirmar'){ pest.unshift({id:'conf', t:'Confirmar', html:cqgFormaConfirma(c)}); abrir='conf'; }
+  if(CQG_FORMAS.reconf && g==='reconfirma' && c.estado==='por_reconfirmar'){ pest.unshift({id:'reconf', t:'Reconfirmar', html:cqgFormaReconfirma(c)}); abrir='reconf'; }
+  if(abrir==='gold' && (p||f)) abrir='dec';
+  const v=CQGV=window.PROFASE_SEG.abre({ ancho:true, sinPlatica:true, kick:'Clientes Quo · Cobros por confirmar', titulo:c.cuenta||'Sin nombre',
+    nav: pos>=0 && L.length>1 ? { pos:pos+1, total:L.length, donde:'en tu lista', ant:pos>0, sig:pos<L.length-1, ir:function(dir){ const n=L[pos+(dir<0?-1:1)]; if(n) cqgFicha(n, L); } } : null,
+    resumen:resumen, bajoResumen:window.PROFASE_SEG.falta('Qué falta', falta), pestanas:pest, pestana:abrir,
+    pieTexto:g==='ve'?'Solo consulta':cqgTeToca(c)?'':'A ti no te toca este paso',
+    alCerrar:function(){ if(CQGV===v) CQGV=null; } });
+  cqgEnlaza(v, c);
+}
+function cqgCierra(){ if(CQGV){ const v=CQGV; CQGV=null; try{ v.cerrar(); }catch(e){} } }
+// abre el siguiente que te toca (en el orden de la lista), sin contar el que se acaba de decidir
+function cqgSiguiente(salvo){
+  const t=cqgVis().filter(function(c){ return cqgTeToca(c) && c.id!==salvo; });
+  const todos=(CQG.d?CQG.d.cobros:[]).filter(function(c){ return cqgTeToca(c) && c.id!==salvo; });
+  const sig=t[0]||todos[0];
+  if(sig) cqgFicha(sig.id, (t.length?t:todos).map(function(x){ return x.id; }));
+  return !!sig;
+}
+
+/* Fernando Cadengo: «Confirmar» (cuánto se le cobra), en la misma ventanita de su cobro. Se adelanta con lo de Gold (lo más
+   probable, con su porqué); él decide. Si es menos que en Gold, antes de mandar lo dice en rojo: solo se cobra así con el «sí»
+   de Héctor Daniel Nava. Quo lo vuelve a revisar todo («propone»). */
+function cqgMenos(c, m, per){
+  const g=c.gold, gm=cqgNum(g.monto); if(gm==null || !g.periodo || !(m>0)) return false;
+  return m*(per==='mensual'?12:1) < gm*(g.periodo==='mensual'?12:1) - 0.004;
+}
+function cqgHoyMas(n){ const d=new Date(String(HOY).slice(0,10)+'T12:00:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); }
+function cqgFormaConfirma(c){
+  const g=c.gold, gm=cqgNum(g.monto), per=g.periodo==='mensual'?'mensual':'anual';
+  const b=function(v, t){ return '<button type="button" data-cqg-per="'+v+'" aria-pressed="'+(per===v)+'">'+t+'</button>'; };
+  return '<div class="cqg-forma" data-cqg-forma="conf"><p class="cq-aviso mal" id="cq-mv-err" role="alert" hidden></p>'
+    +'<p class="cq-mu cqg-prop">'+(gm!=null?'Te propongo lo mismo que pagaba en Gold ('+esc(cqgFuente(g))+'): '+money(gm)+' antes de IVA, '+esc(cqgPer(g.periodo))+'. Cámbialo si se le cobra otra cosa.'
+      :'De Gold no sabemos bien cuánto pagaba'+(c.motivo?' ('+esc(c.motivo)+')':'')+': escribe cuánto se le cobra.')+'</p>'
+    +campo('Cuánto se le cobra, antes de IVA', '<input type="text" inputmode="decimal" id="cqg-m" maxlength="12" autocomplete="off" value="'+(gm!=null?esc(gm.toFixed(2)):'')+'">',
+      'Con IVA: <b id="cqg-mi">'+(gm!=null?money(gm*(1+cqgIva())):'—')+'</b>')
+    +'<div class="field"><label>Cada cuándo se le cobra</label><div class="seg alt cqg-per" role="group" aria-label="Cada cuándo se le cobra">'+b('anual','Cada año')+b('mensual','Cada mes')+'</div>'
+    +(c.tarjeta?'<span class="help">Ya dejó su tarjeta: su cobro automático no cambia de plazo, así que deja el mismo.</span>':'')+'</div>'
+    +(c.vencida?campo('Fecha de su primer cobro', '<input type="date" id="cqg-f" min="'+cqgHoyMas(1)+'" max="'+cqgHoyMas(120)+'" value="'+esc(String(c.fecha||'').slice(0,10))+'">',
+      'Ya venció en Gold: escoge su primer cobro, de mañana a 120 días. Desde ahí se le cobra cada año en esa fecha.')
+      :'<p class="cq-mu">Se le cobra en su misma fecha de Gold: el '+esc(cqFecha(c.fecha))+'.</p>')
+    +campo('Nota para Héctor Daniel Nava (opcional)', '<textarea id="cqg-n" rows="2" maxlength="300"></textarea>')
+    +'<p class="cqg-menos" id="cqg-menos" role="alert" hidden>Es <b>menos</b> de lo que nos pagaba en Gold'+(gm!=null?' ('+money(gm*(1+cqgIva()))+' con IVA '+esc(cqgPer(g.periodo))+')':'')
+      +'. Solo se le cobra así con el «sí» de Héctor Daniel Nava; si no lo da, se cobra lo de Gold.</p>'
+    +'<div class="cq-acc"><button type="button" class="btn accent" id="cqg-conf-ok">Confirmar</button><span class="cq-mu">Le llega a Héctor Daniel Nava para que lo reconfirme.</span></div></div>';
+}
+function cqgLeeConfirma(v, c){
+  const sc=v.scrim, m=String((sc.querySelector('#cqg-m')||{}).value||'').replace(/[$,\s]/g, '');
+  const pb=sc.querySelector('[data-cqg-per][aria-pressed="true"]'), per=pb?pb.getAttribute('data-cqg-per'):'';
+  const fe=sc.querySelector('#cqg-f'), n=sc.querySelector('#cqg-n');
+  return { m:m, num:/^\d{1,7}(\.\d{1,2})?$/.test(m)?Number(m):NaN, per:per, fecha:fe?String(fe.value||''):'', nota:n?String(n.value||'').replace(/\s+/g, ' ').trim():'' };
+}
+function cqgRevisaConfirma(v, c){
+  const sc=v.scrim, x=cqgLeeConfirma(v, c), mi=sc.querySelector('#cqg-mi'), mn=sc.querySelector('#cqg-menos'), ok=sc.querySelector('#cqg-conf-ok');
+  if(mi) mi.textContent=x.num>0?money(Math.round(x.num*(1+cqgIva())*100)/100):'—';
+  const menos=x.num>0 && cqgMenos(c, x.num, x.per);
+  if(mn) mn.hidden=!menos;
+  if(ok) ok.textContent=menos?'Confirmar aunque es menos':'Confirmar';
+  return x;
+}
+/* Héctor Daniel Nava: «Reconfirmar» (el mismo monto que dijo Fernando; si es menos que en Gold, con su «sí» marcado) o
+   «Regresar a Fernando» (con su porqué). */
+function cqgFormaReconfirma(c){
+  const p=c.propuesto||{}, g=c.gold;
+  return '<div class="cqg-forma" data-cqg-forma="reconf"><p class="cq-aviso mal" id="cq-mv-err" role="alert" hidden></p>'
+    +'<p class="cqg-dijo">Fernando Cadengo dice <b>'+money(p.con_iva)+' con IVA</b> ('+money(p.monto)+' antes de IVA) <b>'+esc(cqgPer(p.periodo))+'</b>, para el cobro del '
+      +esc(cqFecha(p.fecha||c.fecha))+'.'+(cqgNum(g.con_iva)!=null?' En Gold pagaba '+money(g.con_iva)+' con IVA '+esc(cqgPer(g.periodo))+'.':' De Gold no sabemos bien cuánto pagaba.')+'</p>'
+    +(p.nota?'<p class="cq-mu">Su nota: '+esc(p.nota)+'</p>':'')
+    +(p.menos?'<p class="cqg-menos" role="alert">Es <b>menos</b> de lo que nos pagaba en Gold. Solo se le cobra así con tu «sí»; si no lo das, se cobra lo de Gold.</p>'
+      +'<label class="cqa-fila cqg-si"><input type="checkbox" id="cqg-si"><span><b>Sí, autorizo cobrar menos que en Gold</b></span></label>':'')
+    +'<div class="cq-acc"><button type="button" class="btn accent" id="cqg-rec-ok">Reconfirmar</button><button type="button" class="btn" id="cqg-reg">Regresar a Fernando</button></div>'
+    +'<div id="cqg-regw" hidden>'+campo('Por qué se lo regresas', '<textarea id="cqg-rn" rows="2" maxlength="300" placeholder="Por ejemplo: súbelo a lo de Gold"></textarea>')
+    +'<div class="cq-acc"><button type="button" class="btn accent" id="cqg-reg-ok">Regresar a Fernando</button><span class="cq-mu">Le llega a Fernando Cadengo con tu porqué para que vuelva a decir cuánto.</span></div></div></div>';
+}
+/* Manda lo que se decidió; después vuelve a traer la lista y el «Listo» lleva a la siguiente que te toca */
+async function cqgManda(v, btn, cuerpo, que, c){
+  const t0=btn.textContent; btn.disabled=true; btn.textContent='Un momento…';
+  let d=null;
+  try{ d=await cqaPide(cuerpo); }
+  catch(e){ btn.disabled=false; btn.textContent=t0; cqMvError(v, cqaFalla(e, que)); return; }
+  const fo=v.scrim.querySelector('[data-cqg-forma]');
+  if(fo) fo.innerHTML='<div class="cqg-listo" role="status"><b>Listo</b><p>'+esc(d.mensaje||'Quedó.')+'</p><button type="button" class="btn accent" id="cqg-listo" disabled>Trayendo lo de Quo…</button></div>';
+  try{ await cqgCarga(true); }catch(e){}
+  cqgPinta();
+  const b=v.scrim.querySelector('#cqg-listo');
+  const n=(CQG.d?CQG.d.cobros:[]).filter(function(x){ return cqgTeToca(x) && x.id!==c.id; }).length;
+  if(b){ b.disabled=false; b.textContent=n?'Listo · siguiente que te toca ('+n+')':'Listo';
+    b.addEventListener('click', function(){ cqgCierra(); if(!cqgSiguiente(c.id)) avisar('Ya no te toca ningún cobro de Gold. Qué sigue: una semana antes de cada cobro te llega su aviso.'); });
+    try{ b.focus(); }catch(e){} }
+}
+function cqgEnlaza(v, c){
+  const sc=v.scrim;
+  if(sc.querySelector('[data-cqg-forma="conf"]')){
+    sc.addEventListener('input', function(ev){ if(ev.target.closest('#cqg-m')) cqgRevisaConfirma(v, c); });
+    sc.addEventListener('click', function(ev){
+      const pb=ev.target.closest('[data-cqg-per]');
+      if(pb){ sc.querySelectorAll('[data-cqg-per]').forEach(function(x){ x.setAttribute('aria-pressed', x===pb?'true':'false'); }); cqgRevisaConfirma(v, c); return; }
+      const ok=ev.target.closest('#cqg-conf-ok'); if(!ok) return;
+      const x=cqgRevisaConfirma(v, c);
+      if(!(x.num>0)){ cqMvError(v, 'Escribe cuánto se le cobra, antes de IVA, con números (por ejemplo 12500.00). Qué hacer: corrige el monto y vuelve a picar «Confirmar».'); return; }
+      if(x.per!=='anual' && x.per!=='mensual'){ cqMvError(v, 'Falta su plazo. Qué hacer: escoge «Cada año» o «Cada mes» y vuelve a picar «Confirmar».'); return; }
+      if(c.vencida && x.fecha && (x.fecha<cqgHoyMas(1) || x.fecha>cqgHoyMas(120))){ cqMvError(v, 'La fecha de su primer cobro tiene que ser de mañana a 120 días. Qué hacer: escoge otra fecha y vuelve a picar «Confirmar».'); return; }
+      const cuerpo={accion:'gold_propone', id:c.id, monto:x.m, periodo:x.per};
+      if(c.vencida && x.fecha) cuerpo.fecha=x.fecha;
+      if(x.nota) cuerpo.nota=x.nota;
+      cqgManda(v, ok, cuerpo, 'confirmar el cobro', c);
+    });
+    cqgRevisaConfirma(v, c);
+  }
+  if(sc.querySelector('[data-cqg-forma="reconf"]')){
+    sc.addEventListener('click', function(ev){
+      const p=c.propuesto||{};
+      if(ev.target.closest('#cqg-reg')){ const w=sc.querySelector('#cqg-regw'); if(w){ w.hidden=false; cqaFoco(v, 'cqg-rn'); } return; }
+      const rok=ev.target.closest('#cqg-rec-ok');
+      if(rok){
+        const si=sc.querySelector('#cqg-si');
+        if(p.menos && !(si&&si.checked)){ cqMvError(v, 'Es menos de lo que nos pagaba en Gold. Qué hacer: si de verdad autorizas cobrarle menos, marca «Sí, autorizo cobrar menos que en Gold»; si no, pica «Regresar a Fernando».'); return; }
+        cqgManda(v, rok, {accion:'gold_reconfirma', id:c.id, monto:String(p.monto), menos_si:!!(p.menos && si && si.checked)}, 'reconfirmar el cobro', c);
+        return;
+      }
+      const gok=ev.target.closest('#cqg-reg-ok');
+      if(gok){
+        const t=cqaVal(v, 'cqg-rn');
+        if(t.length<5){ cqMvError(v, 'Escribe por qué lo regresas. Qué hacer: escribe tu porqué (cinco letras o más) y vuelve a picar «Regresar a Fernando».'); return; }
+        cqgManda(v, gok, {accion:'gold_regresa', id:c.id, nota:t}, 'regresarle el cobro a Fernando', c);
+      }
+    });
+  }
+}
+function cqgComo(){
+  abrirModal('Cómo se lee esta pantalla', 'Lo que paga cada cuenta que vino de Quo Gold.',
+    '<p><b>Cada renglón</b> es el cobro de una cuenta que vino de Gold: su cuenta (con su número de Gold y de Quo), la fecha de su cobro y cuánto falta, lo que pagaba en Gold, lo que dijo Fernando Cadengo y lo decidido.</p>'
+    +'<p><b>La regla:</b> una semana antes de cada cobro, Fernando Cadengo dice cuánto se le cobra y Héctor Daniel Nava lo reconfirma. Nunca menos que en Gold sin el «sí» de Héctor Daniel Nava. Se cobra en su misma fecha de Gold, cada año. Si llega el día sin las dos respuestas, se cobra lo de Gold.</p>'
+    +'<p><b>Las pilas</b>, en el orden del trabajo: lo que te toca, las obligatorias (a 2 días o menos y sin respuesta de Fernando), las que faltan de reconfirmar, las que no tienen quién pague (nadie que la administre ha entrado) y las decididas de los últimos 60 días.</p>'
+    +'<p><b>Los totales</b>, arriba y abajo de la lista: lo de Gold, lo que dijo Fernando y lo decidido, con IVA, cada uno en su plazo.</p>'
+    +'<p><b>Su ficha</b>: lo de Gold (de dónde salió, su cupón y si se cobra solo), lo dicho y lo decidido, y si ya quedó en su plan y en Stripe.'
+    +(cqGold()==='confirma'?' A ti te sale «Confirmar»: cuánto antes de IVA, su plazo y, si ya venció en Gold, la fecha de su primer cobro.':'')
+    +(cqGold()==='reconfirma'?' A ti te sale «Reconfirmar» (el mismo monto que dijo Fernando; si es menos que en Gold, con tu «sí») y «Regresar a Fernando» con tu porqué.':'')+'</p>'
+    +'<p>El CRM no guarda nada de esto: todo vive en Quo, que lo vuelve a revisar.</p>',
+    '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
+}
+async function cqgExcel(b){
+  const L=window.PROFASE_ORDEN&&PROFASE_ORDEN.lista?PROFASE_ORDEN.lista(document.getElementById('cqg-t'), CQG_LISTA):CQG_LISTA;
+  b.disabled=true;
+  try{
+    const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Cobros por confirmar de Gold'), ws=wb.addWorksheet('Cobros');
+    const head=['Cuenta','Gold y Quo','Su cobro','Cuánto falta','En Gold (sin IVA)','En Gold (con IVA)','Plazo en Gold','De dónde salió','Cupón','Dijo Fernando (con IVA)','Decidido (con IVA)','Cómo está','Le toca a','En su plan y en Stripe'];
+    ws.columns=[34,22,16,14,16,16,14,26,16,20,18,30,22,40].map(function(w){ return {width:w}; });
+    const f0=MK.encabezado(wb, ws, head.length, { titulo:'Cobros por confirmar de Gold', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+' cobros'] });
+    ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
+    L.forEach(function(c, i){ const g=c.gold;
+      ws.getRow(f0+1+i).values=[c.cuenta||'', cqgNums(c), cqFecha(c.fecha), cqgDias(c), cqgNum(g.monto), cqgNum(g.con_iva), cqgPer(g.periodo), cqgFuente(g), cqgCupones(g),
+        c.propuesto?cqgNum(c.propuesto.con_iva):null, c.final?cqgNum(c.final.con_iva):null, cqgEst(c)[0], c.le_toca||'', cqgStripe(c)]; });
+    if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
+    ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
+    await MK.guardar(wb, 'Cobros por confirmar de Gold.xlsx');
+  }catch(e){ avisar(cqaFalla(e, 'armar el Excel')); }
+  b.disabled=false;
+}
+// desde la campanita, la ventana obligatoria o el Inicio (quo_tab.js): «gold» abre esta pantalla y «gold:<id>», ese cobro
+window.__cqgAbre=function(arg){
+  if(!cqGold() && CQ.d) return false;
+  const m=/^gold:(\d{1,12})$/.exec(String(arg||''));
+  if(m) CQG.pide=Number(m[1]);
+  if(vista!=='cqg'){ vista='cqg'; render(); window.scrollTo(0,0); } else cqgPinta();
+  return true;
+};
+
 function cqaTrasCarga(){
   const ad=cqAdmin();
   [['cq-mas-cqu', !ad], ['cq-mas-cqs', !ad], ['cq-mas-cta', ad!=='hace']].forEach(function(x){ const b=document.getElementById(x[0]); if(b) b.hidden=x[1]; });
   if(vista==='cqu'){ if(ad && !CQA.g && !CQA.gProm) cqaGente().then(cqaUPinta, cqaUPinta); cqaUPinta(); }
   if(vista==='cqs'){ if(ad && !CQA.s && !CQA.sProm) cqaSolicitudes().then(cqaSPinta, cqaSPinta); cqaSPinta(); }
+  // «Cobros por confirmar»: su pestaña sale cuando la base dice quién la ve (y si ya se estaba viendo, se pinta)
+  pintaNav();
+  if(vista==='cqg') cqgPinta();
 }
 
+// las pestañas de arriba (una sola versión; «Cobros por confirmar» sale cuando la base dice quién la ve, al traer lo de Quo)
+function pintaNav(){
+  const n=document.getElementById('nav'); if(!n) return;
+  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(!m.mas||vista===m.id)).map(m=>
+    '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
+}
 function render(){
   document.documentElement.style.setProperty('--eyebrow', JSON.stringify(EYEBROW[vista]||'Clientes Quo'));
   if(vista==='cotizaciones' && !COT) vista='cq';
-  document.getElementById('nav').innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(!m.mas||vista===m.id)).map(m=>
-    '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
+  pintaNav();
   const cu=(config.cotizador||{});
   document.getElementById('enlace-cot').innerHTML = (window.parent!==window && COT)
     ? '<a class="linkbar" href="#" data-cotizador>Cotizador QUO &#8594;</a>' : '';
@@ -6598,8 +7011,10 @@ function render(){
   if(conexion==='sin-db'){ v.innerHTML=vistaSinDb(); return; }
   if(vista!=='cqu' && CQA.u.fx){ try{ CQA.u.fx.destruye(); }catch(e){} CQA.u.fx=null; }
   if(vista!=='cqs' && CQA.sl.fx){ try{ CQA.sl.fx.destruye(); }catch(e){} CQA.sl.fx=null; }
+  if(vista!=='cqg' && CQG.fx){ try{ CQG.fx.destruye(); }catch(e){} CQG.fx=null; }
   if(vista==='cq'){ cqVista(v); return; }
   if(CQ.fx){ try{ CQ.fx.destruye(); }catch(e){} CQ.fx=null; }
+  if(vista==='cqg'){ cqgVista(v); return; }
   if(vista==='cqu'){ cqaUVista(v); return; }
   if(vista==='cqs'){ cqaSVista(v); return; }
   v.innerHTML = vista==='panel'?vistaPanel()
