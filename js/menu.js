@@ -208,6 +208,9 @@
       // Costos de sistemas (Héctor Daniel Nava, 6-nov-2026: «para saber cuánto he gastado y cuánto se ha consumido, al día, en
       // cada sistema»; «Lo ven solo daniel.nava y hnava»): cos_estado(), 304_costos_sistemas.sql; bloque cos_tab.js
       { k: 'costos-sistemas', v: 'cos', t: 'Costos de sistemas', d: 'Cuánto se gasta y se consume en cada sistema de PROFASE: CRM, Quo Contabilita y Quo Facturita.' },
+      // Propuestas de Héctor Nava Ramos (Héctor Daniel Nava, 30-nov-2026, pieza 2 del «Acceso de HNR»: «El buzón solo lo ven
+      // daniel.nava y hnava»): hnrp_estado(), 599_hnr_propuestas.sql; bloque phn_tab.js (apagado, no sale a nadie)
+      { k: 'propuestas-hnr', v: 'phn', t: 'Propuestas de Héctor Nava Ramos', d: 'Las ideas de Marketing y de Sistemas Quo que manda Héctor Nava Ramos: aceptar, rechazar o comentar.' },
       { k: 'cambios', v: 'chg', t: 'Cambios al portal', d: 'Propuestas de cambios y su autorización.' }] },   // propuestas de Gabo; las autorizan Daniel o Fernando Cadengo
     // Usuarios (30-oct-2026, decisiones de Daniel, 18:44 a 20:50): quién entra al portal y la bitácora de Accesos.
     // Daniel y Fernando Cadengo dan altas, bajas y códigos; HNR solo ve; Cadengo ve Accesos sin lo de la dirección
