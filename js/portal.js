@@ -656,7 +656,10 @@
       return q;
     };
     // Funciones de la base que guardan algo; las de solo leer y la bitácora de accesos siguen igual
-    var ESCRIBEN = { cot_guardar: 1, cot_estatus: 1, af_cargar: 1, caja_generar_corte: 1, caja_cancelar_corte: 1, solicitar_actualizacion: 1,
+    // Marketing (30-nov-2026): Héctor Nava Ramos lo ve en solo consulta; lo que cambia algo se detiene aquí con aviso claro (y en la base)
+    var ESCRIBEN = { fb_autoriza: 1, fb_cambio: 1, fb_edita: 1, fb_no_publicar: 1, fb_regresa: 1, fb_promo_pide: 1, fb_promo_ajusta: 1, fb_promo_detener: 1,
+      mkt_marca: 1, mkt_pide: 1, mkt_gasto_guarda: 1, mkt_gasto_quita: 1, mkt_bq_manda: 1, mkt_bq_rehace: 1, mkt_bq_delicado: 1, mkt_bq_spam: 1,
+      mkt_bq_modo: 1, mkt_bq_revisa: 1, mkt_bq_ajusta: 1, cot_guardar: 1, cot_estatus: 1, af_cargar: 1, caja_generar_corte: 1, caja_cancelar_corte: 1, solicitar_actualizacion: 1,
       cambios_mandar: 1, cambios_autorizar: 1, cambios_rechazar: 1, cambios_comentar: 1, cambios_deshacer: 1, cambios_sql_listo: 1, cambios_visto: 1,
       cli_felicitar: 1, sc_mi_personaje: 1,
       fac_genera: 1, fac_guarda: 1, fac_folio: 1, fac_borra: 1, pag_guarda: 1, pag_edita: 1, pag_borra: 1, pag_quita: 1,   // etapa 5 (52_facturacion.sql)
