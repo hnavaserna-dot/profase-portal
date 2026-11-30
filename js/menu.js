@@ -112,6 +112,9 @@
       // Eventos PROFASE (Héctor Daniel, 1-nov-2026: sale de RH y va en Agenda): la posada y los festejos en lista y calendario para
       // todos; el Reporte, a quien la base deja (ev_estado(), 114_eventos_reporte.sql). calendario.html?vista=eventos; bloque cal_tab.js
       { k: 'eventos', v: 'evt', t: 'Eventos PROFASE', d: 'La posada y los festejos del despacho: confirma tu asistencia, en lista o en calendario.' },
+      // Encuestas (Fernando Cadengo, 30-nov-2026, a petición de Alex Luna): todo el equipo contesta; crean y ven resultados quienes
+      // dice la base (enc_estado(), 600_encuestas.sql). encuestas.html; bloque enc_tab.js
+      { k: 'encuestas', v: 'enc', t: 'Encuestas', d: 'Tu opinión sobre los eventos del despacho y lo que viene: contéstalas en un minuto.' },
       { k: 'notificaciones', v: 'ntf', t: 'Notificaciones', d: 'Avisos para ti y para todos.' }] },   // las de cada quien y las de todos (29-oct-2026, pedido de Daniel)
     // Clientes (31-oct-2026): la ficha de cada cliente y lo del SAT, juntos
     { k: 'clis', t: 'Clientes', d: 'El expediente y la ficha de cada cliente, sus claves del SAT, la renovación de e.firma y sellos y los avisos de su buzón tributario.', subs: [
