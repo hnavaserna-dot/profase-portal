@@ -934,6 +934,7 @@ tr.total-row td{border-top:1px solid var(--line);font-weight:700;color:var(--ink
 #cq-tb tr:focus-visible{outline:2px solid var(--naranja);outline-offset:-2px}
 #cq-tb td b{color:var(--ink)}
 .cq-vacio{text-align:center;padding:28px 16px!important;color:var(--tenue)}
+.cq-sinpago{color:var(--naranja);font-weight:650}
 .segv .cq-tw{overflow-x:auto;min-width:0;margin:0 0 12px}
 /* la ventana de los descuentos: su tabla se desliza de lado dentro de su recuadro (nunca lo ensancha) */
 #cq-ds{min-width:0;max-width:100%}
@@ -4690,7 +4691,7 @@ const CQ_PILAS=[
   {k:'porvencer', t:'Vencen en 30 días',      d:'Avisarles y cobrar antes de que venza (también lo de Gold).', tono:'ambar', toca:true},
   {k:'sinpago',   t:'Sin comprobante',        d:'Sin pago registrado o un pago sin su comprobante.', tono:'naranja', toca:true},
   {k:'prospecto', t:'Prospectos y cotizaciones', d:'Solicitudes de la página de venta y cotizaciones sin respuesta.', tono:'azul'},
-  {k:'enlinea',   t:'Compraron en línea',     d:'Se registraron solos en www.quosistemas.com: su prueba, su plan y sus pagos con tarjeta.', tono:'violeta'},
+  {k:'enlinea',   t:'Compraron en línea',     d:'Su plan está en www.quosistemas.com: se registraron solos o vienen de la Facturita de antes.', tono:'violeta'},
   {k:'sinligar',  t:'Sin ligar',              d:'La membresía sin su cuenta de Quo o la cuenta de Quo sin su membresía.', tono:'gris'},
   {k:'activo',    t:'Al corriente',           d:'Con su membresía vigente.', tono:'verde'}];
 const CQ_EST={vencido:'Vencido', porvencer:'Por vencer', activo:'Al corriente', sinfecha:'Sin fecha de pago', pausa:'En pausa', baja:'Baja',
@@ -4886,7 +4887,7 @@ function cqVista(v){
       +'<section class="card cq-espera" id="cq-espera" hidden><div class="card-body"><b>Trayendo los clientes de Quo…</b><div class="cq-mu">Las membresías, sus cuentas, sus usuarios y lo de Gold, en un momento.</div></div></section>'
       +'<div id="cq-pilas"></div>'
       +'<section class="card cq-card"><div class="card-head"><h2>Clientes Quo</h2><span id="cq-n" class="hint"></span></div>'
-      +'<div class="tablescroll"><table class="cq-t" id="cq-tabla"><thead><tr><th>Cliente</th><th>Sistemas</th><th>Plan</th><th>Vence</th><th>Último pago</th><th class="r">Usuarios</th><th>Cómo está</th></tr></thead>'
+      +'<div class="tablescroll"><table class="cq-t" id="cq-tabla"><thead><tr><th>Cliente</th><th>Sistemas</th><th>Plan</th><th>Vence</th><th>Fecha pagado</th><th class="r">Usuarios</th><th>Cómo está</th></tr></thead>'
       +'<tbody id="cq-tb"></tbody></table></div><nav class="pgn" id="cq-pg"></nav></section></div>';
     cqArmaBarra();
   }
@@ -4984,6 +4985,68 @@ function cqPlan(r){
   if(r.s) return esc((r.s.sistemas||[]).join(', ')||'Sin decir');
   return '—';
 }
+/* «Fecha pagado» (Héctor Daniel Nava, 30-nov-2026, 11:10 a 11:12: «agregaras una columna que diga fecha pagado, con el día y
+   número de día»; a la propuesta, «sí así es»). Reemplaza a «Último pago»: el pago más reciente del cliente (el de su
+   membresía o el de su compra en línea con Stripe, el más nuevo), con el día de la semana y la fecha en Monterrey
+   («lunes 30/11/2026») y abajo hace cuántos días, cuánto y de dónde. Lo de Gold, su última renovación. Sin pago: «Sin pago»
+   en naranja; en gris cuando no falta nada (en su prueba, gratis, de baja o en pausa) o cuando el pago fue en la Facturita
+   de antes (la copia no trajo esa fecha). Una sola versión: la usan la tabla, la ficha y el Excel (y su PDF). */
+const CQ_DIAS=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+function cqDiaMty(f){
+  const s=String(f||''); if(!s) return '';
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  try{ const d=window.PROFASE_HORA&&PROFASE_HORA.dia(s); if(d) return d; }catch(e){}
+  return s.slice(0,10);
+}
+function cqDiaTxt(iso){ const p=partes(iso); return CQ_DIAS[new Date(Date.UTC(p.a,p.m-1,p.d)).getUTCDay()]+' '+fechaLarga(iso); }
+function cqHace(iso){ const d=diasEntre(iso, HOY); return d<=0?'hoy':d===1?'ayer':'hace '+d+' días'; }
+function cqOrigenes(a){ return clSus(a).map(function(s){ return s.origen||'registro'; }); }
+function cqDeDonde(a){
+  const o=cqOrigenes(a);
+  if(o.indexOf('registro')>=0) return 'Se registró sola · compra en línea';
+  if(o.indexOf('traida')>=0) return 'Viene de la Facturita de antes';
+  if(o.indexOf('gold')>=0) return 'Viene de Quo Gold';
+  return 'Su plan lo dio el equipo de Quo';
+}
+function cqPagado(r){
+  if(r.tipo!=='membresia' && r.tipo!=='cuenta') return null;
+  const hay=[];
+  const up=r.ps&&r.ps[0];
+  if(up&&up.fecha) hay.push({f:cqDiaMty(up.fecha), m:Number(up.monto||0), de:''});
+  const ul=r.a?clUltPago(r.a):null;
+  if(ul&&ul.fecha) hay.push({f:cqDiaMty(ul.fecha), m:Number(ul.total||0), de:ul.prueba?'en línea, de prueba':'en línea'});
+  if(r.tipo==='cuenta' && !r.linea && r.g && !r.g.gratis){
+    const ps=(r.g.paquetes||[]).map(function(x){ return {f:String(x.renovacion||x.compra||'').slice(0,10), act:String(x.estado||'').toUpperCase()==='ACTIVO'}; })
+      .filter(function(x){ return /^\d{4}-\d{2}-\d{2}$/.test(x.f); }).sort(function(x, y){ return (y.act-x.act)||y.f.localeCompare(x.f); });
+    if(ps.length) hay.push({f:ps[0].f, m:null, de:'renovó en Gold'});
+  }
+  hay.sort(function(x, y){ return y.f.localeCompare(x.f); });
+  if(hay.length) return hay[0];
+  if(r.tipo==='cuenta' && !r.linea && r.g && r.g.gratis) return {txt:'Gratis'};
+  if(r.tipo==='cuenta' && !r.linea && r.g) return {txt:'En Gold', nota:'Gold no trajo la fecha'};
+  if(r.c && ['baja','pausa'].indexOf(r.e&&r.e.clave)>=0) return {txt:'Sin pago', nota:r.e.clave==='baja'?'está de baja':'está en pausa'};
+  if(r.linea){
+    const o=cqOrigenes(r.a), est=clSus(r.a).map(clEstado);
+    if(est.every(function(e){ return e==='prueba'||e==='prueba_vencida'; }))
+      return {txt:'Sin pago', nota:est.indexOf('prueba')>=0?'está en su prueba':'su prueba venció', falta:est.indexOf('prueba')<0};
+    if(o.indexOf('traida')>=0 && o.indexOf('registro')<0) return {txt:'En la Facturita de antes', nota:'ahí pagó; la copia no trajo la fecha'};
+    if(o.every(function(x){ return x==='mano'; })) return {txt:'Sin pago', nota:'su plan lo dio el equipo de Quo'};
+    if(o.indexOf('gold')>=0 && o.indexOf('registro')<0) return {txt:'Sin pago en línea', nota:'viene de Quo Gold', falta:true};
+  }
+  return {txt:'Sin pago', falta:true};
+}
+function cqPagadoTexto(r){
+  const p=cqPagado(r); if(!p) return '';
+  if(p.f) return cqDiaTxt(p.f)+' · '+cqHace(p.f)+(p.m!=null?' · '+money(p.m):'')+(p.de?' · '+p.de:'');
+  return p.txt+(p.nota?' · '+p.nota:'');
+}
+function cqPagadoTd(r){
+  const p=cqPagado(r);
+  if(!p) return '<td data-orden=""><span class="cq-mu">—</span></td>';
+  if(p.f) return '<td data-orden="'+esc(p.f)+'">'+esc(cqDiaTxt(p.f))+'<div class="cq-mu">'+cqHace(p.f)+(p.m!=null?' · '+money(p.m):'')+(p.de?' · '+esc(p.de):'')+'</div></td>';
+  return '<td data-orden="">'+(p.falta?'<span class="cq-sinpago">'+esc(p.txt)+'</span>':'<span class="cq-mu">'+esc(p.txt)+'</span>')
+    +(p.nota?'<div class="cq-mu">'+esc(p.nota)+'</div>':'')+'</td>';
+}
 function cqVence(r){
   if(r.c){ if(!r.c.vigenciaHasta) return '<span class="cq-mu">Sin fecha</span>';
     const d=r.e&&r.e.dias; return esc(cqFecha(r.c.vigenciaHasta))+(d!=null?'<div class="cq-mu">'+(d<0?'hace '+(-d)+' días':d===0?'hoy':'en '+d+' días')+'</div>':''); }
@@ -5009,9 +5072,8 @@ function cqPintaTabla(){
   if(!L.length){ tb.innerHTML='<tr><td colspan="7" class="cq-vacio">'+(CQ.q||CQ.pila||CQ.f.cartera.length||CQ.f.sistema.length||CQ.f.estado.length||CQ.f.cuenta.length
       ?'Nada con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todavía no hay clientes.')+'</td></tr>'; return; }
   tb.innerHTML=pag.map(function(r){
-    const up=r.ps&&r.ps[0];
     const sub=r.tipo==='membresia' ? chipTipo(r.c)+(r.grupo?' <span class="cq-mu">'+esc(r.grupo)+'</span>':'')
-      : r.tipo==='cuenta' ? '<span class="cq-mu">'+(r.linea?'Se registró sola · compra en línea':'Cuenta en Quo'+(r.a.area?' · '+esc(r.a.area):''))+'</span>'
+      : r.tipo==='cuenta' ? '<span class="cq-mu">'+(r.linea?cqDeDonde(r.a):'Cuenta en Quo'+(r.a.area?' · '+esc(r.a.area):''))+'</span>'
       : r.tipo==='cotizacion' ? '<span class="cq-mu">Prospecto · cotización '+esc(r.x.folio||'')+'</span>'
       : '<span class="cq-mu">Prospecto · solicitud de la página</span>';
     const nu=r.a ? (r.a.usuarios||[]).length : null;
@@ -5019,8 +5081,7 @@ function cqPintaTabla(){
       +'<td><b>'+esc(r.nombre||'Sin nombre')+'</b><div>'+sub+'</div></td>'
       +'<td>'+(r.tipo==='membresia'||r.tipo==='cuenta'?cqSistemas(r.a):'<span class="cq-mu">—</span>')+'</td>'
       +'<td>'+cqPlan(r)+'</td><td>'+cqVence(r)+'</td>'
-      +'<td>'+(up?esc(cqFecha(up.fecha))+'<div class="cq-mu">'+money(up.monto)+'</div>'
-        :r.upl?esc(cqFecha(r.upl.fecha))+'<div class="cq-mu">'+money(r.upl.total)+' · en línea</div>':'<span class="cq-mu">—</span>')+'</td>'
+      +cqPagadoTd(r)
       +'<td class="r">'+(nu==null?'<span class="cq-mu">—</span>':nu)+'</td>'
       +'<td>'+cqEstado(r)+(r.ab&&r.ab.length&&r.tipo==='membresia'?'<div class="cq-mu">'+r.ab.length+' cotización'+(r.ab.length>1?'es':'')+' abierta'+(r.ab.length>1?'s':'')+'</div>':'')+'</td></tr>';
   }).join('');
@@ -5075,11 +5136,10 @@ function cqFalta(r){
 }
 function cqResumen(r){
   const s=function(t, v){ return '<span>'+t+' <b>'+v+'</b></span>'; };
-  const up=r.ps&&r.ps[0];
   const partes=[];
-  if(r.c){ partes.push(s('Plan', esc(servicioTexto(r.c))), s('Vence', r.c.vigenciaHasta?esc(cqFecha(r.c.vigenciaHasta)):'Sin fecha'), s('Último pago', up?esc(cqFecha(up.fecha))+' · '+money(up.monto):'Ninguno')); }
-  if(r.linea){ const n=clSus(r.a).length; partes.push(s('Compra en línea', n+' sistema'+(n>1?'s':'')), s('Último pago', r.upl?esc(cqFecha(r.upl.fecha))+' · '+money(r.upl.total):'Ninguno')); }
-  if(r.tipo==='cuenta' && r.g){ partes.push(s('En Gold', r.g.gratis?'Gratis':(r.g.vence?'vence '+esc(cqFecha(r.g.vence)):'sin fecha'))); }
+  if(r.c){ partes.push(s('Plan', esc(servicioTexto(r.c))), s('Vence', r.c.vigenciaHasta?esc(cqFecha(r.c.vigenciaHasta)):'Sin fecha'), s('Fecha pagado', esc(cqPagadoTexto(r)||'—'))); }
+  if(r.linea){ const n=clSus(r.a).length; partes.push(s('Compra en línea', n+' sistema'+(n>1?'s':'')), s('Fecha pagado', esc(cqPagadoTexto(r)||'—'))); }
+  if(r.tipo==='cuenta' && r.g){ partes.push(s('En Gold', r.g.gratis?'Gratis':(r.g.vence?'vence '+esc(cqFecha(r.g.vence)):'sin fecha'))); if(!r.linea) partes.push(s('Fecha pagado', esc(cqPagadoTexto(r)||'—'))); }
   if(r.a){ partes.push(s('Cuenta en Quo', esc(r.a.nombre)), s('RFC', r.a.rfc_contabilita||0), s('Usuarios', (r.a.usuarios||[]).length)); }
   if(r.x){ partes.push(s('Folio', esc(r.x.folio||r.x.id)), s('Total', money(r.x.total)), s('Estatus', esc(estCot(r.x)))); }
   if(r.s){ partes.push(s('Quién', esc(r.s.nombre)), s('Correo', esc(r.s.correo)), s('Teléfono', esc(r.s.telefono||'—'))); }
@@ -5687,15 +5747,15 @@ async function cqExcel(b){
       ws.views=[{state:'frozen', ySplit:f0}];
       MK.impresion(ws, { repetir:f0 });
     };
-    hoja('Clientes', ['Cliente','Qué es','Cartera','Grupo','Sistemas','Plan','Vence','Último pago','Monto','Usuarios','Cómo está'],
-      L.map(function(r){ const up=r.ps&&r.ps[0];
+    hoja('Clientes', ['Cliente','Qué es','Cartera','Grupo','Sistemas','Plan','Vence','Fecha pagado','Monto','Usuarios','Cómo está'],
+      L.map(function(r){ const pg=cqPagado(r);
         const ls=r.linea?clSus(r.a):[], lf=ls.map(clFecha).filter(Boolean).map(function(x){ return String(x).slice(0,10); }).sort()[0]||'';
-        return [r.nombre, r.linea?'Compra en línea':{membresia:'Membresía', cuenta:'Cuenta sin membresía', cotizacion:'Cotización', solicitud:'Solicitud'}[r.tipo], r.cartera, r.grupo,
+        return [r.nombre, r.linea?cqDeDonde(r.a):{membresia:'Membresía', cuenta:'Cuenta sin membresía', cotizacion:'Cotización', solicitud:'Solicitud'}[r.tipo], r.cartera, r.grupo,
           r.a?CQ_SIS.filter(function(s){ return r.a[s[0]]; }).map(function(s){ return s[1]; }).join(', '):'',
           r.c?servicioTexto(r.c):r.linea?ls.map(function(x){ return clSisTxt(x.sistema)+': '+(x.plan_txt||x.plan); }).join('; '):'',
-          r.c?(r.c.vigenciaHasta||''):lf, up?up.fecha:r.upl?String(r.upl.fecha).slice(0,10):'', up?Number(up.monto||0):r.upl?Number(r.upl.total||0):null,
+          r.c?(r.c.vigenciaHasta||''):lf, pg?(pg.f?cqDiaTxt(pg.f)+(pg.de?' · '+pg.de:''):pg.txt+(pg.nota?' · '+pg.nota:'')):'', pg&&pg.f&&pg.m!=null?pg.m:null,
           r.a?(r.a.usuarios||[]).length:'', r.c?estadoVigencia(r.c).texto:r.linea?CL_EST[r.pe][0]:(CQ_EST[r.est]||'')]; }),
-      [36,18,12,22,26,24,14,14,14,10,18], [9]);
+      [36,18,12,22,26,24,14,24,14,10,18], [9]);
     const us=[];
     L.forEach(function(r){ if(r.a && r.tipo!=='solicitud') (r.a.usuarios||[]).forEach(function(u){
       us.push([r.nombre, u.nombre||'', u.usuario, u.contabilita||'', u.facturita||'', u.nominita||'', u.estado==='invitado'?'Invitado':'Activo', u.ultimo?String(u.ultimo).slice(0,10):'']); }); });
