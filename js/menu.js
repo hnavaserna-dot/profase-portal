@@ -75,6 +75,22 @@
        (las tareas ya son Agenda › Pendientes y Recordatorios) y cuatro nombres dejan de repetirse: Tesorería › Préstamos
        por entregar y Reportes de cobranza, RH › Expedientes del personal y Usuarios › Personas del WorkFlow. Las claves
        no cambian: permisos, ligas, Inicio y recorridos siguen igual. */
+    /* Marketing hasta arriba (Héctor Daniel Nava, 30-nov-2026, 11:17: «el menú de marketing, que soy el único que lo ve
+       junto con HNR, lo pongas más arriba, ya que es algo que estaremos usando muy seguido… incluso como la primera
+       opción, abajo de inicio»): primer módulo, justo debajo de Inicio. Solo lo ven la dirección (los demás no lo tienen
+       en su menú, así que su orden no cambia). Las claves no cambian. */
+    /* Marketing (Héctor Daniel Nava, 24-nov-2026, 12:28: «quiero que hagas un nuevo menú solo para mí; acomodarlo donde creas
+       mejor y que se llame Marketing… 1 sub menú para autorizar cosas; 2 compras (leads, usuarios y demás) conseguidos desde
+       estas campañas… vs métricas de metricool etc; 3 mensajes y todo interacciones»). Va junto a QUO porque casi todo es la
+       venta de los sistemas Quo. Solo Héctor Daniel Nava: Autorizar publicaciones es Campañas Facebook (la misma clave y la
+       misma pantalla; antes en Administración; fb_estado()) y las otras tres son una sola pantalla (marketing.html, vista mkt,
+       con su pestaña en p; mkt_estado(), portal/sql/507_marketing.sql; bloque mkt_tab.js). */
+    { k: 'mkt', t: 'Marketing', d: 'Las redes de Sistemas Quo y Profase Fiscal: lo que se publica, lo que miden, lo que se consigue y lo que escriben.', subs: [
+      { k: 'campanas-facebook', v: 'fbk', t: 'Autorizar publicaciones', d: 'Lo que sale en Facebook e Instagram: autorízalo, pide un cambio o di que no se publique.' },
+      { k: 'mkt-metricas', v: 'mkt', p: 'met', t: 'Métricas de redes y anuncios', d: 'Lo que mide Metricool: seguidores, alcance, interacciones, visitas a la página y los anuncios de Google y Meta.' },
+      { k: 'mkt-resultados', v: 'mkt', p: 'res', t: 'Resultados', d: 'Registros a la prueba gratis, cuentas, quién ya paga y lo cobrado, contra lo medido en las redes.' },
+      { k: 'mkt-mensajes', v: 'mkt', p: 'msj', t: 'Mensajes e interacciones', d: 'Los mensajes y comentarios de Facebook e Instagram: lo que espera respuesta, lo delicado y lo atendido.' },
+      { k: 'mkt-costos', v: 'mkt', p: 'cos', t: 'Costos vs compras', d: 'Lo invertido en publicidad (anuncios y lo que captures) contra los registros, los que pagan y lo cobrado; se refleja en Costos de sistemas.' }] },
     { k: 'wf', t: 'Workflow', d: 'El avance del trabajo de cada cliente y de cada contador.', subs: [
       { k: 'panel', v: 'wf', t: 'Panel', tc: 'Mi panel', d: 'Obligaciones, vencimientos y pausas.' },
       { k: 'workflow-trabajo', v: 'wft', t: 'Panel de trabajo', d: 'Cada actividad con su ficha: estatus, comentarios, documentos y autorización.' },   // etapa 2 del Access (29-oct-2026)
@@ -221,18 +237,6 @@
       // la tarea del vigía. Lo ven Héctor Daniel Nava, Fernando Cadengo, Francisco Rivera y Héctor Nava Ramos (vq_estado(),
       // portal/sql/483_vigia_quo.sql; bloque vqf_tab.js)
       { k: 'quo-vigia', v: 'vqf', t: 'Vigía fiscal', d: 'Los cambios de ley que piden ajustar los sistemas Quo: qué cambió, si el código ya lo cumple y su fecha límite.' }] },
-    /* Marketing (Héctor Daniel Nava, 24-nov-2026, 12:28: «quiero que hagas un nuevo menú solo para mí; acomodarlo donde creas
-       mejor y que se llame Marketing… 1 sub menú para autorizar cosas; 2 compras (leads, usuarios y demás) conseguidos desde
-       estas campañas… vs métricas de metricool etc; 3 mensajes y todo interacciones»). Va junto a QUO porque casi todo es la
-       venta de los sistemas Quo. Solo Héctor Daniel Nava: Autorizar publicaciones es Campañas Facebook (la misma clave y la
-       misma pantalla; antes en Administración; fb_estado()) y las otras tres son una sola pantalla (marketing.html, vista mkt,
-       con su pestaña en p; mkt_estado(), portal/sql/507_marketing.sql; bloque mkt_tab.js). */
-    { k: 'mkt', t: 'Marketing', d: 'Las redes de Sistemas Quo y Profase Fiscal: lo que se publica, lo que miden, lo que se consigue y lo que escriben.', subs: [
-      { k: 'campanas-facebook', v: 'fbk', t: 'Autorizar publicaciones', d: 'Lo que sale en Facebook e Instagram: autorízalo, pide un cambio o di que no se publique.' },
-      { k: 'mkt-metricas', v: 'mkt', p: 'met', t: 'Métricas de redes y anuncios', d: 'Lo que mide Metricool: seguidores, alcance, interacciones, visitas a la página y los anuncios de Google y Meta.' },
-      { k: 'mkt-resultados', v: 'mkt', p: 'res', t: 'Resultados', d: 'Registros a la prueba gratis, cuentas, quién ya paga y lo cobrado, contra lo medido en las redes.' },
-      { k: 'mkt-mensajes', v: 'mkt', p: 'msj', t: 'Mensajes e interacciones', d: 'Los mensajes y comentarios de Facebook e Instagram: lo que espera respuesta, lo delicado y lo atendido.' },
-      { k: 'mkt-costos', v: 'mkt', p: 'cos', t: 'Costos vs compras', d: 'Lo invertido en publicidad (anuncios y lo que captures) contra los registros, los que pagan y lo cobrado; se refleja en Costos de sistemas.' }] },
     // Multinacional (2-nov-2026, Héctor Daniel, 12:01 a 12:20): la comercializadora de la dirección; no tiene que ver con
     // las compañías que facturan el despacho. Solo la ven Mónica Pedraza (sube las facturas), Eva Rangel (marca las
     // cobradas) y la dirección (mul_estado(), portal/sql/136_multinacional.sql; bloque mul_tab.js)
