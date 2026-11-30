@@ -259,6 +259,7 @@ tr.click:hover td{background:var(--navy-soft)}
       <button type="button" role="tab" data-t="pendiente" aria-selected="false">Por entrar <span class="cta" id="n-pendiente">0</span></button>
       <button type="button" role="tab" data-t="baja" aria-selected="false">Dados de baja <span class="cta" id="n-baja">0</span></button>
       <button type="button" role="tab" data-t="permisos" aria-selected="false">Quién puede qué</button>
+      <button type="button" role="tab" data-t="perfiles" aria-selected="false">Perfiles</button>
     </div>
     <div class="usr-bar" id="usr-bar"><input type="search" id="q" placeholder="Buscar nombre o usuario" aria-label="Buscar nombre o usuario"></div>
     <div hidden id="usr-sel"><select id="f-rol" aria-label="Puesto"><option value="">Todos los puestos</option><option value="contador">Contador</option><option value="gerente">Gerente</option><option value="director">Dirección</option></select></div>
@@ -269,6 +270,16 @@ tr.click:hover td{background:var(--navy-soft)}
       <div class="filtros"><input type="search" id="pq" placeholder="Buscar nombre o permiso" aria-label="Buscar nombre o permiso"></div>
       <div class="tabla"><table class="resp"><thead><tr><th>Nombre</th><th>Puesto</th><th>Además de su puesto</th></tr></thead><tbody id="perm-l"></tbody></table></div>
       <p class="mut" id="perm-nota" hidden style="margin:0;padding:10px 14px"></p>
+    </div>
+    <!-- Perfiles (30-nov-2026, Héctor Daniel Nava: «un perfil general para todos y, encima, el perfil por empresa que yo diga»;
+         592_perfiles_pantalla.sql): el perfil de cada quien; lo ven quienes ven esta pantalla completa; lo cambia solo él. -->
+    <div class="card" id="perf-card" hidden>
+      <header><div><h2>Perfiles</h2><div class="sub">Todos tienen el perfil general y, encima, su perfil por empresa; lo que alguien ya tenía de más quedó como extra suyo. El menú de cada quien sale de aquí (su pantalla sigue decidiendo quién captura o autoriza). Los perfiles los cambia solo Héctor Daniel.</div></div></header>
+      <div class="puestos" id="perf-cat"></div>
+      <div class="filtros"><input type="search" id="fq" placeholder="Buscar nombre, perfil u opción" aria-label="Buscar nombre, perfil u opción"></div>
+      <div class="tabla"><table class="resp"><thead><tr><th>Nombre</th><th>Perfil por empresa</th><th>Además (extras)</th><th></th></tr></thead><tbody id="perf-l"></tbody></table></div>
+      <p class="mut" id="perf-nota" style="margin:0;padding:10px 14px"></p>
+      <div id="perf-bit" hidden style="padding:0 14px 14px"></div>
     </div>
     <div class="card" id="lista-card">
       <header><div><h2 id="h-lista">Activos</h2><div class="sub" id="sub-lista"></div></div></header>
@@ -429,11 +440,13 @@ tr.click:hover td{background:var(--navy-soft)}
   }
   function pinta() {
     barra(); pintaPilas();
-    $('usr-bar').hidden = TAB === 'permisos';
+    $('usr-bar').hidden = TAB === 'permisos' || TAB === 'perfiles';
     ['activo', 'pendiente', 'baja'].forEach(function (t) { $('n-' + t).textContent = cuantos(t); });
     document.querySelectorAll('.tabs [data-t]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.t === TAB ? 'true' : 'false'); });
-    $('perm-card').hidden = TAB !== 'permisos'; $('lista-card').hidden = TAB === 'permisos'; $('pie').hidden = SOLO_PERM || TAB === 'permisos';
+    $('perm-card').hidden = TAB !== 'permisos'; $('lista-card').hidden = TAB === 'permisos' || TAB === 'perfiles'; $('pie').hidden = SOLO_PERM || TAB === 'permisos' || TAB === 'perfiles';
+    $('perf-card').hidden = TAB !== 'perfiles';
     if (TAB === 'permisos') { pintaRH(); return permisos(); }
+    if (TAB === 'perfiles') { pintaRH(); return perfiles(); }
     $('h-lista').textContent = { activo: 'Activos', pendiente: 'Por entrar', baja: 'Dados de baja' }[TAB];
     $('sub-lista').textContent = SOLO_PERM ? 'Quienes hoy entran al portal y si pueden cerrar avisos del Buzón tributario. Abre a la persona para darle o quitarle el permiso.' : { activo: 'Quienes hoy entran al portal.', pendiente: 'Ya tienen su código, pero todavía no crean su contraseña.', baja: 'Ya no entran al portal; su historial se queda. Si alguien regresa, entra como usuario nuevo.' }[TAB];
     var q = norm($('q').value);
@@ -499,6 +512,84 @@ tr.click:hover td{background:var(--navy-soft)}
     }).join('') : '<tr><td class="vacio" colspan="3">Nadie con esa búsqueda.</td></tr>';
   }
   $('pq').addEventListener('input', function () { if (PERM) permisos(); });
+
+  /* ---------- Perfiles (592_perfiles_pantalla.sql): el general, empresa · perfil y los extras de cada quien. La base decide qué
+     se ve (quien no es de la dirección no ve opciones que él no tiene) y quién cambia (solo daniel.nava; hnava, solo ver). ---------- */
+  var PF = null;
+  var EMP = { profase: '', decomsa: 'DECOMSA', quo: 'Quo', multinacional: 'Multinacional', cotsa: 'COTSA' };
+  function nomPerfil(p) { return p.empresa === 'profase' ? p.nombre : (EMP[p.empresa] || p.empresa) + ' · ' + p.nombre; }
+  async function perfiles(forzar) {
+    if (!PF || forzar) {
+      $('perf-l').innerHTML = '<tr><td class="vacio" colspan="4">Cargando…</td></tr>';
+      try { PF = await rpc('perfiles_lista') || {}; } catch (e) { $('perf-l').innerHTML = ''; error(falla(e)); return; }
+    }
+    $('perf-cat').innerHTML = (PF.perfiles || []).map(function (p) {
+      var abre = p.todo ? 'Todo el menú.' : (p.abre || []).length ? p.abre.map(function (a) { return a.nombre; }).join(', ') + '.' : 'Nada todavía.';
+      return '<div><b>' + esc(nomPerfil(p)) + '</b>' + esc(abre) + '</div>';
+    }).join('');
+    var q = norm($('fq').value);
+    var L = (PF.personas || []).filter(function (u) {
+      return !q || norm(u.nombre + ' ' + u.usuario + ' ' + (u.perfiles || []).map(nomPerfil).join(' ') + ' ' + (u.extras || []).map(function (x) { return x.nombre; }).join(' ')).indexOf(q) >= 0;
+    });
+    $('perf-l').innerHTML = L.length ? L.map(function (u) {
+      var ps = u.perfiles || [], xs = u.extras || [], i = PF.personas.indexOf(u);
+      return '<tr' + (PF.puede ? ' class="click" data-pf="' + i + '"' : '') + '><td class="w" data-l="Nombre"><div class="rs">' + esc(u.nombre) + '</div><div class="mut">' + esc(u.usuario) + (u.clave ? '' : ' · todavía sin contraseña') + '</div></td>'
+        + '<td class="w" data-l="Perfil por empresa">' + (ps.length ? ps.map(function (p) { return chip(nomPerfil(p) + (p.espera ? ' (en espera)' : ''), p.empresa === 'decomsa' ? 'az' : ''); }).join(' ') : '<span class="mut">Solo el general (sin perfil por empresa todavía: su menú sigue como siempre)</span>') + '</td>'
+        + '<td class="w" data-l="Además (extras)">' + (xs.length ? '<div class="perms">' + xs.map(function (x) { return '<span class="perm">' + esc(x.nombre) + '</span>'; }).join('') + '</div>' : '<span class="mut">Nada más</span>') + '</td>'
+        + '<td>' + (PF.puede ? '<button type="button" class="btn" data-pf="' + i + '">Cambiar</button>' : '') + '</td></tr>';
+    }).join('') : '<tr><td class="vacio" colspan="4">Nadie con esa búsqueda.</td></tr>';
+    $('perf-nota').textContent = PF.puede ? 'Toca a una persona para darle o quitarle un perfil o un extra; cada cambio queda en la bitácora de abajo.'
+      : PF.consulta ? 'Solo consulta: puedes ver los perfiles, pero no cambiarlos.'
+      : 'Los perfiles los cambia solo Héctor Daniel. Qué hacer: si a alguien le hace falta algo, pídeselo a él.';
+    var B = PF.bitacora || [];
+    $('perf-bit').hidden = !B.length;
+    $('perf-bit').innerHTML = B.length ? '<h3 style="margin:8px 0">Últimos cambios</h3>' + B.map(function (b) {
+      var que = b.tipo === 'perfil' ? nomPerfil({ empresa: b.empresa, nombre: ((PF.perfiles || []).filter(function (p) { return p.empresa === b.empresa && p.perfil === b.perfil; })[0] || {}).nombre || b.perfil })
+        : (((PF.claves || []).filter(function (k) { return k.clave === b.clave; })[0] || {}).nombre || b.clave);
+      return '<div class="mut">' + esc(mty(b.cuando, true)) + ' · ' + esc(b.por) + (b.accion === 'da' ? ' le dio a ' : ' le quitó a ') + esc(b.usuario) + ': ' + esc(que) + '</div>';
+    }).join('') : '';
+  }
+  $('fq').addEventListener('input', function () { if (PF) perfiles(); });
+  $('perf-l').addEventListener('click', function (ev) {
+    var el = ev.target.closest('[data-pf]'); if (!el || !PF || !PF.puede) return;
+    var u = PF.personas[+el.dataset.pf]; if (u) fichaPerfil(u);
+  });
+  function fichaPerfil(u) {
+    var tiene = {}, ext = {};
+    (u.perfiles || []).forEach(function (p) { tiene[p.empresa + ':' + p.perfil] = 1; });
+    (u.extras || []).forEach(function (x) { ext[x.clave] = 1; });
+    var ps = (PF.perfiles || []).filter(function (p) { return p.empresa !== 'profase' && !(p.empresa === 'decomsa' && p.perfil === 'direccion'); });
+    var html = '<p class="mut" style="margin-top:0">El perfil general lo tienen todos. La dirección no se cambia desde aquí.</p>'
+      + '<h3 style="margin:10px 0 6px">Perfil por empresa</h3>'
+      + ps.map(function (p) { var k = p.empresa + ':' + p.perfil; return '<label style="display:block;margin:4px 0"><input type="checkbox" data-pk="' + esc(k) + '"' + (tiene[k] ? ' checked' : '') + '> ' + esc(nomPerfil(p)) + '</label>'; }).join('')
+      + '<h3 style="margin:14px 0 6px">Además (extras)</h3>'
+      + (PF.claves || []).filter(function (k) { return ext[k.clave]; }).map(function (k) { return '<label style="display:block;margin:4px 0"><input type="checkbox" data-xk="' + esc(k.clave) + '" checked> ' + esc(k.nombre) + '</label>'; }).join('')
+      + '<label style="display:block;margin:8px 0 0">Agregar un extra: <select id="pf-nuevo"><option value="">(ninguno)</option>'
+      + (PF.claves || []).filter(function (k) { return !ext[k.clave]; }).map(function (k) { return '<option value="' + esc(k.clave) + '">' + esc(k.nombre) + '</option>'; }).join('') + '</select></label>';
+    abre({ kick: 'Usuarios del portal · Perfiles', titulo: u.nombre, resumen: esc(u.usuario), derecha: html,
+      acciones: [{ t: 'Guardar', tipo: 'b1', id: 'pf-guarda', accion: function (o) { guardaPerfil(u, tiene, ext, o); } }] });
+  }
+  async function guardaPerfil(u, tiene, ext, o) {
+    var cambios = [];
+    document.querySelectorAll('[data-pk]').forEach(function (c) {
+      var k = c.dataset.pk, s = k.split(':');
+      if (c.checked !== !!tiene[k]) cambios.push({ fn: 'perfil_cambia', args: { p_usuario: u.usuario, p_empresa: s[0], p_perfil: s[1], p_da: c.checked }, t: (c.checked ? 'Dar ' : 'Quitar ') + c.parentNode.textContent.trim() });
+    });
+    document.querySelectorAll('[data-xk]').forEach(function (c) {
+      if (!c.checked) cambios.push({ fn: 'perfil_extra_cambia', args: { p_usuario: u.usuario, p_clave: c.dataset.xk, p_da: false }, t: 'Quitar el extra ' + c.parentNode.textContent.trim() });
+    });
+    var nv = $('pf-nuevo') && $('pf-nuevo').value;
+    if (nv) cambios.push({ fn: 'perfil_extra_cambia', args: { p_usuario: u.usuario, p_clave: nv, p_da: true }, t: 'Dar el extra ' + $('pf-nuevo').selectedOptions[0].textContent });
+    if (!cambios.length) { o.cerrar(); return; }
+    if (!(await pregunta('A ' + u.nombre + ': ' + cambios.map(function (c) { return c.t; }).join('; ') + '. Su menú cambia desde que vuelva a entrar.', 'Sí, guardar', 'Cambiar perfiles'))) return;
+    try {
+      for (var i = 0; i < cambios.length; i++) {
+        if (cambios[i].fn === 'perfil_cambia') await rpc('perfil_cambia', cambios[i].args); else await rpc('perfil_extra_cambia', cambios[i].args);
+      }
+      o.cerrar(); avisa('Listo: los perfiles de ' + u.nombre + ' quedaron guardados.');
+    } catch (e) { error(falla(e)); }
+    await perfiles(true);
+  }
 
   /* ---------- Las bajas que avisó RH ---------- */
   function pintaRH() {
