@@ -916,6 +916,13 @@
     + '#pa-avisos:empty{display:none}'
     // durante un recorrido guiado no tapan lo que se está enseñando (se esconden y su tiempo no corre; regresan al terminar)
     + 'body:has(.rc-capa) #pa-avisos{visibility:hidden}'
+    // mientras haya avisos chicos, la página les deja su lugar abajo: lo último de la pantalla («Ver más», las páginas, un
+    // botón al final) sube arriba de ellos y nunca queda tapado (29-nov-2026: un aviso de Q Chat tapaba «Ver más» de la
+    // campanita). En las vistas de alto fijo la pantalla termina arriba de los avisos; en las que se desplazan, sobra lugar
+    // al final. SuperConta deja su propio lugar (sc_tab.js) y en un recorrido los avisos se esconden: ahí no se aparta nada.
+    + 'html.pa-hay body::after{content:"";display:block;flex:none;grid-column:1/-1;height:var(--pa-alto,0px);pointer-events:none}'
+    + 'html.pa-hay body[data-view="sc"]::after{display:none}'
+    + 'html.pa-hay body:has(.rc-capa)::after{display:none}'
     + '.pa-av{pointer-events:auto;box-sizing:border-box;max-width:100%;display:flex;flex-wrap:nowrap;align-items:center;gap:6px 8px;background:#1F3864;color:#fff;'
     + 'border-left:5px solid #F07A1E;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:8px 6px 8px 14px;'
     + 'font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;animation:pa-sube .18s ease-out}'
@@ -943,7 +950,7 @@
   function avAcomoda() {
     var c = document.getElementById('pa-avisos'); if (!c) return;
     c.style.bottom = '';
-    if (!c.firstChild) return;
+    if (!c.firstChild) { avLugar(0); return; }
     var r = c.getBoundingClientRect(), alto = 0;
     var cosas = [];
     ['.ll-pill', '.reu-c'].forEach(function (s) {
@@ -969,6 +976,15 @@
       alto = Math.max(alto, innerHeight - q.top + 10);
     });
     if (alto) c.style.bottom = Math.round(alto) + 'px';
+    avLugar(Math.round(innerHeight - c.getBoundingClientRect().top + 8));
+  }
+  // el lugar que la página les deja abajo a los avisos chicos (html.pa-hay y --pa-alto; el CSS, en CSS_AVISOS)
+  function avLugar(h) {
+    var de = document.documentElement;
+    if (h > 0) {
+      if (de.style.getPropertyValue('--pa-alto') !== h + 'px') de.style.setProperty('--pa-alto', h + 'px');
+      if (!de.classList.contains('pa-hay')) de.classList.add('pa-hay');
+    } else if (de.classList.contains('pa-hay')) { de.classList.remove('pa-hay'); de.style.removeProperty('--pa-alto'); }
   }
   // salió o se quitó un aviso chico: quien deba hacerle lugar (SuperConta deja dónde escribir arriba de ellos) se entera
   var avN = 0;
