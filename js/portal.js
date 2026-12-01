@@ -246,6 +246,47 @@
   var P = { sb: sb, DOMINIO: DOMINIO, perfil: null, uid: null, consulta: false };
   window.PORTAL = P;
 
+  /* ---- Las imágenes de la cubeta nunca se quedan en blanco (Héctor Daniel Nava, 30-nov-2026, 18:47 y 18:48, en Marketing ›
+     Autorizar publicaciones: «Por qué no se ve? Corrígelo»; «Tanto es esta publicación como en todas; no puede volver a pasar
+     esto»). Una imagen privada se ve con una liga firmada que vence (de 1 a 6 horas); si la pantalla se queda abierta más
+     tiempo (la app del celular la deja viva) o la imagen se carga tarde (al deslizar), la liga ya venció y la imagen sale en
+     blanco. Para todo el CRM, lo de hoy y lo nuevo: si falla una imagen con liga firmada de la cubeta, se pide otra liga del
+     mismo archivo (con la sesión de quien la ve: la cubeta decide igual que antes) y se pone sola, hasta dos veces por imagen,
+     juntas las que fallen a la vez. Una pantalla con su propio arreglo marca sus imágenes con data-fr y aquí no se tocan
+     (Autorizar publicaciones). Lo cuida construir.py (exige_imagenes_firmadas()) y lo prueba prueba_imagenes_firmadas.py. ---- */
+  (function () {
+    var PRE = SB_URL + '/storage/v1/object/sign/', RX = /^([^/?#]+)\/([^?#]+)\?/, cola = {}, t = null;
+    function va() {
+      var c = cola; cola = {}; t = null;
+      Object.keys(c).forEach(function (cub) {
+        var rutas = Object.keys(c[cub]);
+        sb.storage.from(cub).createSignedUrls(rutas, 3600).then(function (s) {
+          ((s && s.data) || []).forEach(function (x) {
+            if (!x || x.error || typeof x.signedUrl !== 'string' || x.signedUrl.indexOf(PRE) !== 0 || !c[cub][x.path]) return;
+            c[cub][x.path].forEach(function (im) { try { im.src = x.signedUrl; } catch (e) {} });
+          });
+        }).catch(function () { /* se queda como estaba */ });
+      });
+    }
+    P.firmaDeNuevo = function (im) {
+      if (!im || im.tagName !== 'IMG' || im.hasAttribute('data-fr')) return false;
+      var src = im.getAttribute('src') || '';
+      if (src.indexOf(PRE) !== 0) return false;
+      var m = RX.exec(src.slice(PRE.length));
+      if (!m) return false;
+      im.__firmas = (im.__firmas || 0) + 1;
+      if (im.__firmas > 2) return false;
+      var cub, ruta;
+      try { cub = decodeURIComponent(m[1]); ruta = decodeURIComponent(m[2]); } catch (e) { return false; }
+      cola[cub] = cola[cub] || {};
+      (cola[cub][ruta] = cola[cub][ruta] || []).push(im);
+      if (!t) t = setTimeout(va, 80);
+      return true;
+    };
+    document.addEventListener('error', function (e) { try { P.firmaDeNuevo(e.target); } catch (x) {} }, true);
+    document.addEventListener('load', function (e) { var im = e.target; if (im && im.tagName === 'IMG' && im.__firmas && im.naturalWidth > 0) im.__firmas = 0; }, true);
+  })();
+
   /* ---- ¿El marco de una pantalla se está viendo? (revisión nocturna del 20-nov-2026) Una sola regla para todo el portal:
      tiene caja en la página y el navegador lo pinta. Así vale igual si su pantalla se esconde del todo (display:none) o si
      se esconde guardando lo ya acomodado (content-visibility:hidden y data-escondida en su marco, como Variaciones /

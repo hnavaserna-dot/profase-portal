@@ -76,7 +76,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=Public+Sans:wght@400;500;600&display=swap">
-<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=5aa4dc1d31"></script><script src="js/tabla-pegada.js?v=39e4e89ac1"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=54b3472b05"></script><script src="js/marca.js?v=79ec165350"></script><script src="js/filtros.js?v=59c3845b59"></script><script src="js/paginas.js?v=6ea322887b"></script><script src="js/pilas.js?v=448072076e"></script>
+<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=fd96c833ac"></script><script src="js/tabla-pegada.js?v=39e4e89ac1"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=54b3472b05"></script><script src="js/marca.js?v=79ec165350"></script><script src="js/filtros.js?v=59c3845b59"></script><script src="js/paginas.js?v=6ea322887b"></script><script src="js/pilas.js?v=448072076e"></script>
 <style>
 /* Portal PROFASE · Marketing › Autorizar publicaciones, antes Administración › Campañas Facebook (24-nov-2026: se mudó al
    menú Marketing; la misma pantalla) (Héctor Daniel, 3-nov-2026, 12:12 a 12:24: «desde el crm te puedo
@@ -454,6 +454,76 @@ button,select,input,textarea{font:inherit;color:inherit}
     } catch (e) {}
   }
 
+  /* ---------- Las imágenes nunca en blanco (Héctor Daniel Nava, 30-nov-2026, 18:47 y 18:48, con la captura de su iPhone:
+     «Por qué no se ve? Corrígelo»; «Tanto es esta publicación como en todas; no puede volver a pasar esto»). Lo que pasaba:
+     la liga de cada imagen dura una hora y la pantalla se vuelve a pintar sola (al regresar a la pestaña, cada 30 s
+     mientras algo entra a Facebook y después de cada botón); con la pantalla abierta más de una hora (la app del celular la
+     deja viva), cada repintado ponía la liga vencida, la cubeta contestaba que no y la imagen quedaba en blanco; la liga
+     nueva sí se pedía, pero solo se ponía donde no había imagen, así que ninguna se arreglaba. Ahora: (1) nunca se pinta una
+     liga que ya no está vigente (a los 50 minutos se pide otra); (2) con la liga nueva se cambian todas las que no se ven;
+     (3) si una imagen falla al cargar (también la que se carga al deslizar, ya con la liga vencida), se pide otra liga sola,
+     juntas las que fallen a la vez, hasta tres veces; (4) si aun así no, sale «No se pudo cargar la imagen» y al picarle se
+     vuelve a intentar; (5) la imagen en grande también pide su liga si ya venció. La capa común de js/portal.js
+     (PORTAL.firmaDeNuevo) hace lo mismo con cualquier otra imagen de la cubeta en todo el CRM; esta pantalla lleva la suya
+     (data-fr) porque además guarda la liga para la imagen en grande y los Reels. Prueba: prueba_imagenes_firmadas.py. */
+  var IMGF = {}, MALAS = {}, MALAS_T = null;
+  function imgHtml(r, alt) {
+    return '<img src="' + esc(URLS[r]) + '" alt="' + esc(alt || 'Imagen de la publicación') + '" loading="lazy" decoding="async" data-fr="' + esc(r) + '">';
+  }
+  function sinFotoHtml() { return '<span class="sin">No se pudo cargar la imagen. Qué hacer: revisa tu internet y pícale aquí para volver a intentar.</span>'; }
+  function seVeFoto(im) { return !!im && im.complete && im.naturalWidth > 0; }
+  // cada imagen de la lista que no se ve: la liga vigente (si la hay) o el aviso; la que ya se ve no se toca
+  function arreglaFotos(soloR) {
+    var l = $('lista');
+    if (!l) return;
+    l.querySelectorAll('.foto[data-r]').forEach(function (f) {
+      var r = f.getAttribute('data-r'), im = f.querySelector('img');
+      if (soloR && soloR.indexOf(r) < 0) return;
+      if (seVeFoto(im)) return;
+      if (fresca(r)) {
+        if (im && im.getAttribute('src') === URLS[r] && !im.complete) return;     // ya va cargando con la liga buena
+        if (im && im.getAttribute('src') !== URLS[r]) { im.src = URLS[r]; return; }
+        if (!im) { f.innerHTML = imgHtml(r, f.getAttribute('data-alt')); return; }
+        if (im.complete && !im.naturalWidth && (IMGF[r] || 0) <= 3) return;       // la está reparando fotoFalla()
+      }
+      if (!f.querySelector('.sin')) f.innerHTML = sinFotoHtml();
+    });
+  }
+  function fotoFalla(im) {
+    var r = im.getAttribute('data-fr');
+    if (!r) return;
+    IMGF[r] = (IMGF[r] || 0) + 1;
+    if (URLS[r] === im.getAttribute('src')) { delete URLS[r]; delete URL_T[r]; }   // esa liga ya no sirve: se pide otra
+    MALAS[r] = 1;
+    clearTimeout(MALAS_T);
+    MALAS_T = setTimeout(reparaFotos, 80);
+  }
+  async function reparaFotos() {
+    var rs = Object.keys(MALAS);
+    MALAS = {};
+    if (!rs.length) return;
+    var pedir = rs.filter(function (r) { return (IMGF[r] || 0) <= 3; });
+    if (pedir.length) await urls(pedir);
+    var l = $('lista');
+    if (!l) return;
+    l.querySelectorAll('.foto[data-r]').forEach(function (f) {
+      var r = f.getAttribute('data-r'), im = f.querySelector('img');
+      if (rs.indexOf(r) < 0 || seVeFoto(im)) return;
+      if ((IMGF[r] || 0) <= 3 && fresca(r)) { if (im) im.src = URLS[r]; else f.innerHTML = imgHtml(r, f.getAttribute('data-alt')); }
+      else f.innerHTML = sinFotoHtml();
+    });
+  }
+  document.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.hasAttribute('data-fr')) fotoFalla(t); }, true);
+  document.addEventListener('load', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.hasAttribute('data-fr') && t.naturalWidth > 0) IMGF[t.getAttribute('data-fr')] = 0; }, true);
+  async function verGrande(r0, p) {
+    if (!fresca(r0)) await urls([r0]);
+    if (!URLS[r0]) { error('No se pudo abrir la imagen en grande. Qué hacer: revisa tu internet y vuelve a intentar.'); return; }
+    var vi = $('visor-img');
+    vi.onerror = async function () { vi.onerror = null; delete URLS[r0]; delete URL_T[r0]; await urls([r0]); if (URLS[r0]) vi.src = URLS[r0]; };
+    vi.src = URLS[r0]; vi.alt = 'Imagen de la publicación ' + (p.tema || p.id); $('visor').hidden = false;
+    try { $('visor-cierra').focus(); } catch (e) {}
+  }
+
   /* ---------- los Reels: que se vean siempre bien (27-nov-2026, Héctor Daniel Nava: «Los videos no funcionan a la
      perfección. Se traban, se detienen… Corrígelo para poderlo ver siempre a la perfección»). Lo que los cortaba:
      (1) la pantalla se vuelve a pintar sola (cada 30 s mientras algo entra a Facebook, al regresar a la pestaña y después
@@ -681,10 +751,11 @@ button,select,input,textarea{font:inherit;color:inherit}
     return b.length ? '<div class="acc">' + b.join('') + '</div>' : '';
   }
   // 506: la pieza como saldrá: una imagen, el carrusel (se desliza) o el Reel (video)
+  // 30-nov-2026: solo con una liga vigente (la vencida dejaba la imagen en blanco; ver «Las imágenes nunca en blanco»)
   function foto(p, r, i, n) {
-    var u = URLS[r];
-    return '<button class="foto" type="button" data-a="foto" data-r="' + esc(r) + '" aria-label="Ver la imagen ' + (n > 1 ? (i + 1) + ' de ' + n + ' ' : '') + 'en grande">'
-      + (u ? '<img src="' + esc(u) + '" alt="Imagen ' + (n > 1 ? (i + 1) + ' de ' + n + ' ' : '') + 'de la publicación ' + esc(p.tema || p.id) + '" loading="lazy">' : '<span class="sin">Cargando la imagen…</span>') + '</button>';
+    var alt = 'Imagen ' + (n > 1 ? (i + 1) + ' de ' + n + ' ' : '') + 'de la publicación ' + (p.tema || p.id);
+    return '<button class="foto" type="button" data-a="foto" data-r="' + esc(r) + '" data-alt="' + esc(alt) + '" aria-label="Ver la imagen ' + (n > 1 ? (i + 1) + ' de ' + n + ' ' : '') + 'en grande">'
+      + (fresca(r) ? imgHtml(r, alt) : '<span class="sin">Cargando la imagen…</span>') + '</button>';
   }
   // 27-nov-2026: solo la caja; el <video> lo pone montaVideos() y es el mismo de siempre para esa tarjeta
   function video(p, r) {
@@ -756,14 +827,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     var faltan = []; $('lista').querySelectorAll('.pub').forEach(function (el) { var p = pubs().filter(function (x) { return x.id === el.getAttribute('data-p'); })[0]; if (p) medios(p).forEach(function (m) { if (m.ruta && !fresca(m.ruta)) faltan.push(m.ruta); }); });
     // 27-nov-2026: los Reels que ya estaban regresan a su caja en este mismo momento (el que iba sonando sigue sonando)
     montaVideos(!faltan.length);
-    if (faltan.length) urls(faltan).then(function () {
-      $('lista').querySelectorAll('.foto[data-r]').forEach(function (f) {
-        var r = f.getAttribute('data-r');
-        if (f.querySelector('img')) return;
-        f.innerHTML = URLS[r] ? '<img src="' + esc(URLS[r]) + '" alt="' + esc(f.getAttribute('aria-label').replace(/^Ver la /, '').replace(/ en grande$/, '')) + '" loading="lazy">' : '<span class="sin">No se pudo cargar la imagen. Qué hacer: revisa tu internet y vuelve a abrir esta pestaña.</span>';
-      });
-      montaVideos(true);
-    });
+    if (faltan.length) urls(faltan).then(function () { arreglaFotos(); montaVideos(true); });
     vigila();
   }
 
@@ -1049,7 +1113,15 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (a === 'promo') return dlgPromo(p);
     if (a === 'verpromo') { var pc = promoDe(p.id), ec = pc && document.querySelector('[data-promo="' + pc.id + '"]'); if (ec) try { ec.scrollIntoView({ block: 'center' }); ec.focus(); } catch (e) {} return; }
     if (a === 'mas') { var t = el.querySelector('.txt'); var corto = t.classList.toggle('corto'); b.textContent = corto ? 'Ver todo el texto' : 'Ver menos'; return; }
-    if (a === 'foto') { var r0 = (b && b.getAttribute('data-r')) || p.imagen; if (!URLS[r0]) return; $('visor-img').src = URLS[r0]; $('visor-img').alt = 'Imagen de la publicación ' + (p.tema || p.id); $('visor').hidden = false; try { $('visor-cierra').focus(); } catch (e) {} return; }
+    if (a === 'foto') {
+      var r0 = (b && b.getAttribute('data-r')) || p.imagen, im0 = b && b.querySelector('img');
+      if (!seVeFoto(im0)) {          // no se ve: se vuelve a intentar (no abre una imagen en grande vacía)
+        IMGF[r0] = 0; delete URLS[r0]; delete URL_T[r0];
+        if (b) b.innerHTML = '<span class="sin">Cargando la imagen…</span>';
+        await urls([r0]); arreglaFotos([r0]); return;
+      }
+      return verGrande(r0, p);
+    }
     if (a === 'autoriza') {
       b.disabled = true;
       try { await rpc('fb_autoriza', { p_campana: p.campana, p_pubs: [p.id] }); await hecho('Autorizada la del ' + p.cuando + '. ' + (p.entra ? 'Entra sola a Facebook cuando quepa.' : 'En un par de minutos queda programada en Facebook.')); }
