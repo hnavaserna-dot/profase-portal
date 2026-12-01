@@ -3087,8 +3087,22 @@
       GUARDA_PEND[col] = { t: t };
     });
   }
+  /* Cuándo una colección ya pasó por lo guardado en este navegador y ya va en camino (revisión nocturna del 1-dic-2026).
+     La primera vez, revisar lo guardado (IndexedDB) tarda unos cuantos turnos de la página; si en ese momento la página se
+     pone a armar algo pesado (Variaciones arma su tabla), la bajada no empieza hasta que termina (en la laptop lenta,
+     ~1.5 s después). P.colArranco(cols, ms) deja esperar a que ya vayan en camino (o a que se usó lo guardado), con tope. */
+  var ARRANCO = {};
+  function arranco(col) { var a = ARRANCO[col]; if (a && !a.ya) { a.ya = true; a.ok(); } }
+  P.colArranco = function (cols, ms) {
+    var ps = (cols || []).map(function (c) { var a = ARRANCO[c]; return a && !a.ya ? a.p : null; }).filter(Boolean);
+    if (!ps.length) return Promise.resolve();
+    // y un turno más, para que las peticiones que salen detrás de la sesión ya hayan salido antes de armar
+    return Promise.race([Promise.all(ps), new Promise(function (r) { setTimeout(r, ms || 400); })])
+      .then(function () { return new Promise(function (r) { setTimeout(r, 0); }); });
+  };
   function colAlDia(col) {
     var e = ESPEJO[col] || (ESPEJO[col] = { filas: null, vuelo: null, lista: null, t: 0, guardado: false });
+    if (!ARRANCO[col]) { var ok0; ARRANCO[col] = { p: new Promise(function (r) { ok0 = r; }), ya: false }; ARRANCO[col].ok = ok0; }
     if (e.vuelo) return e.vuelo;
     e.vuelo = (async function () {
       var g = null;
@@ -3098,13 +3112,16 @@
           g = await guardadaCol(col).catch(function () { return null; });
         }
         if (g) {
+          arranco(col);   // lo guardado: ya va la pregunta de su huella
           var hb = await huellaBase(col);
           e.filas = {};
           g.filas.forEach(function (x) { e.filas[x.id] = x; });
           if (hb && hb === g.h) { e.lista = g.filas; e.t = Date.now(); e.deGuardado = true; return g.filas; }   // nada cambió: no se baja nada
           // si cambió algo (o no se pudo preguntar), abajo: la lista de versiones y solo lo que cambió
         } else {
-          var todo = await conCampos(function (c) { return todaLaCol(col, c); });
+          var bajada = conCampos(function (c) { return todaLaCol(col, c); });
+          arranco(col);   // ya va en camino
+          var todo = await bajada;
           e.filas = {};
           todo.forEach(function (x) { e.filas[x.id] = x; });
           e.lista = todo; e.t = Date.now(); e.deGuardado = false;
