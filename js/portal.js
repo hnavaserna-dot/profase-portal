@@ -3908,6 +3908,61 @@
     botonActualizar(dd);
     pideFoto(p, perfil);
     window.__pideFoto = function () { pideFoto(p, perfil, true); };   // para verla en las pruebas
+    avisoLlave();
+  }
+
+  /* Llave de continuidad «HDN ya no está» (profase-datos/portal/sql/606_llave_continuidad.sql; Héctor Daniel Nava, pieza 3
+     del «Acceso de HNR»): si Héctor Nava Ramos abrió la llave desde su Claude, a Héctor Daniel Nava le sale arriba, en todas
+     las pantallas, un aviso rojo con «Cancelar la llave» (un clic, sin ventana). A quién le sale lo decide la base
+     (cont_aviso(): solo daniel.nava; a hnava nunca, porque HNR no entra al CRM). Se revisa al entrar y cada 5 minutos. Dentro
+     de una pestaña (iframe) no sale: ya está en la página de arriba. */
+  function avisoLlave() {
+    if (window.top !== window) return;
+    var caja = null, ocupado = false;
+    function estilo() {
+      if (document.getElementById('llave-estilo')) return;
+      var st = document.createElement('style'); st.id = 'llave-estilo';
+      st.textContent = '#llave-aviso{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0;padding:10px 14px;'
+        + 'background:#b42318;color:#fff;font:600 15px/1.35 system-ui,-apple-system,"Segoe UI",Arial,sans-serif;position:relative;z-index:48}'
+        + '#llave-aviso .llave-txt{flex:1 1 240px;min-width:0;overflow-wrap:break-word}'
+        + '#llave-aviso .llave-btn{flex:0 0 auto;min-height:40px;padding:8px 16px;border:0;border-radius:8px;background:#f28c28;'
+        + 'color:#1d1d1f;font:700 15px/1.2 inherit;cursor:pointer}'
+        + '#llave-aviso .llave-btn:focus-visible{outline:3px solid #fff;outline-offset:2px}'
+        + '#llave-aviso .llave-btn[disabled]{opacity:.7;cursor:default}';
+      document.head.appendChild(st);
+    }
+    function quita() { if (caja) { caja.remove(); caja = null; } }
+    async function revisa() {
+      if (ocupado) return;
+      var r; try { r = await sb.rpc('cont_aviso'); } catch (e) { return; }
+      var d = r && !r.error ? r.data : null;
+      if (!d || !d.texto) { quita(); return; }
+      if (!caja) {
+        estilo();
+        caja = document.createElement('div'); caja.id = 'llave-aviso'; caja.setAttribute('role', 'alert');
+        var t = document.createElement('span'); t.className = 'llave-txt';
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'llave-btn'; b.textContent = 'Cancelar la llave';
+        caja.appendChild(t); caja.appendChild(b);
+        b.onclick = async function () {
+          ocupado = true; b.disabled = true; b.textContent = 'Cancelando…';
+          var c; try { c = await sb.rpc('cont_cancela'); } catch (e) { c = { error: e }; }
+          if (c && !c.error && c.data && c.data.ok) {
+            t.textContent = 'Listo: cancelaste la llave de continuidad. Héctor Nava Ramos sigue de solo consulta.';
+            b.remove(); caja.style.background = '#1f5f3a';
+            setTimeout(function () { ocupado = false; quita(); }, 6000);
+          } else {
+            ocupado = false; b.disabled = false; b.textContent = 'Cancelar la llave';
+            t.textContent = 'No se pudo cancelar: ' + ((c && c.data && c.data.error) || (c && c.error && c.error.message) || 'intenta otra vez') + '.';
+          }
+        };
+        var h = document.querySelector('header.band') || document.querySelector('body > header');
+        if (h && h.parentNode) h.insertAdjacentElement('afterend', caja);
+        else document.body.insertBefore(caja, document.body.firstChild);
+      }
+      caja.querySelector('.llave-txt').textContent = d.texto;
+    }
+    revisa();
+    setInterval(revisa, 5 * 60 * 1000);
   }
 
   /* Botón de modo claro / oscuro, a la derecha del nombre: la luna pasa a oscuro y el sol regresa a claro.
