@@ -403,6 +403,53 @@
      {doc, nombre}), el botón «PDF» de al lado baja ese en lugar del libro pasado a PDF: así el par Excel y PDF sigue siendo
      uno solo (Tesorería › Cobranza, su estado de cuenta: Héctor Daniel Nava, 12-nov-2026, 12:48). Se arma aquí adentro,
      con «Original (sin marca)» ya escogido (sinMarca()). */
+  /* ---------- Filtros en los títulos y títulos fijos (1-dic-2026; Fernando Cadengo: «Si así es», a 1 b y 2 a) ----------
+     Todo Excel que baja con guardar() trae, en las hojas con una sola tabla (un solo renglón de títulos de cabecera()),
+     la flechita de filtro en cada título, de los títulos al último renglón de datos (el renglón «Total…» y lo de abajo
+     quedan fuera, para que al filtrar u ordenar no se descuadre), y el renglón de títulos inmovilizado al bajar. Las
+     hojas con varias tablas se quedan como estaban (Excel deja un solo filtro por hoja), y no se toca la hoja que ya trae
+     su propio filtro, sus tablas de Excel o su inmovilizado. ws.__sinFiltros = true deja una hoja sin nada de esto. */
+  function txtCelda(v) {
+    if (v && typeof v === 'object') v = v.richText ? v.richText.map(function (t) { return t.text; }).join('') : (v.result != null ? v.result : (v.text != null ? v.text : ''));
+    return v == null ? '' : String(v).trim();
+  }
+  function filtrosYTitulos(wb) {
+    (wb.worksheets || []).forEach(function (ws) {
+      try {
+        var mk = ws.__mk; if (!mk || !mk.cab || ws.__sinFiltros) return;
+        var filas = {}; mk.cab.forEach(function (x) { filas[x.fila] = x; });
+        var ks = Object.keys(filas); if (ks.length !== 1) return;
+        var cab = filas[ks[0]], f0 = cab.fila, c1 = cab.desde, c2 = cab.hasta;
+        if (!(f0 > 0 && c2 >= c1)) return;
+        var vs = ws.views || [], yaFija = vs.some(function (v) { return v && (v.state === 'frozen' || v.state === 'split'); });
+        if (!yaFija) { var vw = Object.assign({}, vs[0] || {}, { state: 'frozen', xSplit: 0, ySplit: f0 }); delete vw.topLeftCell; delete vw.activeCell; ws.views = [vw]; }
+        if (ws.autoFilter || (ws.tables && Object.keys(ws.tables).length)) return;
+        // los renglones anotados sin armar (tablas grandes, renglones()) cuentan como datos
+        var dif = (ws.__renglones || []).map(function (b) { return { a: b.r0, z: b.r0 + b.filas.length - 1, b: b }; });
+        var ult = f0, r = f0 + 1, tope = Math.max(ws.rowCount, dif.reduce(function (m, d) { return Math.max(m, d.z); }, 0));
+        while (r <= tope) {
+          var d = null; for (var i = 0; i < dif.length; i++) if (r >= dif[i].a && r <= dif[i].z) { d = dif[i]; break; }
+          if (d) {
+            var parar = false;
+            for (var k = r - d.a; k < d.b.filas.length; k++) {
+              var fx = d.b.filas[k] || [], hay = false;
+              for (var j = c1 - 1; j < c2 && j < fx.length; j++) if (txtCelda(fx[j]) !== '') { hay = true; break; }
+              if (!hay || /^total(es)?\b/i.test(txtCelda(fx[c1 - 1]))) { parar = true; break; }
+              ult = d.a + k;
+            }
+            if (parar) break;
+            r = d.z + 1; continue;
+          }
+          var row = ws.findRow(r), hay2 = false, prim = '';
+          if (row) for (var c = c1; c <= c2; c++) { var t = txtCelda(row.getCell(c).value); if (t !== '') { if (!hay2) prim = t; hay2 = true; } }
+          if (!hay2 || /^total(es)?\b/i.test(prim)) break;
+          ult = r; r++;
+        }
+        if (ult > f0) ws.autoFilter = { from: { row: f0, column: c1 }, to: { row: ult, column: c2 } };
+      } catch (e) { /* si algo no se pudo leer, la hoja baja como siempre */ }
+    });
+  }
+
   async function guardar(wb, nombre, op) {
     try {
       if (PIDE_PDF && Date.now() - PIDE_PDF < 180000) {
@@ -419,6 +466,7 @@
         return await bajar(doc.output('blob'), base + '.pdf');
       }
       PIDE_PDF = 0;
+      filtrosYTitulos(wb);
       var datos = await escribeXlsx(wb);
       return await bajar(new Blob([datos], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nombre);
     } finally { ORIGINAL = 0; }
