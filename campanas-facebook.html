@@ -319,6 +319,13 @@ button,select,input,textarea{font:inherit;color:inherit}
 .prm .fil .mut{font-size:12.5px}
 .prm .sug{margin:8px 14px 0}
 .prm .sug.reco{margin:12px 14px 0;border-style:solid}
+/* 619: lo que sugiere Claude, con su día (Héctor Daniel Nava, 1-dic-2026, 12:08: «No, tú decide…») */
+.prm .sugs ul{margin:6px 0 0;padding:0;list-style:none}
+.prm .sugs li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:7px 0;border-top:1px dashed var(--line);min-width:0}
+.prm .sugs li>span{min-width:0;flex:1 1 260px;overflow-wrap:anywhere}
+.prm .sugs li small{display:block;color:var(--muted);font-size:12px}
+.obj-auto{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 12px;overflow-wrap:anywhere;font-size:13.5px}
+.obj-auto small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 .prc .org{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere;border-top:1px dashed var(--line);padding-top:6px}
 .prc .org b{color:var(--ink);font-weight:650}
 .prc.ilumina{outline:2px solid var(--accent);outline-offset:2px}
@@ -1239,7 +1246,7 @@ button,select,input,textarea{font:inherit;color:inherit}
               registros: ['Registros a la prueba gratis', 'Meta la enseña a quien es más probable que se registre a la prueba gratis (lleva el botón «Registrarte» y la liga).'],
               interaccion: ['Interacción', 'Meta la enseña a quien es más probable que reaccione, comente o comparta (como las de antes).'] };
   function objTxt(o) { return (OBJ[o] || OBJ.interaccion)[0]; }
-  function sugTxt(sg) { return sg ? '<b>Sugerencia de Claude:</b> ' + esc(pesos(sg.monto_dia)) + ' al día por ' + esc(sg.dias) + ' días (' + esc(pesos(sg.total)) + ')' + (OBJ[sg.objetivo] ? ', para «' + esc(objTxt(sg.objetivo)) + '»' : '') + (sg.porque ? '. ' + esc(sg.porque) : '.') : ''; }
+  function sugTxt(sg) { return sg ? '<b>Sugerencia de Claude:</b> ' + esc(pesos(sg.monto_dia)) + ' al día por ' + esc(sg.dias) + ' días (' + esc(pesos(sg.total)) + ')' + (sg.dia ? ', para el ' + esc(fecha(sg.dia)) : '') + (sg.porque ? '. ' + esc(sg.porque) : '.') : ''; }
   function tarjetaPromo(x, mas) {
     var e = PEST[x.estado] || [x.estado, ''];
     var h = '<article class="prc' + (x.viva ? ' viva' : '') + '" data-promo="' + esc(x.id) + '" tabindex="-1">'
@@ -1323,6 +1330,28 @@ button,select,input,textarea{font:inherit;color:inherit}
     return '<div class="sug reco" id="prm-reco"><b>Lo último que te recomendó Claude</b>' + (RECO.en ? ' <span class="mut">(' + esc(fechaHora(RECO.en)) + ')</span>' : '')
       + '<br><b>' + esc(RECO.titulo) + '</b>' + (RECO.texto ? ' ' + esc(RECO.texto) : '') + (RECO.detalle ? '<br>' + esc(RECO.detalle) : '') + '</div>';
   }
+  // 619: lo que sugiere Claude, con su día (fb_promo_sug.dia): la fecha, el monto, los días, el total, qué busca y, el día que toca
+  // (si ya salió), «Promocionar» con todo lleno; ya promocionada, lo dice.
+  function hoyMty() { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date()); } catch (e) { return new Date().toISOString().slice(0, 10); } }
+  function sugeridas() {
+    var sg = (PROMO && PROMO.sugerencias) || {};
+    return Object.keys(sg).filter(function (k) { return k !== '*' && sg[k] && sg[k].dia; })
+      .map(function (k) { var x = {}; Object.keys(sg[k]).forEach(function (c) { x[c] = sg[k][c]; }); x.pub = k; return x; })
+      .sort(function (a, b) { return a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.pub < b.pub ? -1 : 1; });
+  }
+  function sugeridasHtml() {
+    var L = sugeridas(); if (!L.length) return '';
+    var hoy = hoyMty(), au = ((PROMO.objetivos || {}).auto) || { objetivo: 'visitas' }, todas = pubsTodas();
+    return '<div class="sug sugs" id="prm-sugs"><b>Lo que sigue: lo que sugiere Claude</b> <span class="mut">(qué busca y a quién, lo pone el CRM; tú solo das el clic)</span><ul>' + L.map(function (s) {
+      var p = todas.filter(function (x) { return x.id === s.pub; })[0], sal = !!(p && publicada(p)), tot = Math.round((+s.monto_dia || 0) * (+s.dias || 0) * 100) / 100, dia = String(s.dia).slice(0, 10);
+      var est = s.hecha ? '<span class="mut">Ya la promocionaste.</span>'
+        : sal && dia <= hoy ? (CONSULTA ? '<span class="mut">Toca hoy.</span>' : promoDe(s.pub) ? '<span class="mut">Ya tiene una promoción en curso.</span>'
+                                : '<button class="btn acento chico" type="button" data-prsug="' + esc(s.pub) + '">Promocionar</button>')
+        : '<span class="mut">' + (sal ? 'Toca el ' : 'Sale el ') + esc(fecha(dia)) + '</span>';
+      return '<li><span><b>' + esc(fecha(dia)) + '</b> · ' + esc(p ? (p.tema || p.cuando || s.pub) : s.pub) + ': ' + esc(pesos(s.monto_dia)) + ' al día × ' + esc(s.dias)
+        + (+s.dias === 1 ? ' día' : ' días') + ' = <b>' + esc(pesos(tot)) + '</b> · ' + esc(objTxt(au.objetivo)) + (s.porque ? '<small>' + esc(s.porque) + '</small>' : '') + '</span>' + est + '</li>';
+    }).join('') + '</ul></div>';
+  }
   function prmVe() { return PAG === 'quo' && !!PROMO; }
   function prmTodas() { return ((PROMO && PROMO.promos) || []).filter(function (x) { return !CAMP || x.campana === CAMP; }); }
   function prmLista() { return prmTodas().filter(function (x) { return PRMF === 'todas' || (PRMF === 'vivas' ? x.viva : !x.viva); }); }
@@ -1382,6 +1411,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     var h = '<header><div style="min-width:0"><h2 id="prm-t">Promocionadas: cómo nos fue</h2><div class="mut">Lo que pagaste para que Meta enseñara publicaciones de Sistemas Quo en Facebook e Instagram (México) y lo que regresó: personas, clics, visitas a www.quosistemas.com y registros a la prueba gratis. Se mide cada hora mientras corre.</div></div>'
       + '<div class="acciones">' + (CONSULTA ? '' : '<button class="btn chico" type="button" id="prm-tope">Tope y límite</button><button class="btn acento chico" type="button" id="prm-otra">Promocionar otra</button>') + '</div></header>';
     h += recoHtml();
+    h += sugeridasHtml();
     h += '<div class="tope">'
       + caja2('Gastado', pesos(t.gas), t.aut ? 'de ' + pesos(t.aut) + ' autorizado' : '', true)
       + caja2('Registros a la prueba', NF.format(t.reg), '', true)
@@ -1402,6 +1432,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       : '<div class="msgs"><div class="mut">' + (T.length ? 'Ninguna en «' + esc(PRMFS[PRMF]) + '».' : 'Todavía no hay promociones.') + '</div></div>';
     el.innerHTML = h;
     if ($('prm-tope')) $('prm-tope').onclick = dlgTope;
+    el.querySelectorAll('[data-prsug]').forEach(function (b) { b.onclick = function () { if (window.__fbAbre) window.__fbAbre('promo:' + b.getAttribute('data-prsug')); }; });
     if ($('prm-otra')) $('prm-otra').onclick = function () { TAB = 'pub'; pinta(); };
     if ($('prm-x')) $('prm-x').onclick = excelPrm;
     el.querySelectorAll('[data-prf]').forEach(function (b) { b.onclick = function () { PRMF = b.getAttribute('data-prf'); pinta(); }; });
@@ -1467,18 +1498,14 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (PROMO.quo_espera) return error('Sistemas Quo no promociona nada hasta que abra la venta. Qué hacer: espera a que se abra la venta; esto queda listo para ese día.');
     if (a.tope_mes == null || a.limite_registro == null) return dlgTope();
     var sg = sugDe(p.id), min = +a.monto_min || 20, max = +a.dias_max || 30, ob = PROMO.objetivos || {};
-    var se = function (o) { return o === 'interaccion' || o === 'visitas' || !!(ob[o] && ob[o].ok); };
-    var o0 = sg && OBJ[sg.objetivo] && se(sg.objetivo) ? sg.objetivo : 'visitas';
-    var radios = ['visitas', 'registros', 'interaccion'].map(function (o) {
-      var puede = se(o), porque = !puede && ob[o] && ob[o].porque ? ob[o].porque : '';
-      return '<label class="obj-op' + (puede ? '' : ' gris') + '"><input type="radio" name="pr-obj" value="' + o + '"' + (o === o0 ? ' checked' : '') + (puede ? '' : ' disabled')
-        + '><span><b>' + esc(OBJ[o][0]) + (o === 'visitas' ? ' (recomendada)' : o === 'interaccion' ? ' (como hoy)' : '') + '</b><small>' + esc(OBJ[o][1]) + '</small>'
-        + (porque ? '<small class="porque">' + esc(porque) + '</small>' : '') + '</span></label>';
-    }).join('');
+        /* 619 (Héctor Daniel Nava, 1-dic-2026, 12:08: «No, tú decide…»): qué busca Meta lo pone el CRM (fb_promos_lista › objetivos › auto:
+       visitas hasta que el Píxel lleve 50 registros en 7 días; luego registros). Aquí solo se lee cuál va y por qué. */
+    var au = ob.auto && OBJ[ob.auto.objetivo] ? ob.auto : { objetivo: 'visitas', porque: '' };
     abre('<h3 id="dlg-t">Promocionar · ' + esc(p.tema || p.cuando) + '</h3>'
-      + '<p>Meta la enseña con dinero a más personas en Facebook e Instagram, en México, con esta misma publicación (para llevarlas a la página, si Meta lo pide, con sus mismas piezas y su mismo texto, más el botón y la liga a www.quosistemas.com). Tú decides qué busca, cuánto al día y cuántos días; Meta nunca gasta más del total.</p>'
+      + '<p>Meta la enseña con dinero a más personas en Facebook e Instagram, en México, con esta misma publicación (para llevarlas a la página, si Meta lo pide, con sus mismas piezas y su mismo texto, más el botón y la liga a www.quosistemas.com). Qué busca Meta y a quién se la enseña los pone el CRM; ya trae la sugerencia de Claude y tú solo das el clic. Meta nunca gasta más del total.</p>'
       + (sg ? '<div class="sug">' + sugTxt(sg) + ' <button class="btn chico" type="button" id="pr-usa">Usar la sugerencia</button></div>' : '')
-      + '<fieldset class="objs"><legend>Qué busca Meta</legend>' + radios + '</fieldset>'
+      + '<p class="obj-auto" id="pr-obj"><b>Busca: ' + esc(objTxt(au.objetivo)) + '</b>' + (au.porque ? ', porque ' + esc(au.porque) : '.')
+      + '<small>A quién: México, de 25 a 64 años, y Meta busca a quien sí entra y se registra (Advantage+). Dónde: Facebook e Instagram, en el inicio y en Reels.</small></p>'
       + '<div class="dos"><div class="campo"><label for="pr-m">Monto al día (pesos, al menos ' + esc(pesos(min)) + ')</label><input id="pr-m" type="number" inputmode="decimal" min="' + esc(min) + '" step="10" value="' + esc(sg ? sg.monto_dia : '') + '"></div>'
       + '<div class="campo"><label for="pr-d">Días (1 a ' + esc(max) + ')</label><input id="pr-d" type="number" inputmode="numeric" min="1" max="' + esc(max) + '" step="1" value="' + esc(sg ? sg.dias : 7) + '"></div></div>'
       + '<p class="mut" id="pr-t" aria-live="polite"></p>'
@@ -1499,12 +1526,10 @@ button,select,input,textarea{font:inherit;color:inherit}
       $('dlg-si').disabled = !(cabe && $('pr-ok').checked);
       return { mo: mo, di: di, tot: tot };
     }
-    function objetivo() { var r = document.querySelector('input[name="pr-obj"]:checked'); return r ? r.value : ''; }
+    function objetivo() { return au.objetivo; }
     $('pr-m').oninput = $('pr-d').oninput = $('pr-ok').onchange = function () { calcula(); };
     if ($('pr-usa')) $('pr-usa').onclick = function () {
       $('pr-m').value = sg.monto_dia; $('pr-d').value = sg.dias;
-      var r = OBJ[sg.objetivo] && se(sg.objetivo) ? document.querySelector('input[name="pr-obj"][value="' + sg.objetivo + '"]') : null;
-      if (r) r.checked = true;
       calcula();
     };
     calcula();
@@ -1514,7 +1539,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       if (b.disabled) return;
       b.disabled = true;
       var o = objetivo();
-      if (!o) { $('dlg-e').textContent = 'Falta escoger qué busca Meta. Qué hacer: escoge «Visitas a quosistemas.com», «Registros a la prueba gratis» o «Interacción».'; $('dlg-e').hidden = false; b.disabled = false; return; }
+      if (!o) { $('dlg-e').textContent = 'No sé qué busca Meta con esta promoción. Qué hacer: vuelve a cargar la pantalla y pícale «Promocionar».'; $('dlg-e').hidden = false; b.disabled = false; return; }
       try { await rpc('fb_promo_pide', { p_pub: p.id, p_monto_dia: v.mo, p_dias: v.di, p_objetivo: o }); cierra(); await hecho('Listo: autorizaste ' + pesos(v.tot) + ' para «' + objTxt(o) + '». En unos minutos Meta la empieza a enseñar y te llega el aviso.'); }
       catch (e) { $('dlg-e').textContent = falla(e); $('dlg-e').hidden = false; b.disabled = false; }
     };
@@ -1581,6 +1606,16 @@ button,select,input,textarea{font:inherit;color:inherit}
   });
   // un aviso de la campanita, el Inicio o el recorrido: abre la publicación (ver:<id>) o la campaña
   window.__fbAbre = function (que) {
+    // 619: «promo:<publicación>» (Inicio) o «ver:promo-<publicación>» (campanita): «Promocionadas» y su ventana «Promocionar» ya llena
+    var mq = /^(?:promo:|ver:promo-)([a-z0-9][a-z0-9._-]{1,60})$/.exec(String(que || ''));
+    if (mq) {
+      if (!DATOS || !PROMO) return false;
+      var pq = pubsTodas().filter(function (x) { return x.id === mq[1]; })[0];
+      PAG = 'quo'; CAMP = ''; PRMF = 'todas'; TAB = 'prm'; pinta();
+      if (pq && publicada(pq) && !promoDe(pq.id) && !CONSULTA) dlgPromo(pq);
+      else try { ($('prm-sugs') || $('prm')).scrollIntoView({ block: 'start' }); } catch (e) {}
+      return true;
+    }
     var mp = /^prm:(\d{1,12})$/.exec(String(que || ''));
     if (mp || que === 'ver:promocionadas') {
       if (!DATOS || !PROMO) return false;
@@ -1620,6 +1655,8 @@ button,select,input,textarea{font:inherit;color:inherit}
       if (/[?&]ver=promocionadas\b/.test(location.search) && PROMO) { PAG = 'quo'; TAB = 'prm'; }
       if (pubs().length || (MED && (MED.publicaciones || []).length) || TAB === 'prm') pinta();
       $('cargando').hidden = true;
+      var mpu = /[?&]promocionar=([a-z0-9][a-z0-9._-]{1,60})/.exec(location.search);   // 619: la liga directa del día que toca
+      if (mpu && PROMO) window.__fbAbre('promo:' + mpu[1]);
     } catch (e) { $('cargando').hidden = true; error(falla(e)); }
   }
   document.addEventListener('visibilitychange', function () { if (!document.hidden && EST && EST.ve && $('dlg').hidden) carga(true).catch(function () {}); });
