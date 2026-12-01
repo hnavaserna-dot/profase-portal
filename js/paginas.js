@@ -1,8 +1,10 @@
 /* Portal PROFASE · páginas para las tablas largas (3-nov-2026, pedido de Fernando Cadengo: «en la pantalla de base de
    cliente hay que agregar pagineo a la tabla»; y «ahora hay que continuar con la pantalla de facturación», «ambos»).
    Una sola pieza para todo el portal (Base de clientes, Facturación y Pagos; y la tabla larga que sigue):
-   abajo de la tabla, «« Anterior · Página N de M · Siguiente »», cuántas se ven («Facturas 51 a 100 de 1,240») y
-   «Mostrar 25 / 50 / 100» (50 por omisión). El tamaño que escoge cada quien se recuerda en su navegador; la página
+   abajo de la tabla, ««« Primera · « Anterior · Página N de M · Siguiente » · Última »»», cuántas se ven («Facturas 51 a
+   100 de 1,240») y «Mostrar 25 / 50 / 100 / 200» (50 por omisión). (1-dic-2026, Fernando Cadengo: «poder aumentar a 200 por
+   hoja» y «agregarle la opción de último y primero»; «a, sí así es»: de entrada siguen 50; en el celular, Primera y Última
+   salen solo como «« y »».) Es la misma pieza que cargan Quo Contabilita y Quo Facturita. El tamaño que escoge cada quien se recuerda en su navegador; la página
    siempre empieza en la 1 al entrar y la pantalla la regresa a la 1 al buscar o filtrar (pg.inicio()). Con 25 o menos
    renglones no sale nada. Solo enseña: no lee ni escribe en la base, y el Excel de cada pantalla sigue bajando todo
    lo que dejan sus filtros (no solo la página).
@@ -26,7 +28,7 @@
   'use strict';
   if (window.PROFASE_PAGINAS) return;
 
-  var TAMS = [25, 50, 100], OMISION = 50;
+  var TAMS = [25, 50, 100, 200], OMISION = 50;
   var CSS = '.pgn{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;padding:10px 14px;'
     + 'border-top:1px solid var(--line,#DDE3EA);font-size:13px;color:var(--muted,var(--ink-3,#7B8A9B))}'
     + '.pgn .pgn-cu{font-variant-numeric:tabular-nums}'
@@ -35,7 +37,7 @@
     + '.pgn .btn[disabled]{opacity:.45;cursor:default}'
     + '.pgn label{display:flex;gap:6px;align-items:center;white-space:nowrap}'
     + '.pgn select{border:1px solid var(--line-strong,#CDD5DF);background:var(--surface,#FFFFFF);color:var(--ink,#131F2D);border-radius:8px;padding:5px 8px;font-size:13px}'
-    + '@media (max-width:600px){.pgn{justify-content:center;text-align:center}.pgn .pgn-cu{width:100%}.pgn select{font-size:16px}}';
+    + '@media (max-width:600px){.pgn{justify-content:center;text-align:center}.pgn .pgn-cu{width:100%}.pgn select{font-size:16px}.pgn .pgn-ir{justify-content:center;gap:4px;flex-wrap:nowrap}.pgn .pgn-ir .btn{padding-left:8px;padding-right:8px}.pgn .pgn-en{padding:0 2px}.pgn .pgn-tx{display:none}}';
 
   function estilo() {
     if (document.getElementById('pgn-css')) return;
@@ -67,9 +69,11 @@
       if (el.hidden) { el.innerHTML = ''; return; }
       var tot = paginas(), de = (p - 1) * tam + 1, a = Math.min(total, p * tam);
       el.innerHTML = '<span class="pgn-cu">' + esc(o.nombre || 'Renglones') + ' ' + num(de) + ' a ' + num(a) + ' de ' + num(total) + '</span>'
-        + '<span class="pgn-ir"><button class="btn" type="button" data-pgn="-1"' + (p <= 1 ? ' disabled' : '') + '>« Anterior</button>'
+        + '<span class="pgn-ir"><button class="btn" type="button" data-pgn="primera" title="Primera página" aria-label="Primera página"' + (p <= 1 ? ' disabled' : '') + '>««<span class="pgn-tx"> Primera</span></button>'
+        + '<button class="btn" type="button" data-pgn="-1"' + (p <= 1 ? ' disabled' : '') + '>« Anterior</button>'
         + '<span class="pgn-en">Página ' + num(p) + ' de ' + num(tot) + '</span>'
-        + '<button class="btn" type="button" data-pgn="1"' + (p >= tot ? ' disabled' : '') + '>Siguiente »</button></span>'
+        + '<button class="btn" type="button" data-pgn="1"' + (p >= tot ? ' disabled' : '') + '>Siguiente »</button>'
+        + '<button class="btn" type="button" data-pgn="ultima" title="Última página" aria-label="Última página"' + (p >= tot ? ' disabled' : '') + '><span class="pgn-tx">Última </span>»»</button></span>'
         + '<label>Mostrar <select aria-label="Renglones por página">' + TAMS.map(function (n) {
           return '<option value="' + n + '"' + (n === tam ? ' selected' : '') + '>' + n + '</option>';
         }).join('') + '</select></label>';
@@ -88,8 +92,10 @@
     el.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('[data-pgn]');
       if (!b || b.disabled) return;
-      var paso = +b.getAttribute('data-pgn');
-      p += paso;
+      var paso = b.getAttribute('data-pgn');
+      if (paso === 'primera') p = 1;
+      else if (paso === 'ultima') p = paginas();
+      else p += +paso;
       if (o.cambio) o.cambio();
       var arriba = o.arriba;
       if (arriba && arriba.getBoundingClientRect().top < 0) arriba.scrollIntoView({ block: 'start' });
