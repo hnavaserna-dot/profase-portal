@@ -2851,7 +2851,7 @@
      (docRef.get() y P.leeDoc()) se apunta en la página de arriba, en texto tal cual llegó (cada quien lo vuelve a leer: cada
      pantalla recibe sus propios objetos), y si otra pantalla de la misma persona pide el mismo documento en los siguientes
      10 s, o mientras la página de arriba lo está bajando, lo toma de ahí. Es lo que la base ya le dio a esa misma persona:
-     las reglas no cambian. Nunca para guardar ni para la vigilancia (esas siempre van a la base), y lo que esta página
+     las reglas no cambian. Nunca para guardar ni para la vigilancia (esas siempre van a la base; la vigilancia, al empezar, solo toma lo leído si la base le dice la misma versión y hora: docJunto), y lo que esta página
      guarda o borra se olvida al momento. Lo apuntado se crea con los objetos de la página de arriba (y solo texto), para
      que no dependa de que siga abierta la pantalla que lo bajó. */
   var DOC_JUNTO_MS = 10000;
@@ -2863,9 +2863,9 @@
   async function leeTexto(col, id) {
     if (CON_TEXTO) {
       try {
-        var r = await sb.from('docs').select('version,txt:data::text').eq('col', col).eq('id', id).maybeSingle();
+        var r = await sb.from('docs').select('version,updated_at,txt:data::text').eq('col', col).eq('id', id).maybeSingle();
         if (r.error) throw error(r.error);
-        return r.data ? { hay: true, version: r.data.version, txt: r.data.txt } : { hay: false };
+        return r.data ? { hay: true, version: r.data.version, upd: r.data.updated_at, txt: r.data.txt } : { hay: false };
       } catch (e) { if (e && e.code === 'unavailable') throw e; CON_TEXTO = false; }
     }
     var f = await leer(col, id);
@@ -2891,9 +2891,21 @@
     }
     var f;
     try { f = await q; } catch (er) { try { if (e && m[k] === e) delete m[k]; } catch (x) {} throw er; }
-    if (e) { try { if (m[k] === e) { e.hay = f.hay; e.ver = f.version; e.txt = f.txt; e.t = Date.now(); e.listo = true; e.vuelo = null; } } catch (er) {} }
+    if (e) { try { if (m[k] === e) { e.hay = f.hay; e.ver = f.version; e.upd = f.upd; e.txt = f.txt; e.t = Date.now(); e.listo = true; e.vuelo = null; } } catch (er) {} }
     return f.hay ? deTexto(f.txt, f.version) : null;
   };
+  /* Lo que esta misma persona acaba de leer de un documento (P.leeDoc, en los últimos 10 s), con su versión y su hora, para
+     que la vigilancia no lo vuelva a bajar completo al empezar (revisión nocturna del 1-dic-2026: Clientes › Claves SAT y
+     renovaciones bajaba su paquete de ~760 KB y, al terminar de pintarlo, la vigilancia lo volvía a bajar completo). La
+     vigilancia sigue preguntando a la base: solo se usa si la base dice la misma versión y la misma hora. */
+  function docJunto(col, id) {
+    try {
+      var m = docsCasa(), g = m && m[col + '/' + id];
+      if (!g || !g.listo || g.uid !== (P.uid || '') || Date.now() - g.t >= DOC_JUNTO_MS) return null;
+      if (g.hay && (g.upd == null || g.ver == null)) return null;
+      return { hay: !!g.hay, ver: g.ver, upd: g.upd, txt: g.txt };
+    } catch (e) { return null; }
+  }
 
   /* Una colección completa, de 1,000 en 1,000 (5-nov-2026, pedido de Gabriel Cavazos): la base entrega máximo 1,000
      renglones por pedido y antes se pedía de una sola vez. En Variaciones (var_est, var_com) ya pasan de 1,000: lo que
@@ -2905,12 +2917,28 @@
       return sb.from('docs').select(campos).eq('col', col).order('id').range(de, de + TANDA_COL - 1)
         .then(function (t) { if (t.error) throw error(t.error); return t.data || []; });
     }
-    var todas = await tanda(0);
-    if (todas.length < TANDA_COL) return todas;
+    /* Las grandes (las de GUARDA_COLS: los comentarios, los estatus y los avisos de Variaciones, más de 10 mil cada una),
+       de entrada 4 a la vez (revisión nocturna del 1-dic-2026): la primera tanda iba sola y las demás esperaban a que
+       llegara; en la laptop lenta, con la pantalla ocupada armando la tabla, eso era una vuelta más de ~0.6 s por
+       colección la primera vez. Las mismas filas en el mismo orden; si alguna ya fuera chica, solo pide de más unas
+       tandas vacías. */
+    var de0 = TANDA_COL, todas;
+    if (GUARDA_COLS[col]) {
+      var rs0 = await Promise.all([0, 1, 2, 3].map(function (i) { return tanda(i * TANDA_COL); }));
+      todas = [];
+      for (var k = 0; k < rs0.length; k++) {
+        todas = todas.concat(rs0[k]);
+        if (rs0[k].length < TANDA_COL) return todas;
+      }
+      de0 = rs0.length * TANDA_COL;
+    } else {
+      todas = await tanda(0);
+      if (todas.length < TANDA_COL) return todas;
+    }
     /* Las que siguen, de 4 en 4 al mismo tiempo (revisión de la noche del 16-nov-2026): antes cada tanda esperaba a la
        anterior y Variaciones bajaba sus comentarios y sus estatus (más de 6,700 cada uno) en 7 tandas una tras otra cada
        uno. Mismo orden por id y las mismas filas: se juntan en orden y se para en la primera que llega incompleta. */
-    for (var de = TANDA_COL; ; de += TANDAS_JUNTAS * TANDA_COL) {
+    for (var de = de0; ; de += TANDAS_JUNTAS * TANDA_COL) {
       var pide = [];
       for (var i = 0; i < TANDAS_JUNTAS; i++) pide.push(tanda(de + i * TANDA_COL));
       var rs = await Promise.all(pide);
@@ -3177,6 +3205,18 @@
         // la primera vez, la versión y el documento de una sola vez (revisión de la noche del 16-nov-2026: antes eran dos
         // vueltas a la base por cada documento vigilado al abrir; la vista de la dirección vigila 7 al entrar)
         if (w.firma === null) {
+          // si esta persona lo acaba de leer (P.leeDoc), primero solo la versión y la hora: si son las mismas, lo que ya
+          // tiene; si no, completo como siempre (revisión nocturna del 1-dic-2026)
+          var g0 = docJunto(w.col, w.id);
+          if (g0) {
+            var r1 = await sb.from('docs').select('version,updated_at').eq('col', w.col).eq('id', w.id).maybeSingle();
+            if (r1.error) throw r1.error;
+            if (r1.data ? (g0.hay && r1.data.version === g0.ver && r1.data.updated_at === g0.upd) : !g0.hay) {
+              w.firma = r1.data ? r1.data.version + '|' + r1.data.updated_at : '-';
+              w.cb(foto(w.id, r1.data ? { data: g0.txt == null ? null : JSON.parse(g0.txt), version: g0.ver } : null));
+              return;
+            }
+          }
           var r0 = await sb.from('docs').select('data,version,updated_at').eq('col', w.col).eq('id', w.id).maybeSingle();
           if (r0.error) throw r0.error;
           w.firma = r0.data ? r0.data.version + '|' + r0.data.updated_at : '-';
