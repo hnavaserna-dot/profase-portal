@@ -731,7 +731,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   // 5-nov-2026: las pilas que sirven de pestañas en Facturas, Comisión y Utilidad; cada pestaña se acuerda de la última que
   // usaste (solo en este navegador; si no se puede guardar, abre en la de siempre)
   var PILAS_DE = { fac: ['disponible', 'incluida', 'descartada'], com: ['pagos', 'reembolso', 'deduccion', 'cuenta', 'pagar'],
-                   uti: ['res', 'nomina', 'personal', 'ext', 'reserva', 'rdir'], utq: ['res', 'nomina', 'personal', 'ext', 'rdir'],
+                   uti: ['res', 'nomina', 'personal', 'ext', 'reserva', 'rdir'], utq: ['res', 'nomina', 'personal', 'ext', 'rdir', 'rdec'],
                    acu: ['emp', 'hdn', 'mes'] };
   var PILAS_K = 'profase-cdir-pilas';
   function pilasMem() { try { return JSON.parse(localStorage.getItem(PILAS_K) || '{}') || {}; } catch (e) { return {}; } }
@@ -850,6 +850,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       else if (/^dev-(devs|cobra|porfac|isrsv)$/.test(ir)) muestra('dev', ir.slice(4));   // 360: los avisos de una devolución (su lista o lo que se cobra)
       else if (ir === 'reem' || ir === 'reemv') { muestra('uti', 'rdir'); if (ir === 'reemv') luzRdir(); }   // 288: la pila del Inicio y el aviso de lo nuevo
       else if (ir === 'reemq') muestra('utq', 'rdir');   // 559: los reembolsos que paga Quo (la pila del Inicio y sus avisos)
+      else if (ir === 'rdec') muestra('utq', 'rdec');    // 612: los avisos de Reembolsos a DECOMSA
       else if (ir === 'utq') muestra('utq');             // 559: el aviso de lo nuevo
       else if (ir === 'acu') muestra('acu');             // 560: el estado de resultados (el aviso de lo nuevo)
       else if (ir === 'acu-mes') { ACU.vista = 'mes'; muestra('acu'); }   // 570: el de un mes
@@ -1807,6 +1808,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     reserva: { t: 'Reserva', l: 'Movimiento de reserva', a: 'Lo que entra y sale de la reserva. Los renglones «Automático» los pone el sistema.' },
     // 288: el texto de ayuda lleva el nombre de la compañía (llega de la base): lo arma pintaRdir()
     rdir: { t: 'Reembolsos a la dirección', l: 'Reembolso', a: '' },
+    rdec: { t: 'Reembolsos a DECOMSA', l: '', a: '' },   // 612: solo en Utilidad QUO; lo arma pintaRdec()
     res: { t: 'Resultado del mes', l: '', a: '' }   // 5-nov-2026: la pila del resultado y el reparto (va en su propia tarjeta)
   };
   async function cargaUti() {
@@ -1824,6 +1826,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var cl = function (n) { return hay ? dineroH(n) : '…'; }, cuantos = function (x) { return (d[x] || []).length; };
     var pm = (R.pendiente || []).reduce(function (s, x) { return s + (Number(x.monto) || 0); }, 0), np = (R.pendientes || []).length;
     var quo = esQuo(), na = quo ? (d.ext || []).filter(function (x) { return x.automatico; }).length : 0;
+    var nq = quo ? ((d.rdec || {}).pendientes || []).length : 0;   // 612
     $('u-pilas').innerHTML = pilaT({ attr: 'data-ut="res"', on: k === 'res', acento: true, l: quo ? '= Utilidad QUO del mes' : '= Utilidad del mes', v: cl(r.utilidad),
           d: hay ? esc(mes) + (quo ? ' · sin reserva' : d.esquema === 'desde' ? ' · después de la reserva' : '') + ' · con su reparto' : '', ir: 'Ver el resultado' })
       + pilaT({ attr: 'data-ut="nomina"', on: k === 'nomina', l: 'Nómina', v: cl(tot.nomina), d: hay ? esc(plural(cuantos('nomina'), 'persona', 'personas')) : '' })
@@ -1832,7 +1835,10 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
                 d: hay ? esc(plural(cuantos('ext'), 'gasto', 'gastos')) + (na ? ' · ' + esc(plural(na, 'automático', 'automáticos')) : '') : '' })
       + (quo ? '' : pilaT({ attr: 'data-ut="reserva"', on: k === 'reserva', l: 'Reserva', v: cl(rs.saldo_final), d: hay ? 'Saldo final · movimientos del mes ' + esc(dinero(rs.movimientos)) : '' }))
       + pilaT({ attr: 'data-ut="rdir"', on: k === 'rdir', l: 'Reembolsos a la dirección', v: cl(pm),
-                d: hay ? (np ? esc(plural(np, 'gasto', 'gastos')) + ' por reembolsar' : 'Nada por reembolsar') : '', ojo: np > 0, ir: CAPTURA && np ? 'Pagar' : 'Ver', luz: !quo && LUZ.k === 'rdir' && Date.now() < LUZ.hasta });
+                d: hay ? (np ? esc(plural(np, 'gasto', 'gastos')) + ' por reembolsar' : 'Nada por reembolsar') : '', ojo: np > 0, ir: CAPTURA && np ? 'Pagar' : 'Ver', luz: !quo && LUZ.k === 'rdir' && Date.now() < LUZ.hasta })
+      // 612: lo que Quo le debe a DECOMSA por lo que DECOMSA pagó por Quo (solo en Utilidad QUO)
+      + (quo ? pilaT({ attr: 'data-ut="rdec"', on: k === 'rdec', l: 'Reembolsos a DECOMSA', v: cl((d.rdec || {}).por_pagar),
+                       d: hay ? (nq ? esc(plural(nq, 'cargo', 'cargos')) + ' por pagar a DECOMSA' : 'Nada por pagar a DECOMSA') : '', ojo: nq > 0, ir: CAPTURA && nq ? 'Pagar' : 'Ver' }) : '');
   }
   function pintaUti() {
     if (esQuo() && PILAS_DE.utq.indexOf(UTI.tab) < 0) UTI.tab = 'res';   // 559: Quo no lleva reserva
@@ -1846,9 +1852,10 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       return;
     }
     $('h-uti').textContent = UT[k].t;
-    $('uti-suma-l').textContent = k === 'rdir' ? 'Pagado en el mes (cuenta en la utilidad)' : 'Suma del mes';
-    $('u-rpend').hidden = k !== 'rdir'; $('u-rpagos').hidden = k !== 'rdir'; $('u-pagar').hidden = true;
+    $('uti-suma-l').textContent = k === 'rdir' ? 'Pagado en el mes (cuenta en la utilidad)' : k === 'rdec' ? 'Pagado a DECOMSA en el mes (ya contaba arriba)' : 'Suma del mes';
+    $('u-rpend').hidden = k !== 'rdir' && k !== 'rdec'; $('u-rpagos').hidden = k !== 'rdir'; $('u-pagar').hidden = true;
     if (k === 'rdir') { pintaRdir(d, mes); pintaResultado(d, mes); return; }
+    if (k === 'rdec') { pintaRdec(d, mes); pintaResultado(d, mes); return; }   // 612
     $('uti-vacia').textContent = 'Nada capturado en este mes.';
     $('uti-ayuda').textContent = (quo ? 'Lo de Quo. ' : '') + UT[k].a + (CAPTURA && k !== 'reserva' ? ' Pica un renglón para cambiarlo o borrarlo; «Copiar del mes anterior» trae lo del mes pasado.' : CAPTURA ? ' Pica un renglón que no sea automático para cambiarlo.' : '')
       + (quo && k === 'ext' ? ' Los renglones «Automático» no se cambian a mano.' : '');
@@ -1920,6 +1927,8 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       // 608: los reembolsos de anuncios (Meta Ads y Google Ads de Sistemas Quo) ya van arriba en «Automático»
       if (Number(r.reembolsos_anuncios)) h += '<span class="nt">' + esc('Menos los anuncios (ya van en gastos extraordinarios): ' + dinero(r.reembolsos_anuncios)
         + ' de lo pagado en reembolsos (' + dinero(r.reembolsos_pagados) + ') son de los anuncios de Sistemas Quo: aquí no se cuentan otra vez.') + '</span>';
+      // 612: lo pagado a DECOMSA solo cuenta aquí si sus costos se sacaron de «Automático» (nunca cero veces)
+      if (Number(r.reembolsos_decomsa)) h += '<span class="nt">' + esc('Incluye lo pagado a DECOMSA que ya no va en «Automático»: ' + dinero(r.reembolsos_decomsa) + '.') + '</span>';
       h += fila('Total de gastos', r.total_gastos, true) + fila('Utilidad QUO', r.utilidad, true);
       $('r-uti').innerHTML = h;
       repAcum(r.reparto && r.reparto.length ? r.reparto_acum : null);   // 566
@@ -2311,6 +2320,115 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       [5], [13, 24, 36, 34, 15, 16, 14],
       (R.pendiente || []).map(function (x) { return ['Por reembolsar a ' + x.nombre, '', '', '', x.monto, '', '']; })
         .concat([['Pagado en el mes (cuenta en la utilidad)', '', '', '', R.mes, '', '']]));
+  }
+
+  /* ---------- Reembolsos a DECOMSA (portal/sql/612_reembolsos_decomsa.sql; Héctor Daniel Nava, 1-dic-2026: «la realidad es
+     que Q sí le paga a Decomsa… sí es real»; 10:58: «no debería de salir en decomsa; solamente en quo»). Solo en Utilidad
+     QUO: lo que DECOMSA pagó por Quo con su tarjeta o su PayPal entra solo (los anuncios de Sistemas Quo completos y la parte
+     de Quo de GitHub y de Claude). Ya cuenta una vez arriba, en «Automático»: «Pagar» (Eva o Héctor Daniel Nava) solo marca
+     la transferencia de Quo a DECOMSA; regresarla, solo la dirección (ajustes). Los montos los pone la base. ---------- */
+  var RDEC = { sel: {} };
+  var ORIGEN_RDEC = { anuncios: 'Anuncios', github: 'GitHub', claude: 'Claude' };
+  function rdecD() { return (UTI.d && UTI.d.rdec) || { pendientes: [], pagados: [], por_pagar: 0, pagado_mes: 0 }; }
+  function pintaRdec(d, mes) {
+    var R = d.rdec || rdecD(), tb = $('t-uti'), mm = mes.toLowerCase(), pen = R.pendientes || [], pag = R.pagados || [], h = '';
+    $('uti-ayuda').textContent = 'Lo que DECOMSA pagó por Quo con su tarjeta o su PayPal: los anuncios de Sistemas Quo completos y la parte de Quo de GitHub y de Claude. Entra solo, una vez cada cargo. '
+      + 'Ya cuenta una sola vez en la utilidad, arriba, en gastos extraordinarios «Automático»: pagárselo a DECOMSA no resta otra vez.'
+      + (CAPTURA ? ' Cuando Quo le transfiera a DECOMSA, pica «Pagar» con la fecha de la transferencia.' : '')
+      + (AJUSTES ? ' Pica uno pagado para regresarlo a por pagar.' : '');
+    var desde = pen.reduce(function (s, x) { var f = String(x.fecha).slice(0, 10); return !s || f < s ? f : s; }, '');
+    $('u-rpend').innerHTML = pen.length
+      ? '<div class="pq"><span class="t"><small>Quo le debe a DECOMSA</small><b>' + esc(dinero(R.por_pagar)) + '</b><small>'
+        + esc(plural(pen.length, 'cargo', 'cargos')) + ' · desde el ' + esc(fecha(desde)) + '</small></span>'
+        + (CAPTURA ? '<button class="btn azul chico" type="button" data-rdecpaga="1">Pagar</button>' : '') + '</div>'
+      : '<div class="nada">Quo no le debe nada a DECOMSA.</div>';
+    function fila(x, pagado) {
+      var cl = pagado && AJUSTES ? ' class="click" tabindex="0" data-rdecpago="' + esc(x.id) + '"' : '';
+      return '<tr' + cl + '><td data-l="Fecha">' + esc(fecha(x.fecha)) + '</td>'
+        + '<td data-l="De dónde">' + esc(ORIGEN_RDEC[x.origen] || x.origen) + '</td>'
+        + '<td class="w" data-l="Qué pagó DECOMSA"><span class="rs">' + esc(x.concepto) + '</span>' + (x.detalle ? '<div class="mut">' + esc(x.detalle) + '</div>' : '') + '</td>'
+        + '<td class="monto" data-l="Monto">' + esc(dinero(x.monto)) + '</td>'
+        + '<td data-l="Cómo va">' + (pagado ? '<span class="chip ok">Pagado el ' + esc(fecha(x.fecha_pago)) + '</span>' : '<span class="chip ojo">Por pagar</span>') + '</td></tr>';
+    }
+    tb.tHead.innerHTML = '<tr><th>Fecha</th><th>De dónde</th><th>Qué pagó DECOMSA</th><th class="monto">Monto</th><th>Cómo va</th></tr>';
+    if (pen.length) h += '<tr><td colspan="5" class="grp w" data-l="">Por pagar a DECOMSA (de todas las fechas)</td></tr>' + pen.map(function (x) { return fila(x, false); }).join('');
+    if (pag.length) h += '<tr><td colspan="5" class="grp w" data-l="">Pagados en ' + esc(mm) + '</td></tr>' + pag.map(function (x) { return fila(x, true); }).join('');
+    tb.tBodies[0].innerHTML = h;
+    $('uti-sub').textContent = plural(pen.length, 'por pagar', 'por pagar') + ' · ' + plural(pag.length, 'pagado', 'pagados') + ' en ' + mm;
+    $('uti-suma').innerHTML = dineroH(R.pagado_mes);
+    $('uti-vacia').textContent = 'Nada por pagar a DECOMSA ni pagado en ' + mm + '.';
+    $('uti-vacia').hidden = pen.length + pag.length > 0;
+    $('u-agrega').hidden = true; $('u-pagar').hidden = true;
+    $('u-contactos').hidden = true; $('u-trae').hidden = true; $('u-recalcula').hidden = true; $('u-saldos').hidden = true; $('u-auto').hidden = true;
+  }
+  function rdecPagaForma() {
+    if (!CAPTURA) return;
+    var R = rdecD(), P = R.pendientes || [];
+    if (!P.length) return;
+    var hoy = String(R.hoy || hoyISO()).slice(0, 10);
+    RDEC.sel = {}; P.forEach(function (x) { RDEC.sel[x.id] = true; });
+    EDITA = { tipo: 'rdecpaga' };
+    abre({ kick: 'Reembolsos a DECOMSA', titulo: 'Pagar a DECOMSA', sub: 'El monto lo pone el sistema: la suma de lo que escojas.', forma: true,
+      cuerpo: '<div class="cdv-in"><div class="mut">Lo que Quo le transfiere a DECOMSA</div><ul class="rdlis" id="rq-lis"></ul>'
+      + '<div class="sg-campos">' + campo('rq-pf', 'Fecha de la transferencia', '<input id="rq-pf" type="date" value="' + esc(hoy) + '" max="' + esc(hoy) + '">')
+      + campo('rq-pm', '¿Cómo se pagó? (opcional)', '<select id="rq-pm"><option value="transferencia">Transferencia</option><option value="">—</option><option value="efectivo">Efectivo</option><option value="otro">Otro</option></select>')
+      + campo('rq-pn', 'Nota (opcional)', '<textarea id="rq-pn" maxlength="300"></textarea>', true) + '</div>'
+      + '<p class="mut" style="margin:0">No cambia la utilidad: el gasto ya cuenta arriba, en «Automático».</p>'
+      + '</div><div class="msg" id="v-msg" hidden></div>',
+      pie: AJUSTES ? '' : 'A Héctor Daniel Nava le llega el aviso (sin montos).',
+      acciones: [bot('rq-paga-ok', 'Marcar pagado')] });
+    rdecPagaLista();
+  }
+  function rdecPagaLista() {
+    var L = rdecD().pendientes || [], s = 0, n = 0, maxf = '';
+    L.forEach(function (x) { if (RDEC.sel[x.id]) { s += Number(x.monto) || 0; n++; if (String(x.fecha).slice(0, 10) > maxf) maxf = String(x.fecha).slice(0, 10); } });
+    if (!$('rq-lis')) return;
+    $('rq-lis').innerHTML = L.map(function (x) {
+      return '<li><input class="svck" type="checkbox" id="rqck-' + esc(x.id) + '" data-rdecck="' + esc(x.id) + '"' + (RDEC.sel[x.id] ? ' checked' : '') + '>'
+        + '<label for="rqck-' + esc(x.id) + '"><span class="rs">' + esc(x.concepto) + '</span><span class="mut" style="display:block">' + esc(fecha(x.fecha)) + '</span></label>'
+        + '<span class="m">' + esc(dinero(x.monto)) + '</span></li>';
+    }).join('') + '<li class="tot"><span class="t">Se paga (' + esc(plural(n, 'cargo', 'cargos')) + ')</span><span class="m">' + esc(dinero(s)) + '</span></li>';
+    $('rq-pf').min = maxf;
+    $('rq-paga-ok').disabled = !n;
+  }
+  async function rdecPaga(b) {
+    var E = EDITA; if (!E || E.tipo !== 'rdecpaga') return;
+    var ids = Object.keys(RDEC.sel).filter(function (k) { return RDEC.sel[k]; }).map(Number), fe = $('rq-pf').value;
+    if (!ids.length) { msgEn('Escoge qué se le paga a DECOMSA.'); return; }
+    if (!fe) { msgEn('Escoge la fecha de la transferencia.'); return; }
+    b.disabled = true; msgEn('');
+    try {
+      var r = await rpcU('cdir_rdec_pagar', { p: { ids: ids, fecha: fe, metodo: $('rq-pm').value, nota: $('rq-pn').value } });
+      cierra(); avisa('Listo: quedó pagado a DECOMSA (' + dinero(r.monto) + '). No cambia la utilidad: ya contaba arriba.');
+      RES.clave = ''; await cargaUti();
+    } catch (e) { msgEn(falla(e)); b.disabled = false; }
+  }
+  function rdecFicha(id) {
+    if (!AJUSTES) return;
+    var x = (rdecD().pagados || []).filter(function (r) { return String(r.id) === String(id); })[0];
+    if (!x) return;
+    EDITA = { tipo: 'rdecreg', id: x.id };
+    abre({ kick: 'Reembolsos a DECOMSA', titulo: x.concepto, sub: 'Pagado el ' + fecha(x.fecha_pago) + ' · ' + dinero(x.monto) + (x.marco ? ' · lo marcó ' + x.marco : ''), forma: true,
+      cuerpo: '<div class="cdv-in"><div class="sg-campos">' + campo('rq-rm', 'Por qué se regresa a por pagar', '<textarea id="rq-rm" maxlength="200"></textarea>', true)
+      + '</div></div><div class="msg" id="v-msg" hidden></div>',
+      acciones: [bot('rq-reg-ok', 'Regresar a por pagar')] });
+  }
+  async function rdecRegresa(b) {
+    var E = EDITA; if (!E || E.tipo !== 'rdecreg') return;
+    var mo = ($('rq-rm').value || '').trim();
+    if (mo.length < 3) { msgEn('Escribe por qué se regresa.'); return; }
+    b.disabled = true; msgEn('');
+    try { await rpcU('cdir_rdec_regresa', { p_id: E.id, p_motivo: mo }); cierra(); avisa('Listo: regresó a por pagar.'); RES.clave = ''; await cargaUti(); }
+    catch (e) { msgEn(falla(e)); b.disabled = false; }
+  }
+  function excelRdec(b) {
+    var R = rdecD(), per = mesTxt(PER.anio, PER.mes), pen = R.pendientes || [], pag = R.pagados || [];
+    excel(b, 'Reembolsos a DECOMSA QUO ' + per + ' PROFASE', 'Reembolsos a DECOMSA', ['Utilidad QUO', 'Periodo: ' + per, pen.length + ' por pagar · ' + pag.length + ' pagados en el mes'],
+      ['Fecha', 'De dónde', 'Qué pagó DECOMSA', 'Detalle', 'Monto', 'Cómo va', 'Fecha de pago'],
+      pen.map(function (x) { return [fecha(x.fecha), ORIGEN_RDEC[x.origen] || x.origen, x.concepto, x.detalle || '', x.monto, 'Por pagar', '']; })
+        .concat(pag.map(function (x) { return [fecha(x.fecha), ORIGEN_RDEC[x.origen] || x.origen, x.concepto, x.detalle || '', x.monto, 'Pagado', fecha(x.fecha_pago)]; })),
+      [5], [13, 12, 34, 44, 15, 12, 14],
+      [['Por pagar a DECOMSA', '', '', '', R.por_pagar, '', ''], ['Pagado en el mes', '', '', '', R.pagado_mes, '', '']]);
   }
 
   /* ---------- Ventanas: captura, catálogos, ajustes y factura ---------- */
@@ -3383,6 +3501,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   }
   function excelUti(b) {
     if (UTI.tab === 'rdir') { excelRdir(b); return; }   // 288
+    if (UTI.tab === 'rdec') { excelRdec(b); return; }   // 612
     var d = UTI.d || {}, k = UTI.tab, per = mesTxt(PER.anio, PER.mes), L = k === 'reserva' ? ((d.reserva || {}).filas || []) : (d[k] || []), suma = (d.totales || {})[k];
     var q = esQuo(), Q = q ? ' QUO' : '';   // 559: los de Utilidad QUO dicen QUO en el nombre y el título
     var lin = [q ? 'Utilidad QUO' : (T.t_utilidad || ''), 'Periodo: ' + per, L.length + ' renglones'];
@@ -3515,11 +3634,16 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     // 288: reembolsos a la dirección
     var rdp = t.closest('[data-rdirpaga]'); if (rdp) { rdirPagaForma(rdp.getAttribute('data-rdirpaga')); return; }
     var rdk = t.closest('[data-rdck]'); if (rdk) { RD.sel[rdk.getAttribute('data-rdck')] = rdk.checked; rdirPagaLista(); return; }
+    var rqp = t.closest('[data-rdecpaga]'); if (rqp) { rdecPagaForma(); return; }   // 612: Reembolsos a DECOMSA
+    var rqk = t.closest('[data-rdecck]'); if (rqk) { RDEC.sel[rqk.getAttribute('data-rdecck')] = rqk.checked; rdecPagaLista(); return; }
+    var rqg = t.closest('[data-rdecpago]'); if (rqg) { rdecFicha(rqg.getAttribute('data-rdecpago')); return; }
     var rdg = t.closest('[data-rdirpago]'); if (rdg) { rdirPagoFicha(rdg.getAttribute('data-rdirpago')); return; }
     var rdr = t.closest('tr[data-rdir]'); if (rdr) { rdirForma(+rdr.getAttribute('data-rdir')); return; }
     if (t.id === 'rd-guarda') { rdirGuarda(t); return; }
     if (t.id === 'rd-borra') { rdirBorra(t); return; }
     if (t.id === 'rd-paga-ok') { rdirPaga(t); return; }
+    if (t.id === 'rq-paga-ok') { rdecPaga(t); return; }   // 612
+    if (t.id === 'rq-reg-ok') { rdecRegresa(t); return; }
     if (t.id === 'rd-reg-ok') { rdirRegresa(t); return; }
     // 564: lo entregado del reparto
     var em = t.closest('[data-entmarca]'); if (em) { entForma(''); return; }

@@ -216,6 +216,16 @@ button,select,input,textarea{font:inherit;color:inherit}
 .bit li{color:var(--muted);overflow-wrap:anywhere}
 .bit b{color:var(--ink);font-weight:600}
 .pub .acc{margin-top:auto;padding:10px 12px 12px;display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line);background:var(--surface)}
+/* 610 (Héctor Daniel Nava, 1-dic-2026): «Fijar al publicarse», por publicación, apagada por defecto */
+.pub .fij{display:flex;gap:10px;align-items:flex-start;margin:8px 0 0;padding:10px 12px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere;cursor:pointer;min-width:0}
+.pub .fij input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--accent);cursor:pointer}
+.pub .fij input:disabled{cursor:default}
+.pub .fij.quieta{cursor:default}
+.pub .fij span{min-width:0}
+.pub .fij b{display:block;color:var(--ink);font-weight:650}
+.pub .fij small{display:block;color:var(--muted);font-size:12px;line-height:1.4;margin-top:2px}
+.pub .fij small.ya{color:var(--ok)}
+.pub .fij small.mal{color:var(--red)}
 /* «Cómo les fue», con UX PROFASE: la barra (buscador, periodo, FILTROS, «Más ▾» y Excel), las pilas y la lista con páginas */
 .bar{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin:14px 0;min-width:0}
 .barf{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;min-width:0}
@@ -735,6 +745,30 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (p.editada_en) h += '<div class="mut">Corregiste el texto el ' + esc(fechaHora(p.editada_en)) + '.</div>';
     return h ? '<div class="info">' + h + '</div>' : '';
   }
+  // 610 (Héctor Daniel Nava, 1-dic-2026, 10:38 y 10:43): «Fijar al publicarse», apagada por defecto, igual en Sistemas Quo y en
+  // Profase Fiscal. Solo él y solo antes de que salga (fb_fijar). En Facebook se fija sola en cuanto sale (imagen y carrusel;
+  // de los Reels Meta no documenta cómo); Instagram solo se fija desde la app del celular: los partes le avisan.
+  var FIJA_ANTES = ['por_autorizar', 'autorizada', 'programada', 'cambio_pedido', 'lanzamiento'];
+  function esReel(p) { return p.formato === 'reel' || p.fb_tipo === 'reel'; }
+  function fijarHtml(p) {
+    var puede = !CONSULTA && !p.paso && FIJA_ANTES.indexOf(p.estado) >= 0;
+    if (!puede && !(p.fijar && FIJA_ANTES.concat(['publicada']).indexOf(p.estado) >= 0)) return '';
+    var fb = vaA(p, 'facebook'), ig = vaA(p, 'instagram'), l = [];
+    if (!p.fijar) {
+      var si = [];
+      if (fb) si.push(esReel(p) ? 'en Facebook, como es Reel, el Parte te avisa para fijarlo desde la app' : 'en Facebook se fija sola en cuanto salga');
+      if (ig) si.push('en Instagram el Parte te avisa para fijarla desde la app');
+      if (si.length) l.push('<small>Si la marcas: ' + si.join('; ') + '.</small>');
+    } else {
+      if (fb && p.fijada) l.push('<small class="ya">Fijada en Facebook el ' + esc(fechaHora(p.fijada)) + '.</small>');
+      else if (fb && p.fijar_error) l.push('<small class="mal">No se pudo fijar en Facebook: ' + esc(p.fijar_error) + '. Qué hacer: fíjala desde la app (el Parte te avisa).</small>');
+      else if (fb && esReel(p)) l.push('<small>Facebook: es Reel y Meta no deja fijarlo solo; el Parte te avisa para fijarlo desde la app.</small>');
+      else if (fb) l.push('<small>' + (p.paso ? 'Facebook: se fija sola en unos minutos.' : 'Facebook: se fija sola en cuanto salga (reemplaza a la que esté fijada).') + '</small>');
+      if (ig) l.push('<small>Instagram: solo desde la app del celular; el Parte de la mañana o de la tarde te avisa cuando salga.</small>');
+    }
+    return '<label class="fij' + (puede ? '' : ' quieta') + '"><input type="checkbox" data-a="fijar"' + (p.fijar ? ' checked' : '') + (puede ? '' : ' disabled')
+      + ' aria-label="Fijar al publicarse la del ' + esc(p.cuando) + '"><span><b>Fijar al publicarse</b>' + l.join('') + '</span></label>';
+  }
   function botones(p) {
     if (CONSULTA) return '';
     var b = [], vivo = !p.paso;
@@ -789,7 +823,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       + notas(p)
       + (p.fuentes ? '<details><summary>Lo que cita y sus fuentes</summary><div class="cuerpo">' + esc(p.fuentes) + '</div></details>' : '')
       + ((p.bitacora || []).length ? '<details><summary>Bitácora</summary><ul class="bit">' + p.bitacora.map(function (x) { return '<li><b>' + esc(x.que) + '</b> · ' + esc(x.quien) + ' · ' + esc(fechaHora(x.hora)) + (x.texto ? '<br>' + esc(x.texto) : '') + '</li>'; }).join('') + '</ul></details>' : '')
-      + botones(p) + '</article>';
+      + fijarHtml(p) + botones(p) + '</article>';
   }
   function pinta() {
     pintaTabs(); pintaPags(); pintaPromo();
@@ -1109,6 +1143,12 @@ button,select,input,textarea{font:inherit;color:inherit}
   }
   async function accion(a, p, el, b) {
     if (!p) return;
+    if (a === 'fijar') {
+      var v = !!b.checked; b.disabled = true;
+      try { await rpc('fb_fijar', { p_pub: p.id, p_fijar: v }); await hecho(v ? 'Marcada: se fija al publicarse.' : 'Listo: esa ya no se fija.'); }
+      catch (e) { b.checked = !v; b.disabled = false; error(falla(e)); }
+      return;
+    }
     if (a === 'medir') { var mm = MEDPUB[p.id]; if (mm) abreMedicion(mm.post); return; }
     if (a === 'promo') return dlgPromo(p);
     if (a === 'verpromo') { var pc = promoDe(p.id), ec = pc && document.querySelector('[data-promo="' + pc.id + '"]'); if (ec) try { ec.scrollIntoView({ block: 'center' }); ec.focus(); } catch (e) {} return; }
