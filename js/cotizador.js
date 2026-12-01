@@ -54,7 +54,12 @@
   function mesTxt(m) { var p = String(m).split('-'); return MESES[Number(p[1]) - 1] + ' ' + p[0]; }
   function mesSig(m) { var p = m.split('-').map(Number); return p[1] === 12 ? (p[0] + 1) + '-01' : p[0] + '-' + String(p[1] + 1).padStart(2, '0'); }
   function corto(v, n) { var t = String(v == null ? '' : v); n = n || 120; return t.length > n ? t.slice(0, n - 1) + '…' : t; }
-  function cantTxt(it) { var n = Number(it.cantidad) || 0; return it.tipo === 'mensual' ? n + ' ' + (n === 1 ? 'mes' : 'meses') : String(n); }
+  // Unidad de la cantidad: «meses» en lo mensual, «empleados» en lo que se cobra por empleado al mes (Fernando Cadengo, 1-dic-2026)
+  var TIPO_TXT = { unico: 'Único', mensual: 'Mensual', empleado: 'Por empleado (mensual)' };
+  function unidad(it) { var n = Number(it.cantidad) || 0; return it.tipo === 'mensual' ? (n === 1 ? 'mes' : 'meses') : it.tipo === 'empleado' ? (n === 1 ? 'empleado' : 'empleados') : ''; }
+  function cantTxt(it) { var n = Number(it.cantidad) || 0, u = unidad(it); return u ? n + ' ' + u : String(n); }
+  // Lo que va entre paréntesis en «Honorario mensual»: los meses y los empleados
+  function resNota(k) { var m = k.meses ? k.meses + ' ' + (k.meses === 1 ? 'mes' : 'meses') : '', e = k.empleados ? k.empleados + ' ' + (k.empleados === 1 ? 'empleado' : 'empleados') : ''; var t = [m, e].filter(Boolean).join(', '); return t ? ' (' + t + ')' : ''; }
   function folioTxt(q) { return (q.prefijo || 'DEC') + ' - ' + (q.folio == null ? '____' : q.folio); }
   function nombreArchivo(t) { return String(t).replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim(); }
   var toastT;
@@ -75,11 +80,13 @@
   // ================= Cálculo (igual al de la base: cot_totales) =================
   function calc(q) {
     var items = (q.items || []).filter(function (i) { return i && String(i.servicio || '').trim(); });
-    var subC = 0, unicoC = 0, mensC = 0, meses = {};
+    var subC = 0, unicoC = 0, mensC = 0, meses = {}, emp = 0;
     items.forEach(function (i) {
       var imp = Math.round((Number(i.cantidad) || 0) * cents(i.precio));
       subC += imp;
-      if (i.tipo === 'mensual') { mensC += cents(i.precio); meses[Number(i.cantidad) || 0] = 1; } else unicoC += imp;
+      if (i.tipo === 'mensual') { mensC += cents(i.precio); meses[Number(i.cantidad) || 0] = 1; }
+      else if (i.tipo === 'empleado') { mensC += imp; emp += Number(i.cantidad) || 0; }   // por empleado: empleados × precio, cada mes
+      else unicoC += imp;
     });
     var ds = q.descuento || { tipo: 'porc', valor: 0 };
     var dC = ds.tipo === 'monto' ? cents(ds.valor) : Math.round(subC * (Number(ds.valor) || 0) / 100 + 1e-9);
@@ -89,9 +96,9 @@
     return {
       items: items, subtotal: subC / 100, descuento: dC / 100, descPct: subC ? dC / subC : 0, base: baseC / 100, iva: ivaC / 100,
       total: (baseC + ivaC) / 100, unico: Math.round(unicoC * f) / 100, mensual: Math.round(mensC * f) / 100,
-      meses: mk.length === 1 ? Number(mk[0]) : null,
-      hayMensual: items.some(function (i) { return i.tipo === 'mensual'; }),
-      hayUnico: items.some(function (i) { return i.tipo !== 'mensual'; })
+      meses: mk.length === 1 ? Number(mk[0]) : null, empleados: emp,
+      hayMensual: items.some(function (i) { return i.tipo === 'mensual' || i.tipo === 'empleado'; }),
+      hayUnico: items.some(function (i) { return i.tipo !== 'mensual' && i.tipo !== 'empleado'; })
     };
   }
   function bulletsDe(q) {
@@ -167,9 +174,9 @@
       font(9, true); color(C.navy); sl.forEach(function (l, j) { text(l, 60, mid - (sl.length * 11) / 2 + 8 + j * 11); });
       font(7.3, false); color(C.tx); dl.forEach(function (l, j) { text(l, 186, mid - (dl.length * 8.8) / 2 + 6.6 + j * 8.8); });
       font(8.5, false); color(C.tx);
-      if (it.tipo === 'mensual') {
+      if (unidad(it)) {
         text(String(Number(it.cantidad) || 0), 410, mid, { align: 'center' });
-        font(6.8, false); text(Number(it.cantidad) === 1 ? 'mes' : 'meses', 410, mid + 8, { align: 'center' });
+        font(6.8, false); text(unidad(it), 410, mid + 8, { align: 'center' });
       } else text(String(Number(it.cantidad) || 0), 410, mid + 3.2, { align: 'center' });
       font(9, false); color(C.tx); text(money(it.precio), 496, mid + 3.2, { align: 'right' });
       font(9, true); color(C.navy); text(money((Number(it.cantidad) || 0) * cents(it.precio) / 100), R - 5, mid + 3.2, { align: 'right' });
@@ -226,7 +233,7 @@
       ty += 8;
       var ls = [];
       if (k.hayUnico) ls.push(['Pago único (trámites)', money(k.unico) + ' + IVA']);
-      ls.push(['Honorario mensual', money(k.mensual) + ' + IVA' + (k.meses ? ' (' + k.meses + ' ' + (k.meses === 1 ? 'mes' : 'meses') + ')' : '')]);
+      ls.push(['Honorario mensual', money(k.mensual) + ' + IVA' + resNota(k)]);
       var rh = ls.length * 12 + 16;
       fill(C.soft); d.rect(tx0, ty, R - tx0, rh, 'F');
       font(6.8, true); color(C.navy); text(k.descuento ? 'RESUMEN DE PAGOS (CON DESCUENTO, SIN IVA)' : 'RESUMEN DE PAGOS (SIN IVA)', tx0 + 6, ty + 10);
@@ -350,12 +357,12 @@
     var q = draft, k = calc(q);
     var rows = k.items.length ? k.items.map(function (it, i) {
       return '<tr><td class="n">' + (i + 1) + '</td><td class="s">' + esc(it.servicio) + '</td><td class="ds">' + esc(it.descripcion) + '</td>'
-        + '<td class="c">' + (it.tipo === 'mensual' ? (Number(it.cantidad) || 0) + '<small>' + (Number(it.cantidad) === 1 ? 'mes' : 'meses') + '</small>' : (Number(it.cantidad) || 0)) + '</td>'
+        + '<td class="c">' + (unidad(it) ? (Number(it.cantidad) || 0) + '<small>' + unidad(it) + '</small>' : (Number(it.cantidad) || 0)) + '</td>'
         + '<td class="p">' + money(it.precio) + '</td><td class="i">' + money((Number(it.cantidad) || 0) * cents(it.precio) / 100) + '</td></tr>';
     }).join('') : '<tr class="d-empty"><td colspan="6">Agrega servicios desde el formulario</td></tr>';
     var res = k.hayMensual ? '<div class="d-res"><div class="h">' + (k.descuento ? 'RESUMEN DE PAGOS (CON DESCUENTO, SIN IVA)' : 'RESUMEN DE PAGOS (SIN IVA)') + '</div>'
       + (k.hayUnico ? '<div><span>Pago único (trámites)</span><b>' + money(k.unico) + ' + IVA</b></div>' : '')
-      + '<div><span>Honorario mensual</span><b>' + money(k.mensual) + ' + IVA' + (k.meses ? ' (' + k.meses + ' ' + (k.meses === 1 ? 'mes' : 'meses') + ')' : '') + '</b></div></div>' : '';
+      + '<div><span>Honorario mensual</span><b>' + money(k.mensual) + ' + IVA' + resNota(k) + '</b></div></div>' : '';
     var a = q.asesor, p = q.pago || {};
     $('#doc').innerHTML = '<div class="d-top"><img class="l1" src="' + LOGO_SRC.dec + '" alt=""><div class="d-title">COTIZACIÓN DE SERVICIOS</div><img class="l2" src="' + LOGO_SRC.pro + '" alt=""></div>'
       + '<div class="d-rule"></div><div class="d-rule2"></div>'
@@ -424,7 +431,7 @@
     var lista = S.servicios.filter(function (s) { return s.activo !== false || s.id === it.sid; });
     var conocido = lista.some(function (s) { return s.id === it.sid; });
     return '<option value="">Elige un servicio…</option>' + lista.map(function (s) {
-      return '<option value="' + esc(s.id) + '">' + esc(s.nombre) + (s.tipo === 'mensual' ? ' (mensual)' : '') + (s.activo === false ? ' (inactivo)' : '') + '</option>';
+      return '<option value="' + esc(s.id) + '">' + esc(s.nombre) + (s.tipo === 'mensual' ? ' (mensual)' : s.tipo === 'empleado' ? ' (por empleado)' : '') + (s.activo === false ? ' (inactivo)' : '') + '</option>';
     }).join('') + (!conocido && it.servicio ? '<option value="_fuera">' + esc(it.servicio) + ' (fuera de catálogo)</option>' : '');
   }
   function renderItems() {
@@ -435,7 +442,7 @@
       return '<div class="item" data-i="' + i + '"><div class="item-h"><span class="item-n">' + (i + 1) + '</span>'
         + '<select class="in" data-k="sid" aria-label="Servicio ' + (i + 1) + '">' + servOptions(it) + '</select>'
         + '<button type="button" class="btn ghost sm danger" data-del aria-label="Quitar servicio ' + (i + 1) + '">Quitar</button></div>'
-        + '<div class="item-g"><label class="f">' + (it.tipo === 'mensual' ? 'Meses' : 'Cantidad') + '<input type="number" min="1" step="1" class="in num" data-k="cantidad" value="' + esc(it.cantidad) + '"></label>'
+        + '<div class="item-g"><label class="f">' + (it.tipo === 'mensual' ? 'Meses' : it.tipo === 'empleado' ? 'Empleados' : 'Cantidad') + '<input type="number" min="1" step="1" class="in num" data-k="cantidad" value="' + esc(it.cantidad) + '"></label>'
         + '<label class="f">Precio unitario<input type="number" min="0" step="0.01" class="in num" data-k="precio" value="' + esc(it.precio) + '"></label>'
         + '<div class="item-imp">' + money((Number(it.cantidad) || 0) * cents(it.precio) / 100) + '</div></div>' + lista
         + '<label class="f">Descripción<textarea class="in" rows="3" data-k="descripcion">' + esc(it.descripcion) + '</textarea></label></div>';
@@ -683,7 +690,7 @@
       vigencia: Number(q.vigencia) || 0, asesor: q.asesor || null, descuento: { tipo: q.descuento.tipo, valor: Number(q.descuento.valor) || 0 },
       iva: Number(q.iva) || 0, nota: q.nota || '',
       items: k.items.map(function (i) {
-        return { sid: i.sid || '', servicio: String(i.servicio).trim(), descripcion: String(i.descripcion || '').trim(), tipo: i.tipo === 'mensual' ? 'mensual' : 'unico', cantidad: Number(i.cantidad) || 0, precio: cents(i.precio) / 100 };
+        return { sid: i.sid || '', servicio: String(i.servicio).trim(), descripcion: String(i.descripcion || '').trim(), tipo: i.tipo === 'mensual' || i.tipo === 'empleado' ? i.tipo : 'unico', cantidad: Number(i.cantidad) || 0, precio: cents(i.precio) / 100 };
       })
     };
   }
@@ -924,7 +931,7 @@
   }
 
   // ================= Catálogos =================
-  var FMT_CAT = { precio: money, activo: function (v) { return v === false ? 'No' : 'Sí'; }, tipo: function (v) { return v === 'mensual' ? 'Mensual' : 'Único'; } };
+  var FMT_CAT = { precio: money, activo: function (v) { return v === false ? 'No' : 'Sí'; }, tipo: function (v) { return TIPO_TXT[v] || 'Único'; } };
   var LBL_CAT = { nombre: 'Nombre', precio: 'Precio', tipo: 'Tipo', descripcion: 'Descripción', activo: 'Activo', puesto: 'Puesto', correo: 'Correo', telefono: 'Teléfono', usuario: 'Usuario del portal' };
   function renderCat() {
     var v = $('#v-catalogos');
@@ -937,10 +944,10 @@
         + (ro ? '' : '<div class="row" style="margin-bottom:10px"><button type="button" class="btn sm" id="add-serv">+ Agregar servicio</button></div>')
         + '<div class="tbl-wrap"><table class="t"><thead><tr>' + (ro ? '' : '<th>Orden</th>') + '<th>Servicio</th><th>Tipo</th><th class="r">Precio</th><th>Descripción</th><th>Activo</th></tr></thead><tbody>'
         + (rows.map(function (s, i) {
-          if (ro) return '<tr><td><b>' + esc(s.nombre) + '</b></td><td>' + (s.tipo === 'mensual' ? 'Mensual' : 'Único') + '</td><td class="r">' + (Number(s.precio) ? money(s.precio) : '<span class="pill st-vencida">Sin precio</span>') + '</td><td class="cat-desc muted">' + esc(s.descripcion) + '</td><td>' + (s.activo === false ? 'No' : 'Sí') + '</td></tr>';
+          if (ro) return '<tr><td><b>' + esc(s.nombre) + '</b></td><td>' + (TIPO_TXT[s.tipo] || 'Único') + '</td><td class="r">' + (Number(s.precio) ? money(s.precio) : '<span class="pill st-vencida">Sin precio</span>') + '</td><td class="cat-desc muted">' + esc(s.descripcion) + '</td><td>' + (s.activo === false ? 'No' : 'Sí') + '</td></tr>';
           return '<tr data-col="servicios" data-id="' + esc(s.id) + '"><td><div class="acts"><button type="button" class="btn ghost sm" data-mover="-1" aria-label="Subir"' + (i ? '' : ' disabled') + '>↑</button><button type="button" class="btn ghost sm" data-mover="1" aria-label="Bajar"' + (i < rows.length - 1 ? '' : ' disabled') + '>↓</button></div></td>'
             + '<td style="min-width:240px"><input class="in" data-f="nombre" value="' + esc(s.nombre) + '" aria-label="Nombre"></td>'
-            + '<td><select class="in" data-f="tipo" aria-label="Tipo"><option value="unico"' + (s.tipo !== 'mensual' ? ' selected' : '') + '>Único</option><option value="mensual"' + (s.tipo === 'mensual' ? ' selected' : '') + '>Mensual</option></select></td>'
+            + '<td><select class="in" data-f="tipo" aria-label="Tipo">' + ['unico', 'mensual', 'empleado'].map(function (v) { return '<option value="' + v + '"' + ((TIPO_TXT[s.tipo] ? s.tipo : 'unico') === v ? ' selected' : '') + '>' + TIPO_TXT[v] + '</option>'; }).join('') + '</select></td>'
             + '<td style="min-width:120px"><input class="in num" type="number" min="0" step="0.01" data-f="precio" value="' + esc(s.precio) + '" aria-label="Precio">' + (Number(s.precio) ? '' : '<div class="hint">Sin precio</div>') + '</td>'
             + '<td class="cat-desc"><textarea class="in" rows="2" data-f="descripcion" aria-label="Descripción">' + esc(s.descripcion) + '</textarea></td>'
             + '<td><input type="checkbox" data-f="activo"' + (s.activo === false ? '' : ' checked') + ' aria-label="Activo"></td></tr>';
@@ -1218,9 +1225,9 @@
         };
       });
       var hPart = [];
-      cots.forEach(function (q) { (q.items || []).forEach(function (i, n) { hPart.push({ Folio: folioTxt(q), 'Folio núm.': q.folio, Cliente: q.cliente, 'No.': n + 1, Servicio: i.servicio, Tipo: i.tipo === 'mensual' ? 'Mensual' : 'Único', Cantidad: Number(i.cantidad), 'Precio unitario': Number(i.precio), Importe: Math.round(Number(i.cantidad) * cents(i.precio)) / 100, Descripción: i.descripcion || '' }); }); });
+      cots.forEach(function (q) { (q.items || []).forEach(function (i, n) { hPart.push({ Folio: folioTxt(q), 'Folio núm.': q.folio, Cliente: q.cliente, 'No.': n + 1, Servicio: i.servicio, Tipo: TIPO_TXT[i.tipo] || 'Único', Cantidad: Number(i.cantidad), 'Precio unitario': Number(i.precio), Importe: Math.round(Number(i.cantidad) * cents(i.precio)) / 100, Descripción: i.descripcion || '' }); }); });
       var hCli = clientes.map(function (c) { return { 'Razón social': c.razon, RFC: c.rfc, Contacto: c.contacto, Teléfono: c.telefono, Correo: c.correo, 'Código postal': c.cp, 'Régimen fiscal': c.regimen, Alta: fmtDT(c.creado), 'Alta por': c.creado_por || '' }; });
-      var hSer = servicios.map(function (x) { return { Orden: x.orden, Servicio: x.nombre, Tipo: x.tipo === 'mensual' ? 'Mensual' : 'Único', 'Precio (MXN)': Number(x.precio), Activo: x.activo === false ? 'No' : 'Sí', Descripción: x.descripcion }; });
+      var hSer = servicios.map(function (x) { return { Orden: x.orden, Servicio: x.nombre, Tipo: TIPO_TXT[x.tipo] || 'Único', 'Precio (MXN)': Number(x.precio), Activo: x.activo === false ? 'No' : 'Sí', Descripción: x.descripcion }; });
       var hAse = asesores.map(function (a) { return { Nombre: a.nombre, Puesto: a.puesto, Correo: a.correo, Teléfono: a.telefono, 'Usuario del portal': a.usuario || '', Activo: a.activo === false ? 'No' : 'Sí' }; });
       var hAj = [['Fecha del respaldo', fmtDT(new Date().toISOString())], ['Siguiente folio', A.prefijo + ' - ' + siguienteFolio()], ['Prefijo', A.prefijo], ['Vigencia (días)', A.vigencia], ['IVA %', Math.round(Number(A.iva) * 10000) / 100],
         ['Beneficiario', p.beneficiario || ''], ['RFC', p.rfc || ''], ['Banco', p.banco || ''], ['Cuenta', p.cuenta || ''], ['CLABE', p.clabe || ''], ['Pie', A.pie || '']]
@@ -1264,7 +1271,7 @@
   }
   function itemRen(tipo) {
     var s = servRen(tipo);
-    if (s) return { sid: s.id, servicio: s.nombre, descripcion: s.descripcion || '', tipo: s.tipo === 'mensual' ? 'mensual' : 'unico', cantidad: 1, precio: Number(s.precio) || 0 };
+    if (s) return { sid: s.id, servicio: s.nombre, descripcion: s.descripcion || '', tipo: TIPO_TXT[s.tipo] ? s.tipo : 'unico', cantidad: 1, precio: Number(s.precio) || 0 };
     return { sid: '', servicio: tipo === 'fiel' ? 'Renovación de e.firma' : 'Renovación de sellos digitales', descripcion: '', tipo: 'unico', cantidad: 1, precio: 0 };
   }
   function pintaRenBanner() {
