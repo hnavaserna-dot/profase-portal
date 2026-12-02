@@ -37,7 +37,10 @@
     + '.pgn .btn[disabled]{opacity:.45;cursor:default}'
     + '.pgn label{display:flex;gap:6px;align-items:center;white-space:nowrap}'
     + '.pgn select{border:1px solid var(--line-strong,#CDD5DF);background:var(--surface,#FFFFFF);color:var(--ink,#131F2D);border-radius:8px;padding:5px 8px;font-size:13px}'
-    + '@media (max-width:600px){.pgn{justify-content:center;text-align:center}.pgn .pgn-cu{width:100%}.pgn select{font-size:16px}.pgn .pgn-ir{justify-content:center;gap:4px;flex-wrap:nowrap}.pgn .pgn-ir .btn{padding-left:8px;padding-right:8px}.pgn .pgn-en{padding:0 2px}.pgn .pgn-tx{display:none}}';
+    + '@media (max-width:600px){.pgn{justify-content:center;text-align:center}.pgn .pgn-cu{width:100%}.pgn select{font-size:16px}.pgn .pgn-ir{justify-content:center;gap:4px;flex-wrap:nowrap}.pgn .pgn-ir .btn{padding-left:8px;padding-right:8px}.pgn .pgn-en{padding:0 2px}.pgn .pgn-tx{display:none}}'
+    // (2-dic-2026) en el iPhone chico (360 px) la tira medía 352 de 344: ahí «Anterior» y «Siguiente» quedan solo con su flecha
+    // (el botón dice en voz y al pasar el dedo «Página anterior» / «Página siguiente») y, si aún no cabe, pasa entera abajo
+    + '@media (max-width:400px){.pgn .pgn-tx2{display:none}.pgn .pgn-ir{flex-wrap:wrap;row-gap:6px}}';
 
   function estilo() {
     if (document.getElementById('pgn-css')) return;
@@ -70,9 +73,9 @@
       var tot = paginas(), de = (p - 1) * tam + 1, a = Math.min(total, p * tam);
       el.innerHTML = '<span class="pgn-cu">' + esc(o.nombre || 'Renglones') + ' ' + num(de) + ' a ' + num(a) + ' de ' + num(total) + '</span>'
         + '<span class="pgn-ir"><button class="btn" type="button" data-pgn="primera" title="Primera página" aria-label="Primera página"' + (p <= 1 ? ' disabled' : '') + '>««<span class="pgn-tx"> Primera</span></button>'
-        + '<button class="btn" type="button" data-pgn="-1"' + (p <= 1 ? ' disabled' : '') + '>« Anterior</button>'
+        + '<button class="btn" type="button" data-pgn="-1" title="Página anterior" aria-label="Página anterior"' + (p <= 1 ? ' disabled' : '') + '>«<span class="pgn-tx2"> Anterior</span></button>'
         + '<span class="pgn-en">Página ' + num(p) + ' de ' + num(tot) + '</span>'
-        + '<button class="btn" type="button" data-pgn="1"' + (p >= tot ? ' disabled' : '') + '>Siguiente »</button>'
+        + '<button class="btn" type="button" data-pgn="1" title="Página siguiente" aria-label="Página siguiente"' + (p >= tot ? ' disabled' : '') + '><span class="pgn-tx2">Siguiente </span>»</button>'
         + '<button class="btn" type="button" data-pgn="ultima" title="Última página" aria-label="Última página"' + (p >= tot ? ' disabled' : '') + '><span class="pgn-tx">Última </span>»»</button></span>'
         + '<label>Mostrar <select aria-label="Renglones por página">' + TAMS.map(function (n) {
           return '<option value="' + n + '"' + (n === tam ? ' selected' : '') + '>' + n + '</option>';
