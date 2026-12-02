@@ -243,6 +243,9 @@ tr.fila:hover td{background:var(--navy-soft)}
   #lista td:nth-child(6)::before{content:"Saldo: ";color:var(--muted)}
   .band h1{font-size:22px}
 }
+  /* 635 · Facturita: el monto y sus botones a la derecha de cada renglón */
+  .ffc-der { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+  .ffc-der button { white-space: nowrap; }
 </style></head><body>
 <div class="band"><div class="wrap">
   <div>
@@ -343,6 +346,8 @@ tr.fila:hover td{background:var(--navy-soft)}
   }
   async function recarga() {
     F = await rpc('fac_lista', { p_pantalla: 'facturas', p: {} }) || [];
+    // 635 (2-dic-2026): lo que se timbra en Quo Facturita contra estas facturas (solo de las compañías que ves); si falla, la pantalla sigue
+    try { FFC = await rpc('ffc_lista'); } catch (e) { FFC = null; }
     POR_ID = {}; F.forEach(function (f) { POR_ID[f.id] = f; });
     opciones(); pinta();
   }
@@ -391,7 +396,7 @@ tr.fila:hover td{background:var(--navy-soft)}
   /* UX PROFASE: la barra y «Tu trabajo». Las pilas son los estados de «Estado» (con saldo, pagadas, sin folio), contadas con
      los demás filtros; picar una deja el estado en eso (otra vez, lo quita). «Revisar una por una» abre la primera y en su
      ficha «‹ N de M Siguiente ›». */
-  var BAR = null, LISTA = [], FCOLA = [];
+  var BAR = null, LISTA = [], FCOLA = [], FFC = null;
   function armaBarra() {
     if (BAR || !window.PROFASE_PILAS) return;
     var d = window.PROFASE_FILTROS && window.PROFASE_FILTROS.deSelect;
@@ -415,8 +420,8 @@ tr.fila:hover td{background:var(--navy-soft)}
       pilas: [
         { k: 'saldo', t: 'Con saldo', n: n.saldo, d: dineroCorto(m.saldo) + ' por cobrar', tono: 'naranja', on: e === 'saldo' },
         { k: 'sinfolio', t: 'Sin folio', n: n.sinfolio, d: n.sinfolio ? 'Les falta su folio' : 'Todas traen folio', tono: 'rojo', on: e === 'sinfolio', tag: alta && n.sinfolio ? 'Te toca' : '' },
-        { k: 'pagada', t: 'Pagadas', n: n.pagada, d: dineroCorto(m.pagada), tono: 'verde', on: e === 'pagada' }],
-      alPicar: function (k) { var x = $('f-est'); x.value = x.value === k ? '' : k; x.dispatchEvent(new Event('change', { bubbles: true })); },
+        { k: 'pagada', t: 'Pagadas', n: n.pagada, d: dineroCorto(m.pagada), tono: 'verde', on: e === 'pagada' }].concat(pilaFfc()),
+      alPicar: function (k) { if (k === 'facturita') { abreFacturita(); return; } var x = $('f-est'); x.value = x.value === k ? '' : k; x.dispatchEvent(new Event('change', { bubbles: true })); },
       boton: { t: e ? 'Revisar estas' : 'Revisar las de saldo', n: cola.length, alPicar: function () { if (!cola.length) return; FCOLA = cola.map(function (f) { return f.id; }); abreFactura(FCOLA[0]); } },
       nota: 'Abre la primera; en su ficha, «Siguiente ›» pasa a la que sigue.'
     });
@@ -436,6 +441,101 @@ tr.fila:hover td{background:var(--navy-soft)}
     }).join('');
     $('lista-vacia').hidden = L.length > 0;
   }
+
+  /* ---------- Facturita al CRM (635, 2-dic-2026; Héctor Daniel Nava: «Sí, así es. Hagamos el uno y el 2») ----------
+     Lo que se timbra en Quo Facturita llega solo y se compara con estas facturas: la pila «Facturita» enseña lo que falta en el
+     CRM, lo que no cuadra y lo que está aquí y no allá. Mientras está en «comparar» nada se da de alta solo; ya prendido, lo
+     que no se pudo ligar se da de alta con «Dar de alta». Solo de las compañías que cada quien ya ve aquí (lo decide la base). */
+  function ffcPend() {
+    if (!FFC || !FFC.ve) return 0;
+    var c = FFC.conteos || {};
+    return (c.falta || 0) + (c.no_cuadra || 0) + (c.por_completar || 0) + (FFC.solo_crm || []).length;
+  }
+  function pilaFfc() {
+    if (!FFC || !FFC.ve) return [];
+    var n = ffcPend(), puede = (FFC.filas || []).some(function (f) { return f.puede; });
+    return [{ k: 'facturita', t: 'Facturita', n: n, d: n ? 'Por revisar contra Quo Facturita' : 'Todo cuadra con Quo Facturita', tono: n ? 'rojo' : 'verde',
+              tag: puede ? 'Te toca' : '' }];
+  }
+  function ffcFolio(f) { return [f.serie, f.folio].filter(function (x) { return x != null && x !== ''; }).join(' '); }
+  function ffcFila(f, varias) {
+    var der = '<div class="ffc-der">' + monto(f.total)
+      + (f.factura_id ? '<button class="sg-b2" type="button" data-ffc-ver="' + esc(f.factura_id) + '">Ver en el CRM</button>' : '')
+      + (f.puede ? '<button class="sg-b1" type="button" data-ffc-alta="' + esc(f.quo_id) + '">Dar de alta</button>' : '') + '</div>';
+    var mot = (f.motivos || []).map(esc).join(' · ');
+    return li(esc((varias ? cia(f.compania) + ' · ' : '') + 'Folio ' + ffcFolio(f)) + (f.estado === 'cancelado' ? ' <span class="sg-tag">Cancelada en Facturita</span>' : ''),
+      esc([f.razon || f.nombre, f.rfc, fecha(f.fecha)].filter(Boolean).join(' · ')) + (mot ? '<br>' + mot : ''), der);
+  }
+  async function abreFacturita() {
+    try { FFC = await rpc('ffc_lista'); } catch (e) { error(falla(e, 'No se pudo leer lo de Quo Facturita')); return; }
+    if (!FFC || !FFC.ve) return;
+    var c = FFC.conteos || {}, L = FFC.filas || [], S = FFC.solo_crm || [], varias = (FFC.companias || []).length > 1;
+    var faltan = L.filter(function (f) { return f.resultado === 'falta' || f.resultado === 'por_completar'; });
+    var nocuadran = L.filter(function (f) { return f.resultado === 'no_cuadra'; });
+    var modo = FFC.modo === 'alta' ? 'Lo que se timbra en Quo Facturita entra solo a Facturación. Lo que no se pudo ligar espera aquí: ábrelo con «Dar de alta». Las de efectivo siguen a mano.'
+      : FFC.modo === 'comparar' ? 'Por ahora solo se compara: nada entra solo y se sigue capturando a mano con «Nueva factura». Así se ve qué falta o no cuadra antes de prenderlo.'
+      : 'Está apagado: no se compara nada.';
+    var resumen = '<div class="r1"><h3>Quo Facturita y el CRM</h3><span class="big">' + esc(String(ffcPend())) + '</span></div>'
+      + '<p>' + esc(modo) + '</p>'
+      + (FFC.al_dia ? '<p class="sg-hint">Última vez que llegó de Facturita: ' + esc(fechaHora(FFC.al_dia)) + ' · se compara desde el ' + esc(fecha(FFC.desde)) + '</p>' : '')
+      + (FFC.error ? '<div class="msg mal">' + esc(PORTAL.conQueHacer ? PORTAL.conQueHacer('Facturita no contesta (' + FFC.error + '). Qué hacer: sigue capturando a mano; se reintenta solo.') : FFC.error) + '</div>' : '');
+    var izq = '<div class="sg-tres"><div class="sg-kpi ok"><b>Cuadran</b><span>' + esc(String((c.cuadra || 0) + (c.cancelada || 0))) + '</span></div>'
+      + '<div class="sg-kpi ' + (faltan.length ? 'na' : 'ok') + '"><b>Faltan aquí</b><span>' + esc(String(faltan.length)) + '</span></div>'
+      + '<div class="sg-kpi ' + (nocuadran.length ? 'na' : 'ok') + '"><b>No cuadran</b><span>' + esc(String(nocuadran.length)) + '</span></div></div>';
+    ventana({
+      ancho: true, kick: 'Tesorería · Facturación', titulo: 'Facturita', resumen: resumen, bajoResumen: izq,
+      pestanas: [
+        { id: 'ffc-falta', t: 'Faltan en el CRM', n: faltan.length, html: lista(faltan.map(function (f) { return ffcFila(f, varias); }), 'Todo lo timbrado en Facturita ya está aquí.') },
+        { id: 'ffc-no', t: 'No cuadran', n: nocuadran.length, html: lista(nocuadran.map(function (f) { return ffcFila(f, varias); }), 'Todo lo que está en los dos lados cuadra.') },
+        { id: 'ffc-crm', t: 'En el CRM y no en Facturita', n: S.length, html: lista(S.map(function (f) {
+            return li(esc((varias ? cia(f.compania) + ' · ' : '') + 'Folio ' + (f.folio || 'sin folio')), esc([f.razon, fecha(f.fecha)].filter(Boolean).join(' · ')),
+              '<div class="ffc-der">' + monto(f.total) + '<button class="sg-b2" type="button" data-ffc-ver="' + esc(f.id) + '">Ver</button></div>');
+          }), 'Nada: todo lo de aquí está timbrado en Facturita.')
+          + '<p class="sg-hint">Desde la primera factura que llegó de Facturita, sin las de efectivo ni las descartadas. Puede ser una factura que no se timbró, o que se timbró con otro folio.</p>' }],
+      pieTexto: 'Solo ves las compañías que ya ves en Facturación.'
+    });
+  }
+  async function abreCompletar(qid) {
+    var f = ((FFC && FFC.filas) || []).filter(function (x) { return x.quo_id === qid; })[0] || {};
+    ventana({ kick: 'Quo Facturita', titulo: 'Cargando…', derecha: '<div class="cargando">Cargando la factura…</div>' });
+    var p;
+    try { p = await rpc('ffc_propuesta_yo', { p_quo_id: qid }); }
+    catch (e) { if (VENT) ventana({ kick: 'Quo Facturita', titulo: 'No se pudo abrir', derecha: '<div class="msg mal">' + esc(falla(e)) + '</div>' }); return; }
+    var opE = function (sel) { return '<option value="">Escoge…</option>' + (p.empresas || []).map(function (e) { return '<option value="' + esc(e.id) + '"' + (e.id === sel ? ' selected' : '') + '>' + esc(e.razon + (e.rfc ? ' · ' + e.rfc : '')) + '</option>'; }).join(''); };
+    var opS = function (sel) { return '<option value="">Escoge el servicio…</option>' + (p.servicios || []).map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.nombre + (s.contratado ? ' (contratado)' : '')) + '</option>'; }).join(''); };
+    var cs = p.conceptos || [];
+    var html = (p.faltan && p.faltan.length ? '<div class="sg-aviso"><b class="k">Lo que falta</b><div>' + p.faltan.map(esc).join('<br>') + '</div></div>' : '')
+      + '<div class="sg-campos"><div class="sg-campo ancho"><label for="ffc-emp">Cliente (razón social que paga)</label><select id="ffc-emp">' + opE(p.empresa_id) + '</select></div></div>'
+      + titSec('Conceptos', 'Como vienen de Facturita; escoge a qué servicio va cada uno')
+      + cs.map(function (k, i) {
+          return '<div class="sg-campos"><div class="sg-campo ancho"><label for="ffc-s' + i + '">' + esc(k.concepto) + ' · ' + esc(dinero(k.precio)) + ' más IVA</label>'
+            + '<select id="ffc-s' + i + '">' + opS(k.servicio_id) + '</select></div>'
+            + '<div class="sg-campo ancho"><label for="ffc-e' + i + '">Empresa que recibió el servicio</label><select id="ffc-e' + i + '">' + opE(k.empresa_id || p.empresa_id) + '</select></div></div>';
+        }).join('')
+      + '<div class="msg" id="ffc-msg" hidden></div>';
+    ventana({
+      kick: 'Quo Facturita' + (f.compania ? ' · ' + cia(f.compania) : ''), titulo: 'Dar de alta la factura ' + ffcFolio(f),
+      resumen: '<div class="r1"><h3>' + esc(f.razon || f.nombre || '') + '</h3><span class="big">' + esc(dinero(f.total)) + '</span></div><p>' + esc([f.rfc, fecha(f.fecha)].filter(Boolean).join(' · ')) + '</p>',
+      bajoResumen: html,
+      pieTexto: 'Se da de alta igual que con «Nueva factura»: queda con tu nombre y su folio de Facturita.',
+      acciones: [{ t: 'Dar de alta', tipo: 'b1', accion: async function (x) {
+        var emp = Number($('ffc-emp').value) || null;
+        var con = cs.map(function (k, i) { return { concepto: k.concepto, precio: k.precio, servicio_id: Number($('ffc-s' + i).value) || null, empresa_id: Number($('ffc-e' + i).value) || emp }; });
+        if (!emp) { msgEn('ffc-msg', 'mal', 'Falta el cliente. Qué hacer: escoge la razón social que paga.'); return; }
+        if (con.some(function (k) { return !k.servicio_id; })) { msgEn('ffc-msg', 'mal', 'Falta el servicio de algún concepto. Qué hacer: escoge uno en cada concepto.'); return; }
+        try {
+          var r = await rpc('ffc_completa', { p_quo_id: qid, p: { empresa_id: emp, conceptos: con } });
+          await recarga(); cierra(); avisa('Factura dada de alta desde Facturita.'); abreFactura(r.id);
+        } catch (e) { msgEn('ffc-msg', 'mal', falla(e)); }
+      } }]
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest && ev.target.closest('[data-ffc-alta],[data-ffc-ver]');
+    if (!b) return;
+    if (b.hasAttribute('data-ffc-alta')) abreCompletar(Number(b.getAttribute('data-ffc-alta')));
+    else abreFactura(Number(b.getAttribute('data-ffc-ver')));
+  });
 
   /* ---------- las ventanas ---------- */
   /* La ventana común al centro (js/seguimiento.js; 11-nov-2026, pedido de Fernando Cadengo: «1. b 2. a, sí así es»; antes,
