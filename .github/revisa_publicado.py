@@ -19,6 +19,7 @@ queda en el resumen de la corrida y en su última línea («RESULTADO: …»); e
 con `gh run list/view -R hnavaserna-dot/profase-portal` (ver CLAUDE.md de profase-datos, «Revisar lo publicado»).
 Si algo sale mal, la corrida sale en rojo. Nunca imprime nada que no sea público.
 """
+import fnmatch
 import hashlib
 import json
 import os
@@ -33,6 +34,20 @@ SITIO = os.environ.get("SITIO", "https://crmprofase.com.mx").rstrip("/")
 ESPERA_MAX = int(os.environ.get("ESPERA_MAX", "900"))
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NO_SE_SIRVEN = {"CNAME", "README.md", "_headers"}   # _headers: el de la copia de Cloudflare (plan B)
+# 1-dic-2026: CLAUDE.md (las reglas para Claude) se agregó a .assetsignore y Cloudflare no lo sirve, a propósito; la
+# revisión lo daba como «404, no está publicado», esperaba 15 minutos y salía en rojo. Desde ahora, lo que diga
+# .assetsignore tampoco se revisa, para que no vuelva a pasar con lo que se agregue ahí.
+try:
+    with open(os.path.join(RAIZ, ".assetsignore"), encoding="utf-8") as _f:
+        IGNORA_CLOUDFLARE = [l.strip().strip("/") for l in _f if l.strip() and not l.lstrip().startswith("#")]
+except OSError:
+    IGNORA_CLOUDFLARE = []
+
+
+def no_se_sirve(rel):
+    nombre = rel.rsplit("/", 1)[-1]
+    return rel in NO_SE_SIRVEN or any(
+        fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(nombre, p) or rel.startswith(p + "/") for p in IGNORA_CLOUDFLARE)
 # Lo que una página pide y todavía no existe a propósito (no es falla: sale como nota, para que no se olvide)
 ESPERADOS = {}   # (el logo de Multinacional ya está desde el 12-nov-2026: img/multinacional.png)
 VISTAS_LAPTOP = ["index.html", "inicio.html", "director.html", "gerentes.html", "contadores.html"]
@@ -98,7 +113,7 @@ def archivos():
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for n in sorted(nombres):
             rel = os.path.relpath(os.path.join(raiz, n), RAIZ).replace(os.sep, "/")
-            if n.startswith(".") or rel in NO_SE_SIRVEN:
+            if n.startswith(".") or no_se_sirve(rel):
                 continue
             out.append(rel)
     return out
