@@ -242,7 +242,11 @@
       // Vigía fiscal (21-nov-2026, Héctor Daniel Nava): los cambios de ley que piden ajustar los sistemas Quo; lo revisa cada noche
       // la tarea del vigía. Lo ven Héctor Daniel Nava, Fernando Cadengo, Francisco Rivera y Héctor Nava Ramos (vq_estado(),
       // portal/sql/483_vigia_quo.sql; bloque vqf_tab.js)
-      { k: 'quo-vigia', v: 'vqf', t: 'Vigía fiscal', d: 'Los cambios de ley que piden ajustar los sistemas Quo: qué cambió, si el código ya lo cumple y su fecha límite.' }] },
+      { k: 'quo-vigia', v: 'vqf', t: 'Vigía fiscal', d: 'Los cambios de ley que piden ajustar los sistemas Quo: qué cambió, si el código ya lo cumple y su fecha límite.' },
+      // Migraciones (1-dic-2026, Héctor Daniel Nava, encargo de Marketing Sistemas QUO: «Autoricé todo»): la lista de «Tu mudanza a
+      // lo nuevo de Quo» (www.quosistemas.com/mudanza). La ve quien ve lo de la dirección en Clientes Quo (quo_clientes_yo().admin;
+      // bloque qmu_tab.js); los avisos «Migración Quo» de la campanita llevan aquí (liga quo-mudanzas)
+      { k: 'quo-mudanzas', v: 'qmu', t: 'Migraciones', d: 'Quién se apuntó para su mudanza de Quo Gold y App a lo nuevo: su correo, si se encontró, su fecha y quién la lleva.' }] },
     // Multinacional (2-nov-2026, Héctor Daniel, 12:01 a 12:20): la comercializadora de la dirección; no tiene que ver con
     // las compañías que facturan el despacho. Solo la ven Mónica Pedraza (sube las facturas), Eva Rangel (marca las
     // cobradas) y la dirección (mul_estado(), portal/sql/136_multinacional.sql; bloque mul_tab.js)
