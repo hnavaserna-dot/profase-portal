@@ -355,7 +355,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     <section id="t-res" hidden>
       <div class="bar" id="r-bar" hidden>
         <input type="search" id="r-q" placeholder="Busca una cuenta, un correo o un sistema" aria-label="Buscar">
-        <select id="r-per" aria-label="Periodo"><option value="7">Últimos 7 días</option><option value="28" selected>Últimos 28 días</option><option value="90">Últimos 90 días</option><option value="365">Últimos 12 meses</option></select>
+        <select id="r-per" aria-label="Periodo: días, mes, año o todo"><option value="d28" selected>Últimos 28 días</option></select>
         <button class="btn" type="button" data-excel id="r-x">Excel</button>
         <button class="btn" type="button" id="r-como">Cómo se lee</button>
       </div>
@@ -452,7 +452,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   'use strict';
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
   var EST = null, CONSULTA = false, TAB = 'met', MET = null, INTER = null, QUO = null, QUO_ERR = '', QUO_HORA = 0;
-  var CTA = '', MPER = 28, MRED = '', MCHIP = 'vistas', RPER = 28, RQ = '', RSIS = '', RCANAL = '', RPILA = '', IPER = 30, IQ = '', IPAG = '', IRED = '', ITIPO = '', IPILA = 'auto';
+  var CTA = '', MPER = 28, MRED = '', MCHIP = 'vistas', RPER = 'd28', RQ = '', RSIS = '', RCANAL = '', RPILA = '', IPER = 30, IQ = '', IPAG = '', IRED = '', ITIPO = '', IPILA = 'auto';
   var BARS = {}, PAGS = {}, ILISTA = [], COLA = [], ABIERTO = null, RLISTA = [];
   var COS = null, CPER = 6, CSIS = '', CPILA = '', CMESES = [];
   var QUE = { anuncios: 'Anuncios que Metricool no ve', herramienta: 'Herramienta', contenido: 'Contenido (video, diseño, fotos)', otro: 'Otro' };
@@ -627,8 +627,8 @@ button,select,input,textarea{font:inherit;color:inherit}
     return (d >= 0 ? '▲ ' : '▼ ') + F1.format(Math.abs(d)) + ' % contra los ' + MPER + ' días de antes';
   }
   async function cargaMet() {   // lo de las dos pestañas que lo usan (Métricas y Resultados), con los días de antes para comparar
-    var r = rango(Math.max(MPER, RPER));
-    MET = await rpc('mkt_metricas_lee', { p_desde: r.antD, p_hasta: r.hasta });
+    var r = rango(MPER), d = perRes(), dd = d.desde || masDias(d.hasta, -400);   // «Todo»: lo más que guarda (400 días)
+    MET = await rpc('mkt_metricas_lee', { p_desde: dd < r.antD ? dd : r.antD, p_hasta: d.hasta > r.hasta ? d.hasta : r.hasta });
   }
   function pintaMet() {
     if (!MET) return;
@@ -859,42 +859,76 @@ button,select,input,textarea{font:inherit;color:inherit}
     return ['prueba', 'En prueba gratis', 'az'];
   }
   function entro(a) { return ((a && a.usuarios) || []).some(function (u) { return !!u.ultimo; }); }
-  function pagadoDe(a, desde) {
+  function pagadoDe(a, desde, hasta) {
     var t = 0, tp = 0;
     ((a && a.pagos_linea) || []).forEach(function (p) {
-      if (p.estado !== 'pagado' || (desde && diaDe(p.fecha) < desde)) return;
+      if (p.estado !== 'pagado' || (desde && diaDe(p.fecha) < desde) || (hasta && diaDe(p.fecha) > hasta)) return;
       if (p.prueba) tp += Number(p.total || 0); else t += Number(p.total || 0);
     });
     return { real: t, prueba: tp };
   }
+  // El periodo de Resultados (Héctor Daniel Nava, 2-dic-2026, 09:39: «filtrar o ver por mes y año y la de todos»): los últimos
+  // días de siempre, un mes, un año o todo, en el mismo «Periodo» de la barra. RPER: «d28», «m2026-11», «a2026» o «todo».
+  var MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  var RINICIO = '2026-11';   // el primer mes con registros a la prueba gratis (el registro se abrió el 22-nov-2026)
+  function finDeMes(k) { var p = k.split('-'), d = new Date(Date.UTC(+p[0], +p[1], 0)); return d.toISOString().slice(0, 10); }
+  function mesLargo(k) { var p = k.split('-'); return MESES_L[+p[1] - 1] + ' ' + p[0]; }
+  function perRes() {
+    var v = String(RPER || 'd28'), h = hoy(), m;
+    if ((m = /^m(\d{4})-(\d{2})$/.exec(v))) {
+      var k = m[1] + '-' + m[2], t = mesLargo(k);
+      return { desde: k + '-01', hasta: finDeMes(k), txt: t.charAt(0).toUpperCase() + t.slice(1), frase: 'En ' + MESES_L[+m[2] - 1] + ' de ' + m[1] };
+    }
+    if ((m = /^a(\d{4})$/.exec(v))) return { desde: m[1] + '-01-01', hasta: m[1] + '-12-31', txt: 'Todo ' + m[1], frase: 'En ' + m[1] };
+    if (v === 'todo') return { desde: '', hasta: h, txt: 'Todo, desde el inicio', frase: 'Desde el inicio' };
+    var n = +v.slice(1) || 28;
+    return { desde: masDias(h, -(n - 1)), hasta: h, txt: n === 365 ? 'Últimos 12 meses' : 'Últimos ' + n + ' días', frase: n === 365 ? 'En estos 12 meses' : 'En estos ' + n + ' días' };
+  }
+  // las opciones: los días de siempre, cada mes y cada año desde que hay registros (lo más nuevo arriba) y todo
+  function perResLlena() {
+    var sel = $('r-per'); if (!sel) return;
+    var ini = RINICIO;
+    ((QUO && QUO.cuentas) || []).forEach(function (a) { if (deRegistro(a)) { var f = diaDe(a.creada || (susDe(a)[0] || {}).creada || ''); if (/^\d{4}-\d{2}/.test(f) && f.slice(0, 7) < ini) ini = f.slice(0, 7); } });
+    var fin = hoy().slice(0, 7), ms = [], as = {};
+    for (var k = ini, i = 0; k <= fin && i < 240; i++) { ms.push(k); as[k.slice(0, 4)] = 1; var y = +k.slice(0, 4), mm = +k.slice(5, 7) + 1; if (mm > 12) { mm = 1; y++; } k = y + '-' + (mm < 10 ? '0' : '') + mm; }
+    var o = [['d7', 'Últimos 7 días'], ['d28', 'Últimos 28 días'], ['d90', 'Últimos 90 días'], ['d365', 'Últimos 12 meses']];
+    var h = '<optgroup label="Los últimos días">' + o.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</optgroup>'
+      + '<optgroup label="Por mes">' + ms.slice().reverse().map(function (k) { var t = mesLargo(k); return '<option value="m' + k + '">' + esc(t.charAt(0).toUpperCase() + t.slice(1)) + '</option>'; }).join('') + '</optgroup>'
+      + '<optgroup label="Por año">' + Object.keys(as).sort().reverse().map(function (a) { return '<option value="a' + a + '">Todo ' + a + '</option>'; }).join('') + '</optgroup>'
+      + '<optgroup label="Todos"><option value="todo">Todo, desde el inicio</option></optgroup>';
+    if (sel.getAttribute('data-h') !== h) { sel.innerHTML = h; sel.setAttribute('data-h', h); }
+    if (!sel.querySelector('option[value="' + RPER + '"]')) RPER = 'd28';
+    sel.value = RPER;
+  }
   function registros() {
-    var r = rango(RPER);
+    var r = perRes();
     return ((QUO && QUO.cuentas) || []).filter(deRegistro).map(function (a) {
       var f = diaDe(a.creada || (susDe(a)[0] || {}).creada);
       var sis = Object.keys(SIS).filter(function (k) { return susDe(a).some(function (s) { return s.sistema === k; }) || a[k]; });
-      return { a: a, id: a.id, fecha: f, nombre: a.nombre || '', sis: sis, est: estadoDe(a), canal: canalDe(a), entro: entro(a), pago: pagadoDe(a), pagoPer: pagadoDe(a, r.desde),
+      return { a: a, id: a.id, fecha: f, nombre: a.nombre || '', sis: sis, est: estadoDe(a), canal: canalDe(a), entro: entro(a), pago: pagadoDe(a), pagoPer: pagadoDe(a, r.desde, r.hasta),
         correo: ((a.usuarios || [])[0] || {}).correo || '' };
     }).sort(function (x, y) { return String(y.fecha).localeCompare(String(x.fecha)); });
   }
   function pintaRes() {
     if (soloQuo('res', 'PROFASE no vende en línea ni tiene registros a la prueba gratis: Resultados es solo de Sistemas Quo. Para verlo, escoge «Todos» o «Quo» en FILTROS.')) return;
-    var r = rango(RPER);
+    perResLlena();
+    var r = perRes();
     $('r-err').hidden = !QUO_ERR; $('r-err').textContent = QUO_ERR;
     var todos = QUO ? registros() : [];
     // los canales que hay (para FILTROS)
     var canales = {}; todos.forEach(function (x) { canales[x.canal || 'Sin dato'] = 1; });
     var sel = $('r-canal').value;
     $('r-canal').innerHTML = '<option value="">De todas partes</option>' + Object.keys(canales).sort().map(function (c) { return '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
-    var enPer = todos.filter(function (x) { return x.fecha >= r.desde && x.fecha <= r.hasta; });
+    var enPer = todos.filter(function (x) { return (!r.desde || x.fecha >= r.desde) && x.fecha <= r.hasta; });
     var base = enPer.filter(function (x) { return (!RSIS || x.sis.indexOf(RSIS) >= 0) && (!RCANAL || (x.canal || 'Sin dato') === RCANAL); });
     // el embudo: las redes (Metricool) → la página → los registros → entraron → pagan → lo cobrado
-    function tot(red, m) { return suma(serie(red, m, r.desde, r.hasta, 'quo')); }
+    function tot(red, m) { return suma(serie(red, m, r.desde || '2000-01-01', r.hasta, 'quo')); }
     var alc = (tot('facebook', 'alcance') || 0) + (tot('instagram', 'alcance') || 0), inter = (tot('facebook', 'interacciones') || 0) + (tot('instagram', 'interacciones') || 0);
     var vis = tot('web', 'visitas'), reg = base.length, ent = base.filter(function (x) { return x.entro; }).length;
     var pag = base.filter(function (x) { return x.est[0] === 'paga'; }).length, cob = 0, cobP = 0;
     todos.forEach(function (x) { if (!RSIS || x.sis.indexOf(RSIS) >= 0) { cob += x.pagoPer.real; cobP += x.pagoPer.prueba; } });
     var gasto = (tot('google_ads', 'gasto') || 0) + (tot('meta_ads', 'gasto') || 0);
-    var sol = ((QUO && QUO.solicitudes) || []).filter(function (s) { var f = diaDe(s.creado || s.fecha || ''); return f >= r.desde && f <= r.hasta; }).length;
+    var sol = ((QUO && QUO.solicitudes) || []).filter(function (s) { var f = diaDe(s.creado || s.fecha || ''); return (!r.desde || f >= r.desde) && f <= r.hasta; }).length;
     var pasos = [
       { t: 'Personas alcanzadas', v: hayMetricool() ? n0(alc) : '—', i: 'Facebook e Instagram', sin: !hayMetricool() },
       { t: 'Interacciones', v: hayMetricool() ? n0(inter) : '—', i: alc ? pct(inter, alc) + ' de lo alcanzado' : 'Reacciones, comentarios, compartidos y clics', sin: !hayMetricool() },
@@ -908,12 +942,12 @@ button,select,input,textarea{font:inherit;color:inherit}
     ];
     // «Solicitudes de la página» siempre está (aunque sea 0): así nada se mueve cuando llega lo de Quo
     $('r-embudo').innerHTML = pasos.map(function (p) { return '<div class="paso' + (p.prin ? ' prin' : '') + (p.sin ? ' sin' : '') + '"><span>' + esc(p.t) + '</span><b>' + esc(p.v) + '</b><i>' + esc(p.i) + '</i></div>'; }).join('');
-    $('r-emb-n').textContent = 'Últimos ' + RPER + ' días' + (RSIS ? ' · ' + SIS[RSIS] : '') + (RCANAL ? ' · ' + RCANAL : '');
+    $('r-emb-n').textContent = r.txt + (RSIS ? ' · ' + SIS[RSIS] : '') + (RCANAL ? ' · ' + RCANAL : '');
     var lec = [];
     if (!QUO && !QUO_ERR) lec.push('Trayendo lo de Quo…');
     if (QUO) {
-      lec.push(reg ? 'En estos ' + RPER + ' días se registraron ' + n0(reg) + (reg === 1 ? ' cuenta' : ' cuentas') + ' a la prueba gratis; ' + n0(ent) + ' ya entraron y ' + n0(pag) + ' ya pagan.'
-        : 'En estos ' + RPER + ' días todavía no hay registros a la prueba gratis.');
+      lec.push(reg ? r.frase + ' se registraron ' + n0(reg) + (reg === 1 ? ' cuenta' : ' cuentas') + ' a la prueba gratis; ' + n0(ent) + ' ya entraron y ' + n0(pag) + ' ya pagan.'
+        : r.frase + ' todavía no hay registros a la prueba gratis.');
       if (!todos.some(function (x) { return x.canal; })) lec.push('De qué red llegó cada registro: la página ya lo guarda desde el 24 de noviembre, pero Quo todavía no lo manda al CRM; en cuanto lo mande, sale aquí solo.');
       if (pruebaStripe({ suscripciones: [].concat.apply([], todos.map(function (x) { return susDe(x.a); })) })) lec.push('Los cobros de Stripe en modo de prueba van aparte: todavía no es dinero de verdad.');
     }
@@ -923,7 +957,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     // de prueba de Stripe va en su propia pila (siempre está, para que nada se mueva cuando llega Quo).
     var PILAS = [['prueba', 'En prueba gratis', 'azul'], ['paga', 'Ya pagan', 'verde'], ['paga_prueba', 'Con cobros de prueba', 'gris'], ['gracia', 'Su pago no pasó', 'rojo'], ['vencida', 'Prueba vencida sin pagar', 'ambar'], ['noentro', 'No han entrado', 'gris']];
     function enPila(x, k) { return k === 'noentro' ? !x.entro : x.est[0] === k; }
-    if (window.PROFASE_PILAS) PROFASE_PILAS.pinta($('r-pilas'), { titulo: 'Las cuentas que llegaron · últimos ' + RPER + ' días', pilas: PILAS.map(function (p) {
+    if (window.PROFASE_PILAS) PROFASE_PILAS.pinta($('r-pilas'), { titulo: 'Las cuentas que llegaron · ' + r.txt.toLowerCase(), pilas: PILAS.map(function (p) {
       var n = base.filter(function (x) { return enPila(x, p[0]); }).length;
       return { k: p[0], t: p[1], n: n, tono: p[2], on: RPILA === p[0], tag: n && (p[0] === 'gracia' || p[0] === 'vencida') ? 'Te toca' : '' }; }),
       alPicar: function (k) { RPILA = RPILA === k ? '' : k; if (PAGS.res) PAGS.res.inicio(); pintaRes(); } });
@@ -967,7 +1001,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   $('r-lista').addEventListener('click', function (e) { var tr = e.target.closest('tr.fila'); if (tr) abreCuenta(tr.getAttribute('data-id')); });
   $('r-lista').addEventListener('keydown', function (e) { if (e.key !== 'Enter' && e.key !== ' ') return; var tr = e.target.closest('tr.fila'); if (tr) { e.preventDefault(); abreCuenta(tr.getAttribute('data-id')); } });
   $('r-q').addEventListener('input', function () { RQ = this.value; if (PAGS.res) PAGS.res.inicio(); pintaRes(); });
-  $('r-per').onchange = async function () { RPER = +this.value || 28; if (PAGS.res) PAGS.res.inicio(); try { await cargaMet(); } catch (e) { /* lo de Quo se ve igual */ } pintaRes(); };
+  $('r-per').onchange = async function () { RPER = this.value || 'd28'; if (PAGS.res) PAGS.res.inicio(); try { await cargaMet(); } catch (e) { /* lo de Quo se ve igual */ } pintaRes(); };
   $('r-sis').onchange = function () { RSIS = this.value; if (PAGS.res) PAGS.res.inicio(); pintaRes(); };
   $('r-canal').onchange = function () { RCANAL = this.value; if (PAGS.res) PAGS.res.inicio(); pintaRes(); };
 
@@ -1648,7 +1682,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     var b = this; b.disabled = true;
     try {
       var L = PROFASE_ORDEN.lista($('r-lista').closest('table'), RLISTA);
-      await hoja('Resultados de marketing ' + hoy() + '.xlsx', 'Resultados de marketing', ['Últimos ' + RPER + ' días' + (RSIS ? ' · ' + SIS[RSIS] : '') + (RCANAL ? ' · ' + RCANAL : ''), L.length + ' registros'],
+      await hoja('Resultados de marketing ' + hoy() + '.xlsx', 'Resultados de marketing', [perRes().txt + (RSIS ? ' · ' + SIS[RSIS] : '') + (RCANAL ? ' · ' + RCANAL : ''), L.length + ' registros'],
         ['Se registró', 'Cuenta', 'Correo', 'Sistemas', 'Cómo va', 'Ya entró', 'De dónde llegó', 'Pagado en línea', 'Cobros de prueba'],
         L.map(function (x) { return [x.fecha, x.nombre, x.correo, x.sis.map(function (s) { return SIS[s]; }).join(', '), x.est[1], x.entro ? 'Sí' : 'No', x.canal || 'Sin dato', x.pago.real, x.pago.prueba]; }),
         [13, 34, 30, 34, 26, 9, 22, 15, 15], [[8, '#,##0.00'], [9, '#,##0.00']]);
