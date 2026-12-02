@@ -1103,13 +1103,31 @@
     return t + ' Qué hacer: revisa lo que capturaste y vuelve a intentar; si sigue igual, ' + (q ? 'coméntaselo ' + q : 'pídeselo a tu Claude') + '.';
   }
   var falVistos = {};
+  /* Dónde pasó un error del código de la página (revisión nocturna del 2-dic-2026: el de QUO › Conversaciones salió dos veces
+     sin poder saber de qué parte venía). Solo la función y el archivo con su renglón (nunca un dato): «en evPinta (qchat.html,
+     renglón 14·87)». El renglón va partido de dos en dos porque la base cambia por «#» todo número de tres cifras o más. */
+  function falDonde(e) {
+    try {
+      var st = e && typeof e === 'object' && typeof e.stack === 'string' ? e.stack.split('\n') : [];
+      for (var i = 0; i < st.length && i < 12; i++) {
+        var l = st[i], m = /([A-Za-z0-9_.-]+\.(?:html|js))(?:\?[^\s:)]*)?:(\d+):\d+/.exec(l);
+        if (!m) continue;
+        var fn = (/^\s*at\s+(?:async\s+)?([A-Za-z0-9_$.]+)\s+\(/.exec(l) || /^\s*([A-Za-z0-9_$.]+)@/.exec(l) || [])[1] || '';
+        fn = fn.replace(/^(Object|HTMLDocument|HTMLButtonElement|HTMLElement|Window)\./, '').slice(0, 40);
+        return (fn ? fn + ' ' : '') + '(' + m[1].slice(0, 40) + ', renglón ' + m[2].replace(/(\d\d)(?=\d)/g, '$1·') + ')';
+      }
+    } catch (x) { /* nunca estorba */ }
+    return '';
+  }
   // lo de nuestro lado queda avisado solo y sin datos de nadie: el texto técnico sin comillas, números, correos ni RFC
-  P.fallaAnota = function (m, cod) {
+  P.fallaAnota = function (m, cod, donde) {
     try {
       var limpio = String(m || '').replace(/(DETAIL|CONTEXT|HINT|Detalle):[\s\S]*$/i, '')
         .replace(/"[^"]*"|'[^']*'|«[^»]*»|“[^”]*”/g, '«…»').replace(/\([^()]*\)\s*=\s*\([^()]*\)/g, '(…)')
         .replace(/[^\s@]+@[^\s@]+/g, '…').replace(/\b[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}\b/gi, '…').replace(/\d{3,}/g, '#')
         .replace(/\s+/g, ' ').trim().slice(0, 200) || '(sin texto)';
+      donde = String(donde || '').replace(/[^A-Za-z0-9_$.·,() ó-]/g, '').slice(0, 90);
+      if (donde) limpio = limpio.slice(0, 200 - donde.length - 4) + ' · en ' + donde;
       var pant = (location.pathname.split('/').pop() || 'index').replace(/\.html$/, '') || 'index', nom = '';
       try {
         var t = window.top.PORTAL_MENU && window.top.PORTAL_MENU.actual();
@@ -1145,7 +1163,7 @@
       r = q ? 'No tienes permiso para hacer esto aquí. Qué hacer: si es parte de tu trabajo, pídele el permiso ' + q + '; si crees que es un error, ya quedó avisado.'
             : 'La base no dejó guardarlo por un permiso; es de nuestro lado y ya quedó avisado. Qué hacer: vuelve a intentar en un rato.';
     } else if (!m || FAL_TEC.test(m) || m.length > 400) {
-      P.fallaAnota(m || '(sin texto)', cod);
+      P.fallaAnota(m || '(sin texto)', cod, falDonde(e));
       r = 'Es de nuestro lado, no tuyo; ya quedó avisado. Qué hacer: vuelve a intentar en un rato.';
     } else {
       r = falSigue(m);
@@ -2922,13 +2940,22 @@
        llegara; en la laptop lenta, con la pantalla ocupada armando la tabla, eso era una vuelta más de ~0.6 s por
        colección la primera vez. Las mismas filas en el mismo orden; si alguna ya fuera chica, solo pide de más unas
        tandas vacías. */
-    var de0 = TANDA_COL, todas;
+    /* Y desde la revisión nocturna del 2-dic-2026, de entrada todas las que tuvo la última vez en este navegador (una más,
+       por si creció) o, la primera vez, 12 (los estatus, los comentarios y los avisos de Variaciones andan entre 8 y 12 mil):
+       con 4, en la laptop lenta la segunda y la tercera vuelta esperaban a que la pantalla terminara de armar la tabla
+       (de 1.4 a 2.7 s y luego a 3.6 s). Las mismas filas en el mismo orden; si es más chica, solo pide de más unas tandas
+       vacías, y si es más grande, sigue de 4 en 4 como antes. */
+    var de0 = TANDA_COL, todas, llaveN = 'profase-coln:' + col;
     if (GUARDA_COLS[col]) {
-      var rs0 = await Promise.all([0, 1, 2, 3].map(function (i) { return tanda(i * TANDA_COL); }));
+      var n0 = 12;
+      try { var nAntes = +localStorage.getItem(llaveN); if (nAntes > 0) n0 = Math.ceil(nAntes / TANDA_COL) + 1; } catch (e) {}
+      n0 = Math.max(TANDAS_JUNTAS, Math.min(16, n0));
+      var ix0 = []; for (var q = 0; q < n0; q++) ix0.push(q);
+      var rs0 = await Promise.all(ix0.map(function (i) { return tanda(i * TANDA_COL); }));
       todas = [];
       for (var k = 0; k < rs0.length; k++) {
         todas = todas.concat(rs0[k]);
-        if (rs0[k].length < TANDA_COL) return todas;
+        if (rs0[k].length < TANDA_COL) { try { localStorage.setItem(llaveN, String(todas.length)); } catch (e) {} return todas; }
       }
       de0 = rs0.length * TANDA_COL;
     } else {
@@ -2944,7 +2971,10 @@
       var rs = await Promise.all(pide);
       for (var j = 0; j < rs.length; j++) {
         todas = todas.concat(rs[j]);
-        if (rs[j].length < TANDA_COL) return todas;
+        if (rs[j].length < TANDA_COL) {
+          if (GUARDA_COLS[col]) { try { localStorage.setItem(llaveN, String(todas.length)); } catch (e) {} }
+          return todas;
+        }
       }
     }
   }
@@ -3542,13 +3572,34 @@
      al abrir el Calendario, Eventos o RH › Colaboradores). Se guarda en la vista de arriba (mismo sitio, misma sesión y
      mismo usuario) y vale lo mismo, 10 minutos; se copia al marco (nunca se usa una promesa de otro marco). */
   function fotosCasa() { try { if (window.top && window.top !== window && window.top.location.origin === location.origin) return window.top; } catch (e) {} return window; }
-  P.fotosOlvida = function () { FOTOS.t = 0; FOTOS.todas = null; try { fotosCasa().__profaseFotos = null; } catch (e) {} };
+  P.fotosOlvida = function () { FOTOS.t = 0; FOTOS.todas = null; try { fotosCasa().__profaseFotos = null; fotosCasa().__profaseFotosVa = null; } catch (e) {} };
   async function todasLasFotos() {
     if (FOTOS.todas && Date.now() - FOTOS.t < 600000) return FOTOS.todas;
     try {
       var c = fotosCasa().__profaseFotos;
       if (c && c.todas && P.uid && c.yo === P.uid && Date.now() - c.t < 600000) { FOTOS.todas = Object.assign({}, c.todas); FOTOS.t = c.t; return FOTOS.todas; }
     } catch (e) {}
+    /* Revisión nocturna del 2-dic-2026: cuando la lista ya pasó de sus 10 minutos, cada marco abierto de la vista la volvía a
+       pedir al mismo tiempo (RH › Colaboradores: tres firmas a la vez, de 0.6 a 2.3 s). Si otro marco de la misma vista ya la
+       está pidiendo, este espera a que la guarde (hasta 5 s; si ese marco termina sin lista o se cierra, la pide este). Las mismas
+       fotos y ligas de siempre: solo se piden una vez. */
+    try {
+      var casa = fotosCasa(), va = casa.__profaseFotosVa;
+      if (!FOTOS.p && va && va.yo === P.uid && va.de !== FOTOS && Date.now() - va.t < 5000) {
+        while (Date.now() - va.t < 5000 && casa.__profaseFotosVa === va) {
+          await new Promise(function (r) { setTimeout(r, 40); });
+          var c2 = casa.__profaseFotos;
+          if (c2 && c2.todas && c2.yo === P.uid && c2.t >= va.t) { FOTOS.todas = Object.assign({}, c2.todas); FOTOS.t = c2.t; return FOTOS.todas; }
+        }
+        var c3 = casa.__profaseFotos;
+        if (c3 && c3.todas && c3.yo === P.uid && c3.t >= va.t) { FOTOS.todas = Object.assign({}, c3.todas); FOTOS.t = c3.t; return FOTOS.todas; }
+      }
+    } catch (e) {}
+    if (FOTOS.todas && Date.now() - FOTOS.t < 600000) return FOTOS.todas;
+    var miVa = null;
+    if (!FOTOS.p) {
+      try { miVa = { t: Date.now(), yo: P.uid, de: FOTOS }; fotosCasa().__profaseFotosVa = miVa; } catch (e) { miVa = null; }
+    }
     if (!FOTOS.p) FOTOS.p = (async function () {
       var l = await sb.storage.from('fotos').list('', { limit: 1000 });
       if (l.error || !Array.isArray(l.data)) return null;
@@ -3568,7 +3619,10 @@
       var m = await FOTOS.p;
       if (m) { FOTOS.todas = m; FOTOS.t = Date.now(); try { fotosCasa().__profaseFotos = { t: FOTOS.t, todas: Object.assign({}, m), yo: P.uid }; } catch (e) {} }
       return m || {};
-    } finally { FOTOS.p = null; }
+    } finally {
+      FOTOS.p = null;
+      if (miVa) { try { if (fotosCasa().__profaseFotosVa === miVa) fotosCasa().__profaseFotosVa = null; } catch (e) {} }
+    }
   }
   P.fotosDe = async function (ids) {
     var out = {};
