@@ -7152,7 +7152,7 @@ async function cqgExcel(b){
    ========================================================= */
 const CQT={ d:null, err:'', prom:null, pila:'', q:'', f:{de:[], que:[], uso:[]}, ui:null, fx:null, pg:null };
 let CQT_LISTA=[];
-const CQT_QUE={ sin:'Sin sello', vencido:'Su sello venció', regimen_mal:'Su régimen fiscal no va', cp_mal:'Su código postal no va', rfc_mal:'Su RFC estaba mal escrito' };
+const CQT_QUE={ sin:'Sin sello', vencido:'Su sello venció', sin_timbres:'Sin timbres', regimen_mal:'Su régimen fiscal no va', cp_mal:'Su código postal no va', rfc_mal:'Su RFC estaba mal escrito' };
 const CQT_CRM={ falta_contraseña:'falta la contraseña de los sellos', falta_llave:'falta la llave (.key)', falta_certificado:'falta el certificado (.cer)',
   sin_archivos:'faltan la llave y el certificado', sin_clave:'falta la contraseña de los sellos', clave_mala:'la contraseña no abre la llave',
   vencido:'los sellos que tiene ya vencieron', rfc_distinto:'los sellos son de otro RFC', no_es_sello:'lo que tiene no son sellos' };
@@ -7161,6 +7161,7 @@ const CQT_PS=[
   {k:'fuera', t:'De fuera',           d:'Los corrige quien administra su cuenta de Quo Facturita.', tono:'azul', f:function(x){ return !x.casa; }},
   {k:'sello', t:'Sin sello vigente',  d:'Entraron, pero no pueden timbrar hasta tener su certificado de sello (CSD) vigente.', tono:'rojo', f:function(x){ return x.tipo==='sello'; }},
   {k:'no',    t:'No entraron',        d:'Su régimen, su código postal o su RFC no van: se dan de alta con su constancia, si se van a usar.', tono:'rojo', f:function(x){ return x.tipo==='no'; }},
+  {k:'timbres', t:'Sin timbres',      d:'Ya timbran de verdad, pero su cuenta no tiene timbres: no pueden timbrar hasta comprarlos.', tono:'rojo', toca:true, f:function(x){ return x.tipo==='timbres'; }},
   {k:'anio',  t:'Timbraron este año', d:'Los sin sello que timbraron en 2026 en la de antes: los más urgentes.', tono:'verde', f:function(x){ return x.tipo==='sello' && cqtAnio(x.ultimo); }}];
 function cqtAnio(f){ return !!f && String(f).slice(0,4)===String(new Date().getFullYear()); }
 function cqtPos(n){ const p=Array.isArray(n.pos)?n.pos:[]; if(!p.length) return n.cuantos+' de '+n.de+' RFC del grupo';
@@ -7175,6 +7176,14 @@ function cqtArma(d){
       : 'Quien administra su cuenta, en Quo Facturita › Mis RFC › su ficha › subir el certificado de sello';
     L.push({ id:'s:'+s.rfc, tipo:'sello', casa:casa, cuenta:s.cuenta, cuenta_nombre:s.cuenta_nombre||'', grupo:s.grupo, rfc:s.rfc, razon:s.razon||'',
       que:s.sello==='vencido'?'vencido':'sin', ultimo:s.ultimo||null, donde:donde, crm:s.atiende==='decomsa'?(CQT_CRM[s.crm]||''):'', atiende:s.atiende||null });
+  });
+  // ya timbran de verdad, pero su cuenta no tiene timbres (Héctor Daniel Nava, 3-dic-2026, 12:31; Quo lo manda en la misma lista)
+  (d.sin_timbres||[]).forEach(function(t){
+    const casa=!!t.propia || !!ctaCasa[t.cuenta];
+    L.push({ id:'t:'+t.rfc, tipo:'timbres', casa:casa, cuenta:t.cuenta, cuenta_nombre:t.cuenta_nombre||'', grupo:t.grupo, rfc:t.rfc, razon:t.razon||'',
+      que:'sin_timbres', ultimo:t.ultimo||null,
+      donde:casa ? 'Comprarle timbres a la cuenta del despacho es gasto: lo autoriza Daniel (Quo Facturita, el menú de su foto › Mi suscripción › «Tu carrito»)'
+        : 'Quien administra su cuenta compra timbres en Quo Facturita, el menú de su foto › Mi suscripción › «Tu carrito» (o los pide en la ayuda)' });
   });
   (d.no_entraron||[]).forEach(function(n){
     L.push({ id:'n:'+n.grupo+':'+n.motivo, tipo:'no', casa:!!n.propia || !!ctaCasa[n.cuenta], cuenta:n.cuenta||null, cuenta_nombre:n.cuenta_nombre||'', grupo:n.grupo,
@@ -7198,7 +7207,7 @@ function cqtVis(){
     if(pl && !pl.f(x)) return false;
     if(f.de.length && f.de.indexOf(x.casa?'casa':'fuera')<0) return false;
     if(f.que.length && f.que.indexOf(x.que)<0) return false;
-    if(f.uso.length && f.uso.indexOf(x.tipo!=='sello'?'no':cqtAnio(x.ultimo)?'anio':x.ultimo?'antes':'nunca')<0) return false;
+    if(f.uso.length && f.uso.indexOf(x.tipo==='no'?'no':cqtAnio(x.ultimo)?'anio':x.ultimo?'antes':'nunca')<0) return false;
     if(q && (x.cuenta_nombre+' '+x.cuenta+' '+x.grupo+' '+x.rfc+' '+x.razon).toLowerCase().indexOf(q)<0) return false;
     return true;
   });
@@ -7256,7 +7265,8 @@ function cqtPinta(){
   const b=cqtBase(), hace=ad==='hace';
   window.PROFASE_PILAS.pinta(document.getElementById('cqt-pilas'), {
     titulo:'Tu trabajo · que nadie se quede sin timbrar', meta:CQT.d?b.filter(function(x){ return x.tipo==='sello'; }).length+' RFC sin sello vigente · '
-      +b.filter(function(x){ return x.tipo==='no'; }).reduce(function(s, x){ return s+x.cuantos; }, 0)+' RFC que no entraron':'',
+      +b.filter(function(x){ return x.tipo==='no'; }).reduce(function(s, x){ return s+x.cuantos; }, 0)+' RFC que no entraron'
+      +(b.some(function(x){ return x.tipo==='timbres'; })?' · '+b.filter(function(x){ return x.tipo==='timbres'; }).length+' RFC sin timbres':''):'',
     pilas:CQT.d && b.length?CQT_PS.map(function(z){ const L=b.filter(z.f), n=z.k==='no'?L.reduce(function(s, x){ return s+x.cuantos; }, 0):L.length;
       return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:n, on:CQT.pila===z.k, tag:hace&&z.toca&&n?'Te toca':''}; }):[],
     alPicar:function(k){ CQT.pila=CQT.pila===k?'':k; if(CQT.pg) CQT.pg.inicio(); cqtPinta(); } });
@@ -7273,7 +7283,7 @@ function cqtTabla(){
   if(!CQT.d){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(CQT.err?esc(CQT.err):'Trayendo de Quo…')+'</td></tr>'; return; }
   if(!L.length){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(cqtBase().length?'Ninguno con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todos los RFC que vinieron de la Facturita de antes pueden timbrar.')+'</td></tr>'; return; }
   tb.innerHTML=pag.map(function(x){
-    const mal=x.tipo==='no'||x.que==='sin';
+    const mal=x.tipo==='no'||x.que==='sin'||x.tipo==='timbres';
     return '<tr data-t="'+esc(x.id)+'" tabindex="0" class="'+(x.casa?'cqg-toca':'')+'">'
       +'<td><b>'+esc(x.cuenta?('Cuenta '+x.cuenta):'Sin cuenta aquí')+'</b><br><span class="cq-mu">'+esc(x.cuenta_nombre||'')+(x.casa?' · de la casa':' · de fuera')+'</span></td>'
       +'<td>Grupo '+esc(x.grupo)+'</td>'
@@ -7295,11 +7305,13 @@ function cqtFicha(id){
     +kv('De quién es', esc(x.casa?'De la casa: lo corrige el equipo':'De fuera: lo corrige quien administra su cuenta'))
     +kv('Dónde se corrige', esc(x.donde))
     +(x.tipo==='sello'?kv('Último timbrado', esc(x.ultimo?cqFecha(x.ultimo):'Nunca timbró en la de antes')):'')
+    +(x.tipo==='timbres'?kv('Último timbrado', esc(x.ultimo?cqFecha(x.ultimo):'Todavía no timbra')):'')
     +'</tbody></table>'
     +(x.tipo==='sello'?'<p class="cqg-dijo">Se quita solo de aquí en cuanto Quo Facturita tiene su sello vigente.</p>'
+      :x.tipo==='timbres'?'<p class="cqg-dijo">Ya timbra de verdad: cada factura gasta un timbre de su cuenta. Se quita solo de aquí en cuanto su cuenta tiene timbres. Regalar o comprar timbres es gasto: solo con el «sí» de Daniel.</p>'
       :'<p class="cqg-dijo">Estos RFC no están en Quo Facturita: de la Facturita de antes solo se sabe su lugar en el grupo. Cuando ya se dieron de alta con su constancia (o no se van a usar), «Ya quedó» los quita de aquí y del aviso de la cuenta.</p>');
   const pie=(x.tipo==='no' && hace?'<button class="btn primary" id="cqt-cierra">Ya quedó</button>':'')+'<button class="btn" data-cerrar>Cerrar</button>';
-  abrirModal(x.tipo==='no'?'RFC que no entraron':'RFC sin sello vigente', x.cuenta_nombre||'', cuerpo, pie, 'Para timbrar');
+  abrirModal(x.tipo==='no'?'RFC que no entraron':x.tipo==='timbres'?'RFC sin timbres':'RFC sin sello vigente', x.cuenta_nombre||'', cuerpo, pie, 'Para timbrar');
   const b=document.getElementById('cqt-cierra');
   if(b) b.onclick=function(){
     b.disabled=true;
@@ -7314,6 +7326,7 @@ function cqtComo(){
   abrirModal('Cómo se lee esta pantalla', 'Los RFC que vinieron de la Facturita de antes y todavía no pueden timbrar.',
     '<p><b>Sin sello vigente</b>: el RFC ya está en Quo Facturita, pero no puede timbrar hasta tener su certificado de sello (CSD) vigente. Si es de un cliente que atiende el despacho, se captura en Clientes › Claves SAT y llega solo en minutos; si es de fuera, lo sube quien administra su cuenta (a ellos les sale al entrar «Sube tu sello para poder timbrar»).</p>'
     +'<p><b>No entraron</b>: su régimen, su código postal o su RFC no van. Solo se sabe su lugar en su grupo de la de antes («RFC 3 de 25»). Si se van a usar, se dan de alta con su constancia en Quo Facturita › Mis RFC; luego «Ya quedó».</p>'
+    +'<p><b>Sin timbres</b>: el RFC ya timbra de verdad, pero su cuenta no tiene timbres, así que no puede timbrar hasta comprarlos (Quo Facturita, el menú de su foto › Mi suscripción › «Tu carrito»). Se quita solo de aquí en cuanto tiene timbres.</p>'
     +'<p><b>De la casa</b>: la cuenta del despacho o clientes que atiende el despacho. <b>De fuera</b>: los demás.</p>'
     +'<p>Nunca se ve un sello, una llave ni una contraseña: solo si tiene o no.</p>',
     '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
