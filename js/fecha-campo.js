@@ -17,6 +17,8 @@
    mismo estilo. Los dos se mantienen iguales: lo que se escribe pasa al de siempre (con sus eventos input y change) y lo
    que la pantalla le pone al de siempre (.value, el calendario, FILTROS) se ve en el nuevo. Los estilos de las pantallas
    que apuntan a «input[type=date]» se copian solos para «input.pf-fc» (estilos()), así mide y se ve igual.
+   - Vacío, el calendario abre en el mes de hoy; con data-fecha-abre="aaaa-mm-dd" abre en esa fecha y el campo sigue vacío
+     (Quo Contabilita, «Fecha de pago» de Registrar: el mes contable de arriba; 03/12/2026).
    - Un campo que deba seguir con el del navegador lleva data-fecha-nativa. Los de solo mes (type=month) no cambian.
    - En el CRM la pone construir.py en todas las páginas (con_fecha_campo(), exige_fecha_campo()); los sistemas Quo la
      cargan de https://crmprofase.com.mx/js/fecha-campo.js (una sola versión, nunca una copia).
@@ -171,7 +173,18 @@
     n.style.setProperty('--pf-fc-w', r.width + 'px'); n.style.setProperty('--pf-fc-h', r.height + 'px');
     n.classList.add('pf-fc-abre');
     par.alEntrar = VAL.get.call(n);
-    try { if (n.showPicker) { n.showPicker(); return; } } catch (e) { /* abajo */ }
+    // vacío, pero el calendario abre en el mes que diga la pantalla (data-fecha-abre="aaaa-mm-dd"; Fernando Cadengo,
+    // 03/12/2026, lo que vio Johan en Quo Contabilita: «que aparezca en blanco pero cuando seleccionen fecha salga el
+    // calendario en el mes del periodo seleccionado»). El navegador toma la fecha al abrir y el campo se vacía de nuevo en
+    // el acto: escoger un día lo llena (con sus eventos), y cerrarlo con Esc o picando fuera lo deja vacío.
+    var ab = n.getAttribute('data-fecha-abre') || '', prov = !par.alEntrar && /^\d{4}-\d{2}-\d{2}$/.test(ab) && !fuera(n, ab);
+    try {
+      if (n.showPicker) {
+        if (prov) VAL.set.call(n, ab);
+        try { n.showPicker(); } finally { if (prov) VAL.set.call(n, ''); }
+        return;
+      }
+    } catch (e) { /* abajo */ }
     try { n.focus({ preventScroll: true }); n.click(); } catch (e) { /* nada */ }
   }
   function enIcono(v, e) {
