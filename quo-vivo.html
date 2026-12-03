@@ -236,6 +236,11 @@ button{font:inherit;color:inherit}
   'use strict';
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
   var DATOS = null, ULT = null, MAL = false, PILA = null, TIMER = null, OCUPADO = false;
+  // (3-dic-2026, 10:56, Héctor Daniel: «No está en vivo, la última vez que se actualizó fue a las 10:10». La base sí se ponía al
+  // día; aquí, una lectura que el iPhone dejó colgada al bloquearse dejaba OCUPADO para siempre y la cadena de lecturas se
+  // detenía. Ahora cada lectura tiene tope de 20 s, el reloj de la pantalla es uno solo que late cada 5 s y nunca se corta, y
+  // si la foto viene de hace más de 90 s se dice, con el punto en rojo.)
+  var LEYENDO = 0, INTENTO = 0, SIG = 30000, LEIDO = 0, DESFASE = 0, PARADO = false, TOPE = 20000;
   var CADA = 30000, ROJO_MIN = 270;   // cada 30 s; una corrida en rojo si pasa de 4 h 30 min
   var ACC = { 'pasa-de-quo': 'Pasar de Quo (Gold)', 'qf-trae-quo': 'Facturita: traer del Quo de hoy (App)', 'vpn-dos-llaves': 'Prueba de los carriles',
               'vpn-estado': 'VPN: cómo va' };
@@ -376,9 +381,7 @@ button{font:inherit;color:inherit}
     $('sem').setAttribute('data-c', s.c); $('sem-t').textContent = s.t; $('sem-d').textContent = s.d;
     $('hacer').hidden = !s.q;
     if (s.q) { $('hacer-t').textContent = s.q; $('pega').textContent = textoClaude(s, d); }
-    $('aldia').textContent = hms(d.hora);
-    $('punto').classList.toggle('mal', MAL);
-    $('aldia-c').title = MAL ? 'La última lectura falló: se vuelve a intentar sola' : 'Última lectura bien: ' + hms(ULT);
+    pintaAldia();
     if (window.PROFASE_PILAS) {
       PROFASE_PILAS.pinta($('kpis'), { titulo: 'Cómo vamos · Gold y App', meta: 'Al día: ' + hms(d.hora), pilas: pilas(d),
         alPicar: function (k) { PILA = PILA === k ? null : k; pinta(); } });
@@ -414,32 +417,49 @@ button{font:inherit;color:inherit}
     try { var fe = window.frameElement; if (fe && !fe.offsetParent && fe.getClientRects().length === 0) return false; } catch (e) {}
     return true;
   }
+  // «Al día»: la hora de la foto; si viene de hace más de 90 s (contado con el reloj de la base), cuánto y el punto en rojo
+  function pintaAldia() {
+    var d = DATOS; if (!d) return;
+    var edad = LEIDO ? (DESFASE + (Date.now() - LEIDO)) / 1000 : null, vieja = edad != null && edad > 90;
+    $('aldia').textContent = hms(d.hora) + (vieja ? ' · hace ' + dura(edad / 60) : '');
+    $('punto').classList.toggle('mal', MAL || vieja);
+    $('aldia-c').title = MAL ? 'La última lectura falló: se vuelve a intentar sola'
+      : vieja ? 'La foto viene de hace rato: se está poniendo al día sola' : 'Última lectura bien: ' + hms(ULT);
+  }
+  function conTope(p) {
+    return Promise.race([p, new Promise(function (_, no) {
+      setTimeout(function () { no(new Error('La lectura tardó más de 20 segundos. Qué hacer: nada, se vuelve a intentar sola.')); }, TOPE);
+    })]);
+  }
   async function lee() {
-    if (OCUPADO) return;
-    OCUPADO = true;
+    if (PARADO || (OCUPADO && Date.now() - LEYENDO < TOPE + 5000)) return null;   // una colgada de más de 25 s ya no detiene
+    var mia = Date.now(); LEYENDO = INTENTO = mia; OCUPADO = true;
     try {
-      var j = await pide();
+      var j = await conTope(pide());
+      if (mia !== LEYENDO) return j;   // ya salió otra más nueva
       if (j.datos) { DATOS = j.datos; }
+      LEIDO = Date.now(); DESFASE = Math.max(0, (Date.parse(j.ahora) - Date.parse(j.hora)) || 0);
+      SIG = j.calentando ? 8000 : CADA;   // si la foto viene de lejos (nadie miraba), se pregunta otra vez en 8 s
       MAL = false; ULT = new Date().toISOString(); $('error').hidden = true;
       if (!DATOS) { $('cargando').textContent = 'Poniéndose al día… en unos segundos sale el tablero.'; }
       else { $('cargando').hidden = true; $('todo').hidden = false; }
       pinta();
       return j;
     } catch (e) {
-      MAL = true; pinta();
+      if (mia !== LEYENDO) return null;
+      MAL = true; SIG = 10000; pinta();
       if (!DATOS) { $('cargando').hidden = true; }
       $('error').textContent = falla(e); $('error').hidden = false;
-    } finally { OCUPADO = false; }
+    } finally { if (mia === LEYENDO) OCUPADO = false; }
   }
-  function sigue(ms) {
-    clearTimeout(TIMER);
-    TIMER = setTimeout(async function () {
-      if (!visible()) return sigue(CADA);
-      var j = await lee();
-      // si la foto estaba vieja (nadie miraba), se pregunta otra vez en 8 s
-      sigue(j && j.calentando ? 8000 : CADA);
-    }, ms);
+  // el reloj de la pantalla: uno solo, late cada 5 s y nunca se corta; lee cada 30 s (8 s si la foto viene de lejos, 10 s tras
+  // una falla) y solo mientras la pantalla se ve; de paso pone al día «Al día» (cuánto tiene la foto)
+  function late() {
+    if (PARADO) return;
+    if (visible() && Date.now() - INTENTO >= SIG) lee();
+    else pintaAldia();
   }
+  function ahoraSi() { if (!PARADO && visible()) lee(); }
   // Quitar del menú: solo Héctor Daniel Nava (la base lo vuelve a revisar: qmv_quita de 640_quo_migracion_vivo.sql)
   function abreDlg() { $('dlg').hidden = false; $('dlg-no').focus(); }
   function cierraDlg() { $('dlg').hidden = true; }
@@ -451,7 +471,7 @@ button{font:inherit;color:inherit}
     try {
       var r = await P.sb.rpc('qmv_quita');
       if (r.error) throw r.error;
-      cierraDlg(); clearTimeout(TIMER);
+      cierraDlg(); PARADO = true; clearInterval(TIMER);
       $('todo').hidden = true; $('cargando').hidden = false;
       $('cargando').textContent = 'Listo: «Migración en vivo» ya no sale en el menú. La migración sigue igual.';
       try { if (window.top !== window.self) window.top.location.reload(); } catch (e) {}
@@ -467,16 +487,19 @@ button{font:inherit;color:inherit}
     }
     setTimeout(function () { $('copiado').textContent = ''; }, 6000);
   };
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) sigue(300); });
-  window.addEventListener('focus', function () { sigue(300); });
+  // al regresar a la pantalla (desbloquear el iPhone, volver a la app o a la pestaña, regresar la red), se lee de una vez
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) ahoraSi(); });
+  window.addEventListener('focus', ahoraSi);
+  window.addEventListener('pageshow', ahoraSi);
+  window.addEventListener('online', ahoraSi);
   async function arranca() {
     try {
       if (!P) { $('cargando').textContent = 'Sin conexión con la base. Qué hacer: recarga la página.'; return; }
       var u = await P.listo; if (!u) return;
       if (window.top === window.self) $('logo').hidden = false;
+      TIMER = setInterval(late, 5000);   // primero el reloj: aunque la primera lectura falle o se cuelgue, sigue
       try { var y = await P.sb.rpc('qmv_yo'); $('b-quita').hidden = !(y && y.data && y.data.quita === true); } catch (e) {}
-      var j = await lee();
-      sigue(j && j.calentando ? 8000 : CADA);
+      await lee();
     } catch (e) { $('cargando').hidden = true; $('error').textContent = falla(e); $('error').hidden = false; }
   }
   arranca();
