@@ -1583,7 +1583,8 @@ function sinAdmin(){ return puedeAdmin===false; }
    arriba, y Panel, Padrón y grupos y Cotizaciones desde «Más ▾» de Clientes Quo (salen arriba mientras se ven). */
 const MODULOS=[
   {id:'cq',       label:'Clientes Quo'},
-  {id:'cqg',      label:'Cobros por confirmar'},   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
+  {id:'cqg',      label:'Cobros por confirmar'},
+  {id:'cqt',      label:'Para timbrar'},   // los RFC traídos de la Facturita de antes que todavía no pueden timbrar (3-dic-2026): solo la dirección   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
   {id:'panel',    label:'Panel', mas:true},
   {id:'clientes', label:'Padrón y grupos', mas:true},
   {id:'pagos',    label:'Pagos y vigencia'},
@@ -7135,6 +7136,202 @@ async function cqgExcel(b){
   }catch(e){ avisar(cqaFalla(e, 'armar el Excel')); }
   b.disabled=false;
 }
+/* =========================================================
+   PARA TIMBRAR (Héctor Daniel Nava, 3-dic-2026, «Quo Facturita: que nadie se quede sin timbrar por el sello»): los RFC que
+   vinieron de la Facturita de antes y todavía no pueden timbrar — sin sello vigente, o que no entraron porque su régimen, su
+   código postal o su RFC no van — con su cuenta de Quo Facturita, su grupo de la de antes, qué le falta y dónde se corrige.
+   De la casa (la cuenta del despacho, o clientes que atiende el despacho: se corrigen en Clientes › Claves SAT y llegan solos)
+   y de fuera (los corrige quien administra su cuenta). La ven Héctor Daniel Nava, Fernando Cadengo y Héctor Nava Ramos (solo
+   consulta): la base decide (quo_clientes_yo().admin). Quo arma la lista (quocontabilita-crm, base/sql/99_qf_por_timbrar.sql);
+   la función «quo-clientes» la trae (acción qft_lista) y le pone lo de la casa (641). Nunca un sello, una llave ni una contraseña: solo si tiene o no.
+   ========================================================= */
+const CQT={ d:null, err:'', prom:null, pila:'', q:'', f:{de:[], que:[], uso:[]}, ui:null, fx:null, pg:null };
+let CQT_LISTA=[];
+const CQT_QUE={ sin:'Sin sello', vencido:'Su sello venció', regimen_mal:'Su régimen fiscal no va', cp_mal:'Su código postal no va', rfc_mal:'Su RFC estaba mal escrito' };
+const CQT_CRM={ falta_contraseña:'falta la contraseña de los sellos', falta_llave:'falta la llave (.key)', falta_certificado:'falta el certificado (.cer)',
+  sin_archivos:'faltan la llave y el certificado', sin_clave:'falta la contraseña de los sellos', clave_mala:'la contraseña no abre la llave',
+  vencido:'los sellos que tiene ya vencieron', rfc_distinto:'los sellos son de otro RFC', no_es_sello:'lo que tiene no son sellos' };
+const CQT_PS=[
+  {k:'casa',  t:'De la casa',         d:'La cuenta del despacho o clientes que atiende el despacho: los corrige el equipo.', tono:'naranja', toca:true, f:function(x){ return x.casa; }},
+  {k:'fuera', t:'De fuera',           d:'Los corrige quien administra su cuenta de Quo Facturita.', tono:'azul', f:function(x){ return !x.casa; }},
+  {k:'sello', t:'Sin sello vigente',  d:'Entraron, pero no pueden timbrar hasta tener su certificado de sello (CSD) vigente.', tono:'rojo', f:function(x){ return x.tipo==='sello'; }},
+  {k:'no',    t:'No entraron',        d:'Su régimen, su código postal o su RFC no van: se dan de alta con su constancia, si se van a usar.', tono:'rojo', f:function(x){ return x.tipo==='no'; }},
+  {k:'anio',  t:'Timbraron este año', d:'Los sin sello que timbraron en 2026 en la de antes: los más urgentes.', tono:'verde', f:function(x){ return x.tipo==='sello' && cqtAnio(x.ultimo); }}];
+function cqtAnio(f){ return !!f && String(f).slice(0,4)===String(new Date().getFullYear()); }
+function cqtPos(n){ const p=Array.isArray(n.pos)?n.pos:[]; if(!p.length) return n.cuantos+' de '+n.de+' RFC del grupo';
+  return 'RFC '+(p.length===1?p[0]:p.slice(0,-1).join(', ')+' y '+p[p.length-1])+' de '+n.de; }
+function cqtArma(d){
+  const L=[], ctaCasa={};
+  (d.sin_sello||[]).forEach(function(s){
+    const casa=!!s.propia || !!s.atiende;
+    if(casa) ctaCasa[s.cuenta]=true;
+    const donde=s.atiende==='decomsa' ? 'Clientes › Claves SAT del CRM (sección Sellos): llega solo a Quo Facturita en minutos'
+      : casa ? 'Quo Facturita › Mis RFC › su ficha › subir el certificado de sello'
+      : 'Quien administra su cuenta, en Quo Facturita › Mis RFC › su ficha › subir el certificado de sello';
+    L.push({ id:'s:'+s.rfc, tipo:'sello', casa:casa, cuenta:s.cuenta, cuenta_nombre:s.cuenta_nombre||'', grupo:s.grupo, rfc:s.rfc, razon:s.razon||'',
+      que:s.sello==='vencido'?'vencido':'sin', ultimo:s.ultimo||null, donde:donde, crm:s.atiende==='decomsa'?(CQT_CRM[s.crm]||''):'', atiende:s.atiende||null });
+  });
+  (d.no_entraron||[]).forEach(function(n){
+    L.push({ id:'n:'+n.grupo+':'+n.motivo, tipo:'no', casa:!!n.propia || !!ctaCasa[n.cuenta], cuenta:n.cuenta||null, cuenta_nombre:n.cuenta_nombre||'', grupo:n.grupo,
+      rfc:'', razon:cqtPos(n), que:n.motivo, cuantos:Number(n.cuantos)||0, ultimo:null, motivo:n.motivo,
+      donde:'Darlo de alta con su constancia en Quo Facturita › Mis RFC (si se va a usar); si es de prueba, no se trae' });
+  });
+  return { al:d.al||null, filas:L, yo:d.yo||null, avisoCasa:d.aviso_casa||'' };
+}
+function cqtCarga(forzar){
+  if(CQT.d && !forzar) return Promise.resolve(CQT.d);
+  if(CQT.prom && !forzar) return CQT.prom;
+  const pr=CQT.prom=cqaPide({accion:'qft_lista'}).then(function(d){ CQT.d=cqtArma(d); CQT.err=''; return CQT.d; })
+    .catch(function(e){ CQT.err=cqaFalla(e, 'traer los RFC que no pueden timbrar'); throw e; })
+    .finally(function(){ if(CQT.prom===pr) CQT.prom=null; });
+  return pr;
+}
+function cqtBase(){ return (CQT.d&&CQT.d.filas)||[]; }
+function cqtVis(){
+  const q=String(CQT.q||'').trim().toLowerCase(), pl=CQT_PS.find(function(z){ return z.k===CQT.pila; }), f=CQT.f;
+  return cqtBase().filter(function(x){
+    if(pl && !pl.f(x)) return false;
+    if(f.de.length && f.de.indexOf(x.casa?'casa':'fuera')<0) return false;
+    if(f.que.length && f.que.indexOf(x.que)<0) return false;
+    if(f.uso.length && f.uso.indexOf(x.tipo!=='sello'?'no':cqtAnio(x.ultimo)?'anio':x.ultimo?'antes':'nunca')<0) return false;
+    if(q && (x.cuenta_nombre+' '+x.cuenta+' '+x.grupo+' '+x.rfc+' '+x.razon).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  });
+}
+function cqtVista(v){
+  if(!v.querySelector('#cqt-root')){
+    if(CQT.fx){ try{ CQT.fx.destruye(); }catch(e){} CQT.fx=null; }
+    v.innerHTML='<div id="cqt-root"><div id="cqt-barra"></div><div id="cqt-aviso" class="cq-aviso" role="status" hidden></div><div id="cqt-pilas"></div>'
+      +'<section class="card cq-card" id="cqt-card"><div class="card-head"><h2 id="cqt-tit">Para timbrar</h2><span id="cqt-n" class="hint"></span></div>'
+      +'<div class="tablescroll"><table class="cq-t" id="cqt-t"><thead><tr><th>Cuenta de Quo Facturita</th><th>Grupo de antes</th><th>RFC</th><th>Qué le falta</th><th>Dónde se corrige</th><th>Último timbrado</th></tr></thead>'
+      +'<tbody id="cqt-tb"></tbody></table></div><nav class="pgn" id="cqt-pg"></nav></section></div>';
+    cqtBarra();
+  }
+  if(!CQ.d && !CQ.cargando) cqCarga();
+  if(!CQT.d && !CQT.prom && CQ.d && cqAdmin()) cqtCarga().then(cqtPinta, cqtPinta);
+  cqtPinta();
+}
+function cqtBarra(){
+  const xl=document.createElement('button'); xl.type='button'; xl.className='btn'; xl.setAttribute('data-excel',''); xl.textContent='Excel';
+  xl.onclick=function(){ cqtExcel(xl); };
+  const mk=function(t, fn){ const b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=t; b.onclick=fn; return b; };
+  const cuenta=function(fn){ return cqtBase().filter(fn).length; };
+  CQT.ui=window.PROFASE_PILAS.barra(document.getElementById('cqt-barra'), {
+    caja:true,
+    buscar:{ id:'cqt-q', placeholder:'Cuenta, grupo de antes, RFC o razón social', alEscribir:function(q){ CQT.q=q; if(CQT.pg) CQT.pg.inicio(); cqtPinta(); } },
+    filtros:{ grupos:[{ t:'PARA TIMBRAR', campos:[
+        { k:'de', t:'DE QUIÉN ES', tipo:'varios', lista:true, opciones:function(){ return [{v:'casa', t:'DE LA CASA', n:cuenta(function(x){ return x.casa; })}, {v:'fuera', t:'DE FUERA', n:cuenta(function(x){ return !x.casa; })}]; },
+          valor:function(){ return CQT.f.de; }, pon:function(v){ CQT.f.de=v; } },
+        { k:'que', t:'QUÉ LE FALTA', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQT_QUE).map(function(k){ return {v:k, t:CQT_QUE[k].toUpperCase(), n:cuenta(function(x){ return x.que===k; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQT.f.que; }, pon:function(v){ CQT.f.que=v; } },
+        { k:'uso', t:'ÚLTIMO TIMBRADO', tipo:'varios', lista:true, opciones:function(){ return [{v:'anio', t:'ESTE AÑO'}, {v:'antes', t:'ANTES'}, {v:'nunca', t:'NUNCA'}, {v:'no', t:'NO ENTRARON'}]; },
+          valor:function(){ return CQT.f.uso; }, pon:function(v){ CQT.f.uso=v; } }]}],
+      cambio:function(){ if(CQT.pg) CQT.pg.inicio(); cqtPinta(); }, limpiar:function(){ CQT.f={de:[], que:[], uso:[]}; },
+      resultados:function(){ return 'VER '+cqtVis().length+' RENGLONES'; } },
+    botones:[xl],
+    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); })],
+         [mk('Volver a traer lo de Quo', function(){ CQT.err=''; cqtCarga(true).then(cqtPinta, cqtPinta); cqtPinta(); }), mk('Cómo se lee esta pantalla', cqtComo)]] });
+  CQT.fx=CQT.ui && CQT.ui.f;
+  try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
+  CQT.pg=window.PROFASE_PAGINAS.crea({ donde:document.getElementById('cqt-pg'), clave:'clientes-quo-para-timbrar', nombre:'Renglones',
+    arriba:document.getElementById('cqt-card'), cambio:cqtTabla });
+  const tb=document.getElementById('cqt-tb');
+  tb.addEventListener('click', function(ev){ const tr=ev.target.closest('tr[data-t]'); if(tr) cqtFicha(tr.getAttribute('data-t')); });
+  tb.addEventListener('keydown', function(ev){ if(ev.key!=='Enter' && ev.key!==' ') return; const tr=ev.target.closest('tr[data-t]'); if(tr){ ev.preventDefault(); cqtFicha(tr.getAttribute('data-t')); } });
+}
+function cqtPinta(){
+  const root=document.getElementById('cqt-root'); if(!root) return;
+  const av=document.getElementById('cqt-aviso'), ad=cqAdmin(), err=CQ.err||CQT.err;
+  if(CQ.d && !ad){ av.hidden=false; av.className='cq-aviso mal'; av.textContent='Tu usuario no ve «Para timbrar». Qué hacer: pídeselo a la dirección.'; root.querySelector('#cqt-card').hidden=true; return; }
+  if(CQ.d && ad && !CQT.d && !CQT.prom && !CQT.err) cqtCarga().then(cqtPinta, cqtPinta);
+  if(err && !CQT.d){ av.hidden=false; av.className='cq-aviso mal'; av.innerHTML=esc(err)+' <button type="button" class="btn sm" id="cqt-otra">Volver a intentar</button>';
+    document.getElementById('cqt-otra').onclick=function(){ CQT.err=''; cqtCarga(true).then(cqtPinta, cqtPinta); cqtPinta(); }; }
+  else if(!CQT.d){ av.hidden=false; av.className='cq-aviso'; av.textContent='Trayendo de Quo los RFC que no pueden timbrar…'; }
+  else { av.hidden=false; av.className='cq-aviso'; av.textContent=(CQT.d.avisoCasa?CQT.d.avisoCasa+' ':'')+'Al día: '+cqCuando(CQT.d.al)+'. Lo que se corrige se quita solo de aquí; los que no entraron se quitan con «Ya quedó».'; }
+  const b=cqtBase(), hace=ad==='hace';
+  window.PROFASE_PILAS.pinta(document.getElementById('cqt-pilas'), {
+    titulo:'Tu trabajo · que nadie se quede sin timbrar', meta:CQT.d?b.filter(function(x){ return x.tipo==='sello'; }).length+' RFC sin sello vigente · '
+      +b.filter(function(x){ return x.tipo==='no'; }).reduce(function(s, x){ return s+x.cuantos; }, 0)+' RFC que no entraron':'',
+    pilas:CQT.d && b.length?CQT_PS.map(function(z){ const L=b.filter(z.f), n=z.k==='no'?L.reduce(function(s, x){ return s+x.cuantos; }, 0):L.length;
+      return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:n, on:CQT.pila===z.k, tag:hace&&z.toca&&n?'Te toca':''}; }):[],
+    alPicar:function(k){ CQT.pila=CQT.pila===k?'':k; if(CQT.pg) CQT.pg.inicio(); cqtPinta(); } });
+  const pl=CQT_PS.find(function(z){ return z.k===CQT.pila; });
+  document.getElementById('cqt-tit').textContent=pl?pl.t:'Para timbrar';
+  CQT_LISTA=cqtVis();
+  if(CQT.fx){ try{ CQT.fx.pinta(); }catch(e){} }
+  cqtTabla();
+}
+function cqtTabla(){
+  const tb=document.getElementById('cqt-tb'); if(!tb) return;
+  const L=CQT_LISTA, pag=CQT.pg?CQT.pg.corta(L):L;
+  document.getElementById('cqt-n').textContent=CQT.d?L.length+' de '+cqtBase().length:'';
+  if(!CQT.d){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(CQT.err?esc(CQT.err):'Trayendo de Quo…')+'</td></tr>'; return; }
+  if(!L.length){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(cqtBase().length?'Ninguno con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todos los RFC que vinieron de la Facturita de antes pueden timbrar.')+'</td></tr>'; return; }
+  tb.innerHTML=pag.map(function(x){
+    const mal=x.tipo==='no'||x.que==='sin';
+    return '<tr data-t="'+esc(x.id)+'" tabindex="0" class="'+(x.casa?'cqg-toca':'')+'">'
+      +'<td><b>'+esc(x.cuenta?('Cuenta '+x.cuenta):'Sin cuenta aquí')+'</b><br><span class="cq-mu">'+esc(x.cuenta_nombre||'')+(x.casa?' · de la casa':' · de fuera')+'</span></td>'
+      +'<td>Grupo '+esc(x.grupo)+'</td>'
+      +'<td>'+(x.rfc?'<b>'+esc(x.rfc)+'</b><br>':'')+'<span class="cq-mu">'+esc(x.razon)+'</span></td>'
+      +'<td><span class="cqg-falta '+(mal?'bad':'warn')+'">'+esc(CQT_QUE[x.que]||x.que)+'</span>'+(x.crm?'<span class="cq-mu">En Claves SAT: '+esc(x.crm)+'</span>':'')+'</td>'
+      +'<td class="cqg-tdf">'+esc(x.donde)+'</td>'
+      +'<td>'+(x.tipo==='no'?'—':x.ultimo?esc(cqFecha(x.ultimo)):'Nunca')+'</td></tr>';
+  }).join('');
+}
+function cqtFicha(id){
+  const x=cqtBase().find(function(r){ return r.id===id; }); if(!x) return;
+  const hace=cqAdmin()==='hace';
+  const kv=function(k, v){ return '<tr><th>'+esc(k)+'</th><td>'+v+'</td></tr>'; };
+  const cuerpo='<table class="cq-t cqg-kv"><tbody>'
+    +kv('Cuenta de Quo Facturita', esc(x.cuenta?('Cuenta '+x.cuenta+' · '+x.cuenta_nombre):'Todavía no hay cuenta aquí'))
+    +kv('Grupo en la Facturita de antes', esc('Grupo '+x.grupo))
+    +kv(x.tipo==='no'?'Cuáles':'RFC', esc(x.rfc?(x.rfc+' · '+x.razon):x.razon))
+    +kv('Qué le falta', '<span class="cqg-falta bad">'+esc(CQT_QUE[x.que]||x.que)+'</span>'+(x.crm?esc('En Claves SAT: '+x.crm):''))
+    +kv('De quién es', esc(x.casa?'De la casa: lo corrige el equipo':'De fuera: lo corrige quien administra su cuenta'))
+    +kv('Dónde se corrige', esc(x.donde))
+    +(x.tipo==='sello'?kv('Último timbrado', esc(x.ultimo?cqFecha(x.ultimo):'Nunca timbró en la de antes')):'')
+    +'</tbody></table>'
+    +(x.tipo==='sello'?'<p class="cqg-dijo">Se quita solo de aquí en cuanto Quo Facturita tiene su sello vigente.</p>'
+      :'<p class="cqg-dijo">Estos RFC no están en Quo Facturita: de la Facturita de antes solo se sabe su lugar en el grupo. Cuando ya se dieron de alta con su constancia (o no se van a usar), «Ya quedó» los quita de aquí y del aviso de la cuenta.</p>');
+  const pie=(x.tipo==='no' && hace?'<button class="btn primary" id="cqt-cierra">Ya quedó</button>':'')+'<button class="btn" data-cerrar>Cerrar</button>';
+  abrirModal(x.tipo==='no'?'RFC que no entraron':'RFC sin sello vigente', x.cuenta_nombre||'', cuerpo, pie, 'Para timbrar');
+  const b=document.getElementById('cqt-cierra');
+  if(b) b.onclick=function(){
+    b.disabled=true;
+    cqaPide({accion:'qft_cierra', grupo:x.grupo, motivo:x.motivo}).then(function(){
+      CQT.d.filas=cqtBase().filter(function(r){ return r.id!==x.id; });
+      cerrarOverlay();
+      cqtPinta();
+    }, function(e){ b.disabled=false; avisar(cqaFalla(e, 'marcarlo como resuelto')); });
+  };
+}
+function cqtComo(){
+  abrirModal('Cómo se lee esta pantalla', 'Los RFC que vinieron de la Facturita de antes y todavía no pueden timbrar.',
+    '<p><b>Sin sello vigente</b>: el RFC ya está en Quo Facturita, pero no puede timbrar hasta tener su certificado de sello (CSD) vigente. Si es de un cliente que atiende el despacho, se captura en Clientes › Claves SAT y llega solo en minutos; si es de fuera, lo sube quien administra su cuenta (a ellos les sale al entrar «Sube tu sello para poder timbrar»).</p>'
+    +'<p><b>No entraron</b>: su régimen, su código postal o su RFC no van. Solo se sabe su lugar en su grupo de la de antes («RFC 3 de 25»). Si se van a usar, se dan de alta con su constancia en Quo Facturita › Mis RFC; luego «Ya quedó».</p>'
+    +'<p><b>De la casa</b>: la cuenta del despacho o clientes que atiende el despacho. <b>De fuera</b>: los demás.</p>'
+    +'<p>Nunca se ve un sello, una llave ni una contraseña: solo si tiene o no.</p>',
+    '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
+}
+async function cqtExcel(b){
+  const L=window.PROFASE_ORDEN&&PROFASE_ORDEN.lista?PROFASE_ORDEN.lista(document.getElementById('cqt-t'), CQT_LISTA):CQT_LISTA;
+  b.disabled=true;
+  try{
+    const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Para timbrar'), ws=wb.addWorksheet('Para timbrar');
+    const head=['Cuenta','Nombre de la cuenta','De quién es','Grupo de antes','RFC','Razón social o cuáles','Qué le falta','En Claves SAT','Dónde se corrige','Último timbrado'];
+    ws.columns=[10,30,12,12,16,36,24,30,50,16].map(function(w){ return {width:w}; });
+    const f0=MK.encabezado(wb, ws, head.length, { titulo:'Quo Facturita · RFC que no pueden timbrar', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+' renglones'] });
+    ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
+    L.forEach(function(x, i){ ws.getRow(f0+1+i).values=[x.cuenta||'', x.cuenta_nombre, x.casa?'De la casa':'De fuera', x.grupo, x.rfc, x.razon, CQT_QUE[x.que]||x.que, x.crm||'', x.donde,
+      x.tipo==='no'?'':(x.ultimo?cqFecha(x.ultimo):'Nunca')]; });
+    if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
+    ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
+    ws.__pdf={ sin:['En Claves SAT'] };
+    await MK.guardar(wb, 'Para timbrar.xlsx');
+  }catch(e){ avisar(cqaFalla(e, 'armar el Excel')); }
+  b.disabled=false;
+}
+
 // desde la campanita, la ventana obligatoria o el Inicio (quo_tab.js): «gold» abre esta pantalla y «gold:<id>», ese cobro
 window.__cqgAbre=function(arg){
   if(!cqGold() && CQ.d) return false;
@@ -7152,12 +7349,13 @@ function cqaTrasCarga(){
   // «Cobros por confirmar»: su pestaña sale cuando la base dice quién la ve (y si ya se estaba viendo, se pinta)
   pintaNav();
   if(vista==='cqg') cqgPinta();
+  if(vista==='cqt') cqtPinta();
 }
 
 // las pestañas de arriba (una sola versión; «Cobros por confirmar» sale cuando la base dice quién la ve, al traer lo de Quo)
 function pintaNav(){
   const n=document.getElementById('nav'); if(!n) return;
-  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(!m.mas||vista===m.id)).map(m=>
+  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(m.id!=='cqt'||cqAdmin())&&(!m.mas||vista===m.id)).map(m=>
     '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
 }
 function render(){
@@ -7173,9 +7371,11 @@ function render(){
   if(vista!=='cqu' && CQA.u.fx){ try{ CQA.u.fx.destruye(); }catch(e){} CQA.u.fx=null; }
   if(vista!=='cqs' && CQA.sl.fx){ try{ CQA.sl.fx.destruye(); }catch(e){} CQA.sl.fx=null; }
   if(vista!=='cqg' && CQG.fx){ try{ CQG.fx.destruye(); }catch(e){} CQG.fx=null; }
+  if(vista!=='cqt' && CQT.fx){ try{ CQT.fx.destruye(); }catch(e){} CQT.fx=null; }
   if(vista==='cq'){ cqVista(v); return; }
   if(CQ.fx){ try{ CQ.fx.destruye(); }catch(e){} CQ.fx=null; }
   if(vista==='cqg'){ cqgVista(v); return; }
+  if(vista==='cqt'){ cqtVista(v); return; }
   if(vista==='cqu'){ cqaUVista(v); return; }
   if(vista==='cqs'){ cqaSVista(v); return; }
   v.innerHTML = vista==='panel'?vistaPanel()
