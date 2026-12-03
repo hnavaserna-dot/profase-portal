@@ -171,6 +171,10 @@ button,select,input,textarea{font:inherit;color:inherit}
   .tabla td[data-e]::before{content:attr(data-e) " · ";color:var(--muted);font-size:12px;font-weight:600}
 }
 /* Ventanas */
+/* Dentro de la ventana obligatoria (portal/preg_tab.js abre encuestas.html?obligatoria=<id>; 637): solo la encuesta,
+   sin la lista, sobre la pantalla en la que está la persona */
+html.enc-ob,html.enc-ob body{background:transparent!important}
+html.enc-ob body>*:not(#dlg){display:none!important}
 .pregunta{position:fixed;inset:0;background:rgba(10,18,32,.45);z-index:40;display:grid;place-items:center;padding:16px}
 .pregunta>div{background:var(--surface);border-radius:12px;padding:18px;max-width:760px;width:100%;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25)}
 .pregunta h3{font-size:19px;margin:0 0 8px;overflow-wrap:anywhere}
@@ -279,6 +283,10 @@ button,select,input,textarea{font:inherit;color:inherit}
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
   var EST = null, CONSULTA = false, DATOS = null, Q = '', FEST = '', FEV = '', FANON = '', VISTA = '';
   var SEL = null, PAG = null, BAR = null, LISTA = [], COLA = [], EVENTOS = null;
+  // ¿abierta como la ventana obligatoria? (portal/preg_tab.js: encuestas.html?obligatoria=<id>; 637, 3-dic-2026)
+  var OBLIG = (/[?&]obligatoria=(\d{1,12})(?:&|$)/.exec(location.search) || [])[1] || '';
+  if (OBLIG) document.documentElement.classList.add('enc-ob');
+  function alMarco(que) { try { if (window.parent !== window) window.parent.postMessage({ encObligatoria: que, id: OBLIG }, location.origin); } catch (x) {} }
   var TIPOS = { estrellas: 'Estrellas del 1 al 5', opcion: 'Opción múltiple', texto: 'Texto libre' };
   function teToca(e) { return e.abierta && !e.ya && EST && EST.contesta && !CONSULTA; }
   var VISTAS = [
@@ -316,6 +324,8 @@ button,select,input,textarea{font:inherit;color:inherit}
     }
     return h;
   }
+  // Obligatoria (637, Fernando Cadengo, 3-dic-2026): «Obligatoria · desde dd/mm/aaaa hh:mm»
+  function obligTexto(e) { return e.obligatoria ? chip('Obligatoria · desde ' + fechaHora(e.sale_desde), 'na') : ''; }
   function cierraTexto(e) {
     if (!e.abierta) return fecha(e.cierra);
     var d = dias(e.cierra);
@@ -393,7 +403,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       return '<tr class="fila' + (SEL === String(e.id) ? ' sel' : '') + '" tabindex="0" data-id="' + esc(e.id) + '">'
         + '<td><b>' + esc(e.titulo) + '</b>' + (e.evento ? '<div class="mut">Evento: ' + esc(e.evento.titulo) + (e.evento.fecha ? ' · ' + esc(fecha(e.evento.fecha)) : '') + '</div>' : '') + '</td>'
         + '<td data-e="Se cierra">' + cierraTexto(e) + '</td>'
-        + '<td data-e="Cómo es">' + como(e) + '<div class="mut">' + e.preguntas.length + (e.preguntas.length === 1 ? ' pregunta' : ' preguntas') + '</div></td>'
+        + '<td data-e="Cómo es">' + como(e) + (e.obligatoria ? ' ' + obligTexto(e) : '') + '<div class="mut">' + e.preguntas.length + (e.preguntas.length === 1 ? ' pregunta' : ' preguntas') + '</div></td>'
         + '<td data-e="Cómo va">' + vaComo(e) + '</td></tr>';
     }).join('');
     $('lista-vacia').hidden = l.length > 0;
@@ -416,8 +426,9 @@ button,select,input,textarea{font:inherit;color:inherit}
     try { if (P.escribiendo) P.escribiendo('encuestas', false); } catch (e) {}
     try { if (antes) antes.focus(); } catch (e) {}
   }
-  $('dlg').addEventListener('click', function (e) { if (e.target === $('dlg')) cierra(); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('dlg').hidden) cierra(); });
+  // la obligatoria no se cierra picando afuera ni con Esc: se quita al mandar las respuestas
+  $('dlg').addEventListener('click', function (e) { if (e.target === $('dlg') && !OBLIG) cierra(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('dlg').hidden) { if (OBLIG) { e.preventDefault(); return; } cierra(); } });
 
   /* ---------- la ficha: contestar, o los resultados ---------- */
   function ficha(id) {
@@ -433,7 +444,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   function nav(e) { if (window.PROFASE_PILAS && COLA.length > 1) PROFASE_PILAS.nav({ ids: COLA, id: e.id, abre: ficha, antes: $('f-cierra'), clase: 'btn' }); }
   function cabeza(e) {
     return '<h3 id="dlg-t">' + esc(e.titulo) + '</h3><div style="margin:0 0 10px">' + como(e)
-      + (e.evento ? ' ' + chip('Evento: ' + e.evento.titulo, '') : '') + ' ' + chip('Se cierra el ' + fecha(e.cierra), e.abierta ? 'ojo' : '') + '</div>'
+      + (e.evento ? ' ' + chip('Evento: ' + e.evento.titulo, '') : '') + (e.obligatoria ? ' ' + obligTexto(e) : '') + ' ' + chip('Se cierra el ' + fecha(e.cierra), e.abierta ? 'ojo' : '') + '</div>'
       + (e.descripcion ? '<p style="white-space:pre-wrap">' + esc(e.descripcion) + '</p>' : '');
   }
 
@@ -452,9 +463,12 @@ button,select,input,textarea{font:inherit;color:inherit}
       }
       h += '</fieldset>';
     });
-    h += '<div class="msg mal" id="c-e" hidden role="alert"></div><div class="acciones"><button class="btn" type="button" id="f-cierra">Después</button><button class="btn acento" type="button" id="c-si">Mandar respuestas</button></div>';
+    h += '<div class="msg mal" id="c-e" hidden role="alert"></div><div class="acciones">'
+      + (OBLIG ? '<span class="mut" style="flex:1 1 200px;align-self:center">Es obligatoria: esta ventana se quita al mandar tus respuestas.</span>' : '<button class="btn" type="button" id="f-cierra">Después</button>')
+      + '<button class="btn acento" type="button" id="c-si">Mandar respuestas</button></div>';
     abre(h);
-    nav(e);
+    if (OBLIG) { try { P.escribiendo('encuestas', false); } catch (x) {} }   // la ventana de afuera ya cuenta como «ocupado»
+    else nav(e);
     $('dlg-c').querySelectorAll('.estrellas').forEach(function (g) {
       g.addEventListener('click', function (ev) {
         var b = ev.target.closest('button[data-v]'); if (!b) return;
@@ -462,7 +476,7 @@ button,select,input,textarea{font:inherit;color:inherit}
         g.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-checked', +x.getAttribute('data-v') <= v ? 'true' : 'false'); });
       });
     });
-    $('f-cierra').onclick = function () { cierra(); pinta(); };
+    if ($('f-cierra')) $('f-cierra').onclick = function () { cierra(); pinta(); };
     $('c-si').onclick = async function () {
       var b = this, r = {};
       $('dlg-c').querySelectorAll('.preg').forEach(function (f) {
@@ -474,6 +488,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       b.disabled = true;
       try {
         await rpc('enc_contesta', { p_id: e.id, p_resp: r });
+        if (OBLIG) { cierra(); alMarco('contestada'); return; }
         await carga();
         var sig = COLA.filter(function (x) { var y = una(x); return y && teToca(y); })[0];
         if (sig) { avisa('¡Gracias! Tus respuestas quedaron. Sigue la próxima encuesta que te falta.'); ficha(sig); }
@@ -549,6 +564,9 @@ button,select,input,textarea{font:inherit;color:inherit}
     var nueva = !e, bloq = !!ya;
     var pre = e ? JSON.parse(JSON.stringify(e.preguntas)) : [{ tipo: 'estrellas', texto: '', opciones: [], obligatoria: true }];
     var ev = e && e.evento ? e.evento.id : (evIni || '');
+    // «Sale desde»: la que ya tenía o, por omisión, este momento (hora de Monterrey)
+    var sdBase = e && e.obligatoria && e.sale_desde ? e.sale_desde : new Date();
+    var sdDia = PROFASE_HORA.dia(sdBase), sdHora = PROFASE_HORA.hora(sdBase);
     var h = '<h3 id="dlg-t">' + (nueva ? 'Nueva encuesta' : 'Cambiar · ' + esc(e.titulo)) + '</h3>'
       + (bloq ? '<div class="nota info">Ya la contestaron ' + ya + (ya === 1 ? ' persona' : ' personas') + ': las preguntas y si es anónima ya no se cambian. Puedes cambiar el título, la descripción, el evento y la fecha de cierre.</div>' : '')
       + '<div class="campo"><label for="e-tit">Título</label><input id="e-tit" maxlength="140" placeholder="Por ejemplo, ¿Qué te pareció la posada?" value="' + esc(e ? e.titulo : '') + '"></div>'
@@ -561,10 +579,15 @@ button,select,input,textarea{font:inherit;color:inherit}
       + '<label><input type="radio" name="e-an" value="si"' + (!e || e.anonima ? ' checked' : '') + (bloq ? ' disabled' : '') + '> Anónima</label>'
       + '<label><input type="radio" name="e-an" value="no"' + (e && !e.anonima ? ' checked' : '') + (bloq ? ' disabled' : '') + '> Con nombre</label></div>'
       + '<div class="mut">Anónima: se sabe quién ya contestó, pero no qué contestó cada quien. Con nombre: se ve qué contestó cada persona.</div></div>'
+      + '<div class="campo" id="e-ob-c"><span class="et">¿Obligatoria?</span><label style="display:flex;gap:6px;align-items:center;font-weight:600;color:var(--ink)"><input type="checkbox" id="e-ob"' + (e && e.obligatoria ? ' checked' : '') + '> Obligatoria: le sale en pantalla hasta que la conteste</label>'
+      + '<div class="mut">Desde el día y la hora que escojas, a cada quien que le falte contestarla (también a la dirección) le sale en una ventana que no se quita hasta contestarla. Si la encuesta se cierra, deja de salir.</div>'
+      + '<div class="dos" id="e-sd-c"' + (e && e.obligatoria ? '' : ' style="display:none"') + '><div class="campo"><label for="e-sd">Sale desde el día</label><input id="e-sd" type="date" value="' + esc(sdDia) + '"></div>'
+      + '<div class="campo"><label for="e-sh">A las (de 24 horas)</label><div>' + PROFASE_HORA.campo('e-sh', sdHora, false) + '</div></div></div></div>'
       + '<div class="sec editor"><h4>Preguntas</h4><div id="e-pre"></div>' + (bloq ? '' : '<button class="btn" type="button" id="e-mas">+ Pregunta</button>') + '</div>'
       + '<div class="msg mal" id="e-e" hidden role="alert"></div>'
       + '<div class="acciones"><button class="btn" type="button" id="e-no">' + (nueva ? 'Cancelar' : 'Regresar') + '</button><button class="btn acento" type="button" id="e-si">' + (nueva ? 'Crear y avisar al equipo' : 'Guardar') + '</button></div>';
     abre(h, 'e-tit');
+    $('e-ob').onchange = function () { $('e-sd-c').style.display = this.checked ? '' : 'none'; };
     function lee() {
       $('e-pre').querySelectorAll('.preg').forEach(function (f, i) {
         var q = pre[i]; if (!q) return;
@@ -598,9 +621,17 @@ button,select,input,textarea{font:inherit;color:inherit}
       var p = { titulo: $('e-tit').value, descripcion: $('e-des').value, evento: $('e-ev').value || null, cierra: $('e-ci').value,
                 anonima: (document.querySelector('input[name="e-an"]:checked') || {}).value !== 'no', preguntas: pre };
       if (e) p.id = e.id;
+      p.obligatoria = $('e-ob').checked;
+      if (p.obligatoria) {
+        if (!$('e-sd').value) { $('e-e').textContent = 'Falta el día de «Sale desde». Qué hacer: escoge desde qué día le sale la encuesta en pantalla a quien le falte (hoy, si es desde ya).'; $('e-e').hidden = false; b.disabled = false; return; }
+        if ($('e-ci').value && $('e-sd').value > $('e-ci').value) { $('e-e').textContent = 'La encuesta saldría en pantalla después de su fecha de cierre. Qué hacer: en «Sale desde el día» escoge un día igual o anterior al de «Se cierra el».'; $('e-e').hidden = false; b.disabled = false; return; }
+        p.sale_desde = $('e-sd').value + 'T' + (PROFASE_HORA.lee($('dlg-c'), 'e-sh') || '00:00');
+      }
       try {
         var r = await rpc('enc_guarda', { p: p }); await carga();
-        avisa(nueva ? 'Encuesta creada y avisada al equipo por la campanita. Lo que sigue: aquí mismo ves cuántos van contestando.' : 'Cambios guardados.');
+        avisa((nueva ? 'Encuesta creada y avisada al equipo por la campanita.' : 'Cambios guardados.')
+          + (r.obligatoria ? ' Es obligatoria: desde el ' + fechaHora(r.sale_desde) + ' le sale en pantalla a quien le falte.' : '')
+          + (nueva ? ' Lo que sigue: aquí mismo ves cuántos van contestando.' : ''));
         var y = una(r.id); if (y) resultados(y); else cierra();
       } catch (x) { $('e-e').textContent = falla(x, 'No se pudo guardar la encuesta'); $('e-e').hidden = false; b.disabled = false; }
     };
@@ -614,7 +645,8 @@ button,select,input,textarea{font:inherit;color:inherit}
       + '<li><b>De un evento o de cualquier tema.</b> Si se liga a un evento, también sale en la pestaña «Encuesta» del Reporte de ese evento.</li>'
       + '<li><b>Quién las hace.</b> Quien coordina los eventos, RH, la gerencia y la dirección.</li>'
       + '<li><b>Quién ve los resultados.</b> Los mismos que ven el Reporte de Eventos PROFASE.</li>'
-      + '<li><b>Cuándo se cierra.</b> Sola, al terminar el día de su fecha de cierre; también se puede cerrar antes.</li></ul>'
+      + '<li><b>Cuándo se cierra.</b> Sola, al terminar el día de su fecha de cierre; también se puede cerrar antes.</li>'
+      + '<li><b>Obligatoria.</b> Quien la hace la puede marcar obligatoria y escoger desde qué día y hora: desde ahí, a quien le falte contestarla le sale en una ventana que no se quita hasta contestarla. Si la encuesta se cierra, deja de salir.</li></ul>'
       + '<div class="acciones"><button class="btn" type="button" id="k-c">Cerrar</button></div>', 'k-c');
     $('k-c').onclick = cierra;
   };
@@ -709,9 +741,15 @@ button,select,input,textarea{font:inherit;color:inherit}
       PAG = window.PROFASE_PAGINAS.crea({ donde: $('pag'), clave: 'encuestas.lista', nombre: 'Encuestas', arriba: $('caja-lista'), cambio: function () { pinta(); } });
       await carga();
       $('cargando').hidden = true;
+      if (OBLIG) {   // solo esa encuesta; si ya no le toca (ya la contestó o se cerró), la ventana de afuera se quita
+        var eo = una(OBLIG);
+        if (eo && teToca(eo)) { contestar(eo); alMarco('lista'); } else alMarco('ya');
+        return;
+      }
       var m = /[?&]abre=([\w:.-]{1,90})/.exec(location.search); if (m) window.__encAbre(m[1]);
-    } catch (e) { $('cargando').hidden = true; error(falla(e, 'No se pudieron traer las encuestas')); }
+    } catch (e) { $('cargando').hidden = true; error(falla(e, 'No se pudieron traer las encuestas')); if (OBLIG) alMarco('falla'); }
   }
+  window.__encCarga = function () { if (!OBLIG && EST && $('dlg').hidden) carga().catch(function () {}); };
   document.addEventListener('visibilitychange', function () { if (!document.hidden && EST && $('dlg').hidden) carga().catch(function () {}); });
   arranca();
 })();
