@@ -1581,6 +1581,34 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arranca); else arranca();
   })();
 
+  /* ---- El calendario de una fecha se cierra al escoger el día (Héctor Daniel Nava, 3-dic-2026, 15:23 y 15:24, con una
+     captura de Clientes › Expedientes › minuta › «Otra fecha» en Safari de su Mac: «CORRÍJELO NO SE QUITA LA FECHA»;
+     «y al darle clic a la fecha se quite»). En Safari de la Mac (y en el iPhone y el iPad) el calendario de un campo de
+     fecha se queda abierto después de picar el día, encima del formulario, aunque luego se pique otra cosa. Aquí, en
+     cuanto se escoge una fecha con el mouse o el dedo, el campo suelta el foco y el calendario se cierra; si sigue
+     abierto (Safari), el campo se rehace en el mismo instante con la misma fecha, que también lo cierra. Si se está
+     escribiendo la fecha con el teclado no se toca (el campo cambia con cada número). Vale para todos los campos de
+     fecha del portal, los de hoy y los nuevos; ninguna pantalla lo hace por su cuenta. construir.py
+     (exige_fecha_se_cierra) no publica si se quita. ---- */
+  (function fechaSeCierra() {
+    var TIPOS = { date: 1, month: 1, week: 1 };
+    var tecla = 0;
+    var apple = false;
+    try { apple = /Apple/.test(navigator.vendor || ''); } catch (e) { /* nada */ }
+    function esFecha(t) { return !!(t && t.tagName === 'INPUT' && TIPOS[String(t.type || '').toLowerCase()]); }
+    document.addEventListener('keydown', function (e) { if (esFecha(e.target)) tecla = Date.now(); }, true);
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!esFecha(t) || !e.isTrusted || Date.now() - tecla < 1500) return;
+      setTimeout(function () {
+        try {
+          if (document.activeElement === t) t.blur();
+          if (apple && t.isConnected) { var tp = t.type, v = t.value; t.type = 'text'; t.type = tp; if (t.value !== v) t.value = v; }
+        } catch (x) { /* nada */ }
+      }, 0);
+    }, true);
+  })();
+
   /* ---- Ventanas dentro de una pantalla, en el celular (Daniel, 1-nov-2026, 12:43: «Ya»; lo encontró la revisión
      completa del 1-nov con «Menú arriba»). En el celular cada pantalla vive en su marco, con el alto de la pantalla menos
      el encabezado; arriba del marco va la franja «Privado · …» (y antes, con «Menú arriba», la tira de íconos; el menú
