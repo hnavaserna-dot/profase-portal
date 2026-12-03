@@ -1588,7 +1588,7 @@ function sinAdmin(){ return puedeAdmin===false; }
 const MODULOS=[
   {id:'cq',       label:'Clientes Quo'},
   {id:'cqg',      label:'Cobros por confirmar'},
-  {id:'cqk',      label:'Tipos de cuenta'},   // externa, cliente del despacho o RFC de la casa (Fernando Cadengo, 3-dic-2026): solo la dirección
+  {id:'cqk',      label:'Tipos de cuenta'},   // externo, interno con cuenta o interno sin cuenta (Fernando Cadengo, 3-dic-2026): solo la dirección
   {id:'cqt',      label:'Para timbrar'},   // los RFC traídos de la Facturita de antes que todavía no pueden timbrar (3-dic-2026): solo la dirección   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
   {id:'panel',    label:'Panel', mas:true},
   {id:'clientes', label:'Padrón y grupos', mas:true},
@@ -7351,6 +7351,8 @@ async function cqtExcel(b){
 }
 
 /* =========================================================
+   (Mismo día, «sí, así es, las 15 cuentas y cambia los nombres»: en pantalla se llaman «Externo», «Interno con cuenta» e «Interno
+   sin cuenta», y el tercero trae los RFC de las 15 cuentas nuestras con su cuenta maestra de Gold.)
    QUO › Clientes Quo › «TIPOS DE CUENTA» (Fernando Cadengo, 3-dic-2026, «sí, así es»): cada cuenta de Quo como «Externa» o
    «Cliente del despacho» (con su cuenta propia conectada a DECOMSA por el despacho contable) y los «RFC de la casa» (viven en la
    cuenta del despacho y no pagan sistema), aparte de de dónde vinieron (Gold, la Facturita de antes, registro o alta a mano).
@@ -7362,19 +7364,21 @@ async function cqtExcel(b){
    ========================================================= */
 const CQK={ d:null, err:'', prom:null, pila:'', q:'', f:{tipo:[], origen:[], sis:[]}, ui:null, fx:null, pg:null, sel:{} };
 let CQK_LISTA=[];
-const CQK_TIPO={ externa:'Externa', cliente_despacho:'Cliente del despacho', casa:'RFC de la casa' };
-const CQK_ORIGEN={ gold:'Vino de Gold', traida:'Vino de la Facturita de antes', registro:'Se registró en línea', mano:'Alta a mano', casa:'Vive en la casa' };
+// los nombres (Fernando Cadengo, 3-dic-2026: «sí, así es, las 15 cuentas y cambia los nombres»); en la base siguen externa,
+// cliente_despacho y casa
+const CQK_TIPO={ externa:'Externo', cliente_despacho:'Interno con cuenta', casa:'Interno sin cuenta', no_es:'No es interno sin cuenta' };
+const CQK_ORIGEN={ gold:'Vino de Gold', traida:'Vino de la Facturita de antes', registro:'Se registró en línea', mano:'Alta a mano', casa:'Vive en una cuenta nuestra' };
 const CQK_TOCA={ migracion:'Llegó por una migración: escoge su tipo', dudosa:'Dudosa: confirma su tipo', quito_acceso:'Le quitó el acceso a DECOMSA: decide si sigue',
-  rfc_en_casa:'Tiene un RFC que también vive en la casa, sin el acceso de DECOMSA', no_paga:'Cliente del despacho que no paga su sistema: decide qué se hace',
-  tiene_cuenta:'Este RFC ya tiene cuenta propia: decide si se queda en la casa' };
-const CQK_DEC={ cobrar:'Se le cobra su sistema', pasar_a_casa:'Sus RFC se pasan a la casa', pendiente:'Pendiente', se_queda:'Se queda en la casa', pasar:'Se pasa a su cuenta' };
+  rfc_en_casa:'Tiene un RFC que también vive en una cuenta nuestra, sin el acceso de DECOMSA', no_paga:'Interno con cuenta que no paga su sistema: decide qué se hace',
+  tiene_cuenta:'Este RFC ya tiene cuenta propia: decide si es interno sin cuenta', otra_nuestra:'Está en otra cuenta nuestra (no en DECOMSA): decide si es interno sin cuenta' };
+const CQK_DEC={ cobrar:'Se le cobra su sistema', pasar_a_casa:'Pasa a interno sin cuenta', pendiente:'Pendiente', se_queda:'Es interno sin cuenta', pasar:'Se pasa a su cuenta', no_es:'No es interno sin cuenta' };
 const CQK_SIS={ contabilita:'Contabilita', facturita:'Facturita', nominita:'Nominita', lexita:'Lexita' };
 const CQK_PS=[
-  {k:'toca',   t:'Te toca',              d:'Lo que la base no decide sola: lo que llegó por una migración, las dudosas, quien quitó el acceso, quien no paga y los RFC de la casa con cuenta propia.', tono:'naranja', toca:true, f:function(x){ return x.toca.length>0; }},
-  {k:'regla',  t:'Sin confirmar',        d:'El tipo lo propuso la regla (con el acceso de DECOMSA, cliente del despacho; sin acceso, externa): confírmalo o corrígelo.', tono:'ambar', f:function(x){ return x.k==='c' && !x.confirmado; }},
-  {k:'ext',    t:'Externas',             d:'Su propia cuenta, pagan su sistema y no les llevamos nada.', tono:'azul', f:function(x){ return x.tipo==='externa'; }},
-  {k:'cli',    t:'Clientes del despacho', d:'Su propia cuenta, pagan su sistema y están conectadas a DECOMSA porque les llevamos contabilidad o facturación.', tono:'violeta', f:function(x){ return x.tipo==='cliente_despacho'; }},
-  {k:'casa',   t:'RFC de la casa',       d:'Les llevamos la contabilidad, no pagan sistema y su RFC vive en la cuenta del despacho.', tono:'verde', f:function(x){ return x.tipo==='casa'; }}];
+  {k:'toca',   t:'Te toca',              d:'Lo que la base no decide sola: lo que llegó por una migración, las dudosas, quien quitó el acceso, quien no paga y los RFC con cuenta propia o en otra cuenta nuestra.', tono:'naranja', toca:true, f:function(x){ return x.toca.length>0; }},
+  {k:'regla',  t:'Sin confirmar',        d:'El tipo lo propuso la regla (con el acceso de DECOMSA, interno con cuenta; sin acceso, externo): confírmalo o corrígelo.', tono:'ambar', f:function(x){ return x.k==='c' && !x.confirmado; }},
+  {k:'ext',    t:'Externos',             d:'Solo nos compraron el sistema: no son del despacho y trabajan solos, con todas las opciones.', tono:'azul', f:function(x){ return x.tipo==='externa'; }},
+  {k:'cli',    t:'Internos con cuenta',  d:'Clientes del despacho que pagan su propia cuenta: pueden apoyarse en nosotros y también cambian sus datos (como subir sus sellos).', tono:'violeta', f:function(x){ return x.tipo==='cliente_despacho'; }},
+  {k:'casa',   t:'Internos sin cuenta',  d:'Clientes del despacho que no pagan su cuenta: su RFC vive en una cuenta nuestra y los cambios los hacemos nosotros.', tono:'verde', f:function(x){ return x.tipo==='casa'; }}];
 function cqkArma(d){
   const L=[];
   (d.cuentas||[]).forEach(function(c){
@@ -7384,7 +7388,9 @@ function cqkArma(d){
       correo:(c.correos&&c.correos.principal)||'', correos:(c.correos&&Array.isArray(c.correos.todos))?c.correos.todos:[] });
   });
   (d.rfcs||[]).forEach(function(r){
-    L.push({ id:'r:'+r.rfc, k:'r', rfc:r.rfc, rfc_sat:r.rfc_sat||r.rfc, nombre:r.razon||'', cuenta:r.cuenta, origen:'casa', tipo:'casa', correo:'', correos:[], otras:Array.isArray(r.otras)?r.otras:[],
+    L.push({ id:'r:'+r.rfc, k:'r', rfc:r.rfc, rfc_sat:r.rfc_sat||r.rfc, nombre:r.razon||'', cuenta:r.cuenta, origen:'casa', tipo:r.decision==='no_es'?'no_es':'casa',
+      cuentaNombre:r.cuenta_nombre||'', enCasa:r.casa!==false, gold:r.gold||null, goldCorreo:r.gold_correo||'',
+      correo:r.gold_correo||'', correos:r.gold_correo?String(r.gold_correo).split(/,\s*/):[], otras:Array.isArray(r.otras)?r.otras:[],
       sistemas:[], decision:r.decision||null, motivo:r.motivo||'', por:r.por||'', cuando:r.cuando||null, toca:Array.isArray(r.toca)?r.toca:[], confirmado:true });
   });
   return { al:d.al||null, filas:L, nuestras:Array.isArray(d.nuestras)?d.nuestras:[] };
@@ -7405,7 +7411,7 @@ function cqkVis(){
     if(f.tipo.length && f.tipo.indexOf(x.tipo)<0) return false;
     if(f.origen.length && f.origen.indexOf(x.origen)<0) return false;
     if(f.sis.length && !f.sis.some(function(s){ return x.sistemas.indexOf(s)>=0; })) return false;
-    if(q && ((x.cuenta||'')+' '+x.nombre+' '+(x.rfc_sat||'')+' '+(x.correos||[]).join(' ')).toLowerCase().indexOf(q)<0) return false;
+    if(q && ((x.cuenta||'')+' '+x.nombre+' '+(x.rfc_sat||'')+' '+(x.correos||[]).join(' ')+' '+(x.cuentaNombre||'')+' '+(x.gold||'')).toLowerCase().indexOf(q)<0) return false;
     return true;
   });
 }
@@ -7431,7 +7437,7 @@ function cqkBarra(){
   const cuenta=function(fn){ return cqkBase().filter(fn).length; };
   CQK.ui=window.PROFASE_PILAS.barra(document.getElementById('cqk-barra'), {
     caja:true,
-    buscar:{ id:'cqk-q', placeholder:'Número o nombre de la cuenta, correo de antes, RFC o razón social', alEscribir:function(q){ CQK.q=q; if(CQK.pg) CQK.pg.inicio(); cqkPinta(); } },
+    buscar:{ id:'cqk-q', placeholder:'Número o nombre de la cuenta, correo de antes, RFC, razón social o cuenta de Gold', alEscribir:function(q){ CQK.q=q; if(CQK.pg) CQK.pg.inicio(); cqkPinta(); } },
     filtros:{ grupos:[{ t:'TIPOS DE CUENTA', campos:[
         { k:'tipo', t:'TIPO', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQK_TIPO).map(function(k){ return {v:k, t:CQK_TIPO[k].toUpperCase(), n:cuenta(function(x){ return x.tipo===k; })}; }); },
           valor:function(){ return CQK.f.tipo; }, pon:function(v){ CQK.f.tipo=v; } },
@@ -7472,7 +7478,7 @@ function cqkPinta(){
   else { av.hidden=false; av.className='cq-aviso'; av.textContent='Al día: '+cqCuando(CQK.d.al)+'. El tipo que no está confirmado lo propone la regla; lo que confirmas a mano la regla ya no lo cambia.'; }
   const b=cqkBase(), hace=ad==='hace', cu=b.filter(function(x){ return x.k==='c'; });
   window.PROFASE_PILAS.pinta(document.getElementById('cqk-pilas'), {
-    titulo:'Tu trabajo · de quién es cada cuenta', meta:CQK.d?cu.length+' cuentas · '+(b.length-cu.length)+' RFC de la casa · '+cu.filter(function(x){ return x.confirmado; }).length+' cuentas confirmadas':'',
+    titulo:'Tu trabajo · de quién es cada cuenta', meta:CQK.d?cu.length+' cuentas · '+(b.length-cu.length)+' RFC internos sin cuenta · '+cu.filter(function(x){ return x.confirmado; }).length+' cuentas confirmadas':'',
     pilas:CQK.d && b.length?CQK_PS.map(function(z){ const n=b.filter(z.f).length;
       return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:n, on:CQK.pila===z.k, tag:hace&&z.toca&&n?'Te toca':''}; }):[],
     alPicar:function(k){ CQK.pila=CQK.pila===k?'':k; if(CQK.pg) CQK.pg.inicio(); cqkPinta(); } });
@@ -7484,7 +7490,7 @@ function cqkPinta(){
   cqkTabla();
 }
 function cqkTipoTxt(x){
-  if(x.k==='r') return CQK_TIPO.casa+(x.decision?' · '+CQK_DEC[x.decision]:'');
+  if(x.k==='r') return x.decision==='no_es'?CQK_TIPO.no_es:CQK_TIPO.casa+(x.decision?' · '+CQK_DEC[x.decision]:'');
   return CQK_TIPO[x.tipo]+(x.confirmado?'':' (propuesto)')+(x.decision?' · '+CQK_DEC[x.decision]:'');
 }
 function cqkTabla(){
@@ -7495,14 +7501,14 @@ function cqkTabla(){
   if(!L.length){ tb.innerHTML='<tr><td colspan="9" class="cq-vacio">'+(cqkBase().length?'Ninguna con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todavía no hay cuentas de clientes en Quo.')+'</td></tr>'; cqkSel(); return; }
   tb.innerHTML=pag.map(function(x){
     const nom=x.k==='c'?'<b>Cuenta '+esc(x.cuenta)+'</b><br><span class="cq-mu">'+esc(x.nombre)+(x.activa?'':' · suspendida')+'</span>'
-      :'<b>'+esc(x.rfc_sat)+'</b><br><span class="cq-mu">'+esc(x.nombre)+'</span>';
+      :'<b>'+esc(x.rfc_sat)+'</b><br><span class="cq-mu">'+esc(x.nombre)+'<br>En '+esc(x.cuentaNombre||('la cuenta '+x.cuenta))+'</span>';
     const toca=x.toca.map(function(t){ return '<span class="cqg-falta warn">'+esc(CQK_TOCA[t]||t)+'</span>'; }).join(' ');
     return '<tr data-t="'+esc(x.id)+'" tabindex="0" class="'+(x.toca.length?'cqg-toca':'')+'">'
       +'<td class="cqk-chk">'+(hace?'<input type="checkbox" data-sel="'+esc(x.id)+'"'+(CQK.sel[x.id]?' checked':'')+' aria-label="Escoger">':'')+'</td>'
-      +'<td>'+nom+'</td><td>'+esc(CQK_ORIGEN[x.origen]||x.origen)+'</td>'
+      +'<td>'+nom+'</td><td>'+(x.k==='r'?(x.gold?'Gold · cuenta maestra '+esc(x.gold):esc(CQK_ORIGEN.casa)):esc(CQK_ORIGEN[x.origen]||x.origen))+'</td>'
       +'<td class="cqk-correo">'+(x.correo?esc(x.correo)+(x.correos.length>1?'<br><span class="cq-mu">y '+(x.correos.length-1)+' más'+'</span>':''):'<span class="cq-mu">—</span>')+'</td>'
       +'<td>'+(x.k==='c'?esc(x.sistemas.map(function(s){ return CQK_SIS[s]; }).join(', ')||'—'):'—')+'</td>'
-      +'<td>'+(x.k==='c'?(x.acceso?'Sí':'No'):'Es de la casa')+'</td>'
+      +'<td>'+(x.k==='c'?(x.acceso?'Sí':'No'):'Es nuestra')+'</td>'
       +'<td>'+(x.k==='c'?(x.paga?'Sí':'No'):'No')+'</td>'
       +'<td><b>'+esc(cqkTipoTxt(x))+'</b></td>'
       +'<td>'+(toca||'<span class="cq-mu">—</span>')+'</td></tr>';
@@ -7515,14 +7521,14 @@ function cqkSel(){
   const E=cqkElegidas(), C=E.filter(function(x){ return x.k==='c'; }), R=E.filter(function(x){ return x.k==='r'; });
   if(!E.length || cqAdmin()!=='hace'){ box.hidden=true; box.innerHTML=''; return; }
   box.hidden=false;
-  box.innerHTML='<span class="cqk-sel-n">Escogiste '+(C.length?C.length+(C.length===1?' cuenta':' cuentas'):'')+(C.length&&R.length?' y ':'')+(R.length?R.length+' RFC de la casa':'')+':</span>'
-    +(C.length?'<button type="button" class="btn sm" data-k="externa">Externa</button><button type="button" class="btn sm" data-k="cliente_despacho">Cliente del despacho</button><button type="button" class="btn sm" data-k="regla">Lo que diga la regla</button>':'')
-    +(R.length?'<button type="button" class="btn sm" data-k="se_queda">Se queda en la casa</button><button type="button" class="btn sm" data-k="pasar">Pasar a su cuenta</button>':'')
+  box.innerHTML='<span class="cqk-sel-n">Escogiste '+(C.length?C.length+(C.length===1?' cuenta':' cuentas'):'')+(C.length&&R.length?' y ':'')+(R.length?R.length+' RFC':'')+':</span>'
+    +(C.length?'<button type="button" class="btn sm" data-k="externa">Externo</button><button type="button" class="btn sm" data-k="cliente_despacho">Interno con cuenta</button><button type="button" class="btn sm" data-k="regla">Lo que diga la regla</button>':'')
+    +(R.length?'<button type="button" class="btn sm" data-k="se_queda">Es interno sin cuenta</button><button type="button" class="btn sm" data-k="pasar">Pasar a su cuenta</button><button type="button" class="btn sm" data-k="no_es">No es interno sin cuenta</button>':'')
     +'<button type="button" class="btn sm" data-k="nada">Quitar lo escogido</button>';
   box.querySelectorAll('button[data-k]').forEach(function(b){ b.onclick=function(){
     const k=b.getAttribute('data-k');
     if(k==='nada'){ CQK.sel={}; cqkTabla(); return; }
-    const pide=(k==='se_queda'||k==='pasar')?{accion:'tip_rfc', rfcs:R.map(function(x){ return x.rfc; }), decision:k}
+    const pide=(k==='se_queda'||k==='pasar'||k==='no_es')?{accion:'tip_rfc', rfcs:R.map(function(x){ return x.rfc; }), decision:k}
       : k==='regla'?{accion:'tip_regla', cuentas:C.map(function(x){ return x.cuenta; })}
       : {accion:'tip_marca', cuentas:C.map(function(x){ return x.cuenta; }), tipo:k};
     cqkManda(pide, b, function(d){ CQK.sel={}; return 'Listo: '+(d.cambiadas||0)+' cambiados. Lo que sigue: revisa la pila «Te toca».'; });
@@ -7553,7 +7559,8 @@ function cqkFicha(id){
       +(x.dudosa?kv('Por qué es dudosa', esc(x.dudosa)):'');
   } else {
     cuerpo+=kv('RFC', esc(x.rfc_sat+' · '+x.nombre))
-      +kv('Dónde vive', esc('En la cuenta de la casa (cuenta '+x.cuenta+')'))
+      +kv('Dónde vive', esc('En '+(x.cuentaNombre||'la cuenta')+' (cuenta '+x.cuenta+(x.enCasa?', la de DECOMSA':', otra cuenta nuestra')+')'))
+      +kv('Cuenta maestra de Gold', x.gold?esc('Cuenta '+x.gold)+(x.goldCorreo?'<br>'+esc(x.goldCorreo):''):'<span class="cq-mu">No vino de Gold</span>')
       +kv('Otras cuentas con este RFC', esc(x.otras.length?x.otras.map(function(o){ return 'Cuenta '+o.cuenta+' · '+o.nombre+(o.acceso?' (con acceso de DECOMSA)':' (sin acceso de DECOMSA)'); }).join('; '):'Ninguna'))
       +kv('Qué se decidió', esc(x.decision?CQK_DEC[x.decision]:'Todavía nada')+(quien?'<br><span class="cq-mu">'+quien+'</span>':''));
   }
@@ -7563,14 +7570,14 @@ function cqkFicha(id){
   if(hace) cuerpo+='<div class="field wide"><label for="cqk-mot">Motivo (si quieres)</label><textarea id="cqk-mot" rows="2" maxlength="300" placeholder="Por qué es de este tipo"></textarea></div>';
   let pie='';
   if(hace && x.k==='c'){
-    pie+='<button class="btn'+(x.tipo==='externa'&&x.confirmado?'':' primary')+'" data-k="externa">Externa</button><button class="btn'+(x.tipo==='cliente_despacho'&&x.confirmado?'':' primary')+'" data-k="cliente_despacho">Cliente del despacho</button>'
+    pie+='<button class="btn'+(x.tipo==='externa'&&x.confirmado?'':' primary')+'" data-k="externa">Externo</button><button class="btn'+(x.tipo==='cliente_despacho'&&x.confirmado?'':' primary')+'" data-k="cliente_despacho">Interno con cuenta</button>'
       +(x.confirmado?'<button class="btn" data-k="regla">Lo que diga la regla</button>':'');
-    if(x.tipo==='cliente_despacho' && !x.paga) pie+='<button class="btn" data-d="cobrar">Cobrarle</button><button class="btn" data-d="pasar_a_casa">Pasar sus RFC a la casa</button><button class="btn" data-d="pendiente">Dejar pendiente</button>';
+    if(x.tipo==='cliente_despacho' && !x.paga) pie+='<button class="btn" data-d="cobrar">Cobrarle</button><button class="btn" data-d="pasar_a_casa">Pasar a interno sin cuenta</button><button class="btn" data-d="pendiente">Dejar pendiente</button>';
   }
-  if(hace && x.k==='r') pie+='<button class="btn primary" data-k="se_queda">Se queda en la casa</button><button class="btn" data-k="pasar">Pasar a su cuenta</button>';
+  if(hace && x.k==='r') pie+='<button class="btn primary" data-k="se_queda">Es interno sin cuenta</button><button class="btn" data-k="pasar">Pasar a su cuenta</button><button class="btn" data-k="no_es">No es interno sin cuenta</button>';
   if(x.k==='c') pie+='<button class="btn" data-bit>Bitácora</button>';
   pie+='<button class="btn" data-cerrar>Cerrar</button>';
-  abrirModal(x.k==='c'?'Tipo de la cuenta':'RFC de la casa', x.k==='c'?('Cuenta '+x.cuenta+' · '+x.nombre):x.nombre, cuerpo, pie, 'Tipos de cuenta');
+  abrirModal(x.k==='c'?'Tipo de la cuenta':'RFC en una cuenta nuestra', x.k==='c'?('Cuenta '+x.cuenta+' · '+x.nombre):x.nombre, cuerpo, pie, 'Tipos de cuenta');
   const sc=(VENT&&VENT.scrim)||document;
   const mot=function(){ const t=sc.querySelector('#cqk-mot'); return t?t.value.trim():''; };
   const sig='Lo que sigue: revisa la pila «Te toca».';
@@ -7605,9 +7612,10 @@ function cqkNuestras(){
 }
 function cqkComo(){
   abrirModal('Cómo se lee esta pantalla', 'De quién es cada cuenta de Quo, aparte de dónde vino.',
-    '<p><b>Externa</b>: su propia cuenta, paga su sistema y no le llevamos nada. <b>Cliente del despacho</b>: su propia cuenta, paga su sistema y está conectada a DECOMSA (nos dio acceso como su despacho) porque le llevamos contabilidad o facturación. <b>RFC de la casa</b>: le llevamos la contabilidad, no paga sistema y su RFC vive en la cuenta del despacho.</p>'
-    +'<p><b>La regla propone</b>: con el acceso de DECOMSA, cliente del despacho; sin acceso, externa. Tú confirmas o corriges (también varias de una vez con las casillas); lo que confirmas a mano la regla ya no lo cambia y queda en la bitácora.</p>'
-    +'<p><b>Te toca</b>: lo que llegó por una migración (Gold o la Facturita de antes: cada migración pregunta su tipo y avisa en la campanita), las dudosas, el cliente del despacho que nos quitó el acceso (no cambia solo: tú decides), el que no paga su sistema (cobrarle, pasar sus RFC a la casa o dejarlo pendiente) y los RFC de la casa que ya tienen cuenta propia.</p>'
+    '<p><b>Externo</b>: solo nos compró el sistema; no es del despacho y trabaja solo, con todas las opciones. <b>Interno con cuenta</b>: cliente del despacho que paga su propia cuenta; puede apoyarse en nosotros (nos dio acceso como su despacho) y también cambia sus datos, como subir sus sellos. <b>Interno sin cuenta</b>: cliente del despacho que no paga su cuenta; su RFC vive en una cuenta nuestra y los cambios los hacemos nosotros.</p>'
+    +'<p><b>La regla propone</b>: con el acceso de DECOMSA, interno con cuenta; sin acceso, externo. Tú confirmas o corriges (también varias de una vez con las casillas); lo que confirmas a mano la regla ya no lo cambia y queda en la bitácora.</p>'
+    +'<p><b>Internos sin cuenta</b>: salen los RFC de las 15 cuentas nuestras, con la cuenta donde viven y la cuenta maestra de Gold de donde vinieron. Los de DECOMSA ya cuentan como internos sin cuenta; los de otra cuenta nuestra salen en «Te toca» hasta que escojas «Es interno sin cuenta», «Pasar a su cuenta» o «No es interno sin cuenta» (por ejemplo, una empresa nuestra que no es cliente).</p>'
+    +'<p><b>Te toca</b>: lo que llegó por una migración (Gold o la Facturita de antes: cada migración pregunta su tipo y avisa en la campanita), las dudosas, el interno con cuenta que nos quitó el acceso (no cambia solo: tú decides), el que no paga su sistema (cobrarle, pasarlo a interno sin cuenta o dejarlo pendiente) y los RFC con cuenta propia o en otra cuenta nuestra.</p>'
     +'<p><b>Correo de antes</b>: el que traía de Gold (el del contacto de su cuenta maestra) o de la Facturita de antes (el de su administrador); en la ficha y en el Excel salen todos. El buscador también lo encuentra.</p>'
     +'<p>Las cuentas nuestras (la casa y las que llevan etiqueta de área) no llevan tipo: están en «Más ▾ › Nuestras cuentas». Qué ve o deja de ver cada tipo no se decide aquí.</p>',
     '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
@@ -7617,12 +7625,12 @@ async function cqkExcel(b){
   b.disabled=true;
   try{
     const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Tipos de cuenta'), ws=wb.addWorksheet('Tipos de cuenta');
-    const head=['Cuenta o RFC','Nombre o razón social','De dónde vino','Correo de antes','Sistemas','Acceso de DECOMSA','¿Paga su sistema?','Tipo','Confirmado','Te toca'];
-    ws.columns=[16,36,26,40,30,12,12,36,12,60].map(function(w){ return {width:w}; });
+    const head=['Cuenta o RFC','Nombre o razón social','Cuenta nuestra donde vive','De dónde vino','Correo de antes','Sistemas','Acceso de DECOMSA','¿Paga su sistema?','Tipo','Confirmado','Te toca'];
+    ws.columns=[16,36,28,26,40,30,12,12,36,12,60].map(function(w){ return {width:w}; });
     const f0=MK.encabezado(wb, ws, head.length, { titulo:'Quo · Tipos de cuenta', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+' renglones'] });
     ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
-    L.forEach(function(x, i){ ws.getRow(f0+1+i).values=[x.k==='c'?'Cuenta '+x.cuenta:x.rfc_sat, x.nombre, CQK_ORIGEN[x.origen]||x.origen, (x.correos||[]).join('; '),
-      x.k==='c'?x.sistemas.map(function(s){ return CQK_SIS[s]; }).join(', '):'', x.k==='c'?(x.acceso?'Sí':'No'):'Es de la casa', x.k==='c'?(x.paga?'Sí':'No'):'No',
+    L.forEach(function(x, i){ ws.getRow(f0+1+i).values=[x.k==='c'?'Cuenta '+x.cuenta:x.rfc_sat, x.nombre, x.k==='r'?(x.cuentaNombre||'Cuenta '+x.cuenta):'', x.k==='r'?(x.gold?'Gold · cuenta maestra '+x.gold:CQK_ORIGEN.casa):(CQK_ORIGEN[x.origen]||x.origen), (x.correos||[]).join('; '),
+      x.k==='c'?x.sistemas.map(function(s){ return CQK_SIS[s]; }).join(', '):'', x.k==='c'?(x.acceso?'Sí':'No'):'Es nuestra', x.k==='c'?(x.paga?'Sí':'No'):'No',
       cqkTipoTxt(x), x.confirmado?'Sí':'No', x.toca.map(function(t){ return CQK_TOCA[t]||t; }).join('; ')]; });
     if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
     ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
