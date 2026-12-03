@@ -5158,20 +5158,24 @@ function ventanaDeshaz(ci,n){
 // del anticipo o nota). Antes (4-nov-2026, «como sé cuál es la nota de crédito 6?»): los datos de cada anticipo o nota.
 const APL_XCOLS=l=>[l===1?'Proveedor':'Cliente','RFC','Factura','Fecha','Días de atraso','UUID','Total','Saldo real','',
   'Se aplica (nota de crédito / anticipo)','Relación de la nota de crédito / anticipo · Sugerida','Estado de la relación',
-  'Documentos relacionados','Fecha de nota de crédito / anticipo','Días de atraso','UUID de la nota de crédito / anticipo',
+  'Documentos relacionados','Fecha de nota de crédito / anticipo','Antigüedad del documento (días)','UUID de la nota de crédito / anticipo',
   'Total del documento (nota de crédito / anticipo)','Saldo del documento (nota de crédito / anticipo)',
-  'Se aplica (nota de crédito / anticipo)','Saldo de la factura quedaría (demostrativo)','Saldo de la nota de crédito / anticipo'];
-const APL_XANCHO=[44,16,16,12,10,38,16,15,2,16,26,22,30,18,10,38,18,18,16,22,30];
+  'Se aplica (nota de crédito / anticipo)','Saldo de la factura quedaría (demostrativo)',
+  // 3-dic-2026 (versión 6 de Fernando Barbosa): lo que les quedaría a sus anticipos y notas después de todas sus
+  // aplicaciones del Excel (W = X + Y) y el ID QUO de cada uno, el mismo de las hojas Anticipos y Notas de crédito
+  'Saldo de anticipos y notas quedaría (total)','Saldo de anticipos quedaría','Saldo de notas de crédito quedaría',
+  'Anticipos y notas relacionados (ID QUO)'];
+const APL_XANCHO=[44,16,16,12,10,38,16,15,2,16,26,22,30,18,10,38,18,18,16,22,22,18,18,42];
 // cada columna por su lugar (sin el grupo y la empresa)
-const APL_XI={fecha:3,dias:4,total:6,saldo:7,sep:8,se1:9,docs:12,dfecha:13,ddias:14,se2:18,queda:19,dqueda:20};
+const APL_XI={fecha:3,dias:4,saldo:7,sep:8,se1:9,docs:12,dfecha:13,ddias:14,dtot:16,dsal:17,se2:18,queda:19,wq:20,xq:21,yq:22,ids:23};
 // las que suman (19-nov-2026, Fernando Cadengo: «poner totales a las columnas … I,J,L,S,T,U,V», en el Excel general, con el
 // grupo y la empresa; en el de una empresa son las mismas, dos columnas antes): el total y el saldo real de la factura, lo
 // que se aplica (las dos), el total y el saldo del anticipo o nota y lo que le quedaría a la factura. Suman renglón por
 // renglón: un anticipo o nota que se aplica en varias facturas cuenta su total y su saldo una vez en cada una
 const APL_XMON=[6,7,9,16,17,18,19];
-const APL_XDOC=[20];             // con dinero pero no suma: lo que le queda a cada anticipo o nota (de uno solo, en número)
+const APL_XDOC=[20,21,22];       // con dinero; arriba y abajo cuentan cada anticipo o nota una sola vez (el recuadro de cuadre)
 const APL_XBANDAS=[[0,7,'Datos de las facturas con saldo excluyendo las canceladas','az'],
-  [9,20,'Datos de lo que se puede aplicar ya sea nota de crédito / anticipo','na']];
+  [9,23,'Datos de lo que se puede aplicar ya sea nota de crédito / anticipo','na']];
 // por qué una relación no se aplica (19-nov-2026, «que todo diga su porqué»): el anticipo o nota ya se usó completo en otra
 // factura (o ya se sugiere ahí, por confirmar), o la factura ya queda cubierta, ya lleva otro documento o ya trae otra sugerencia
 const aplNomDocs=os=>[...new Set(os.flatMap(o=>[...((o.on?o.parte:o.pcParte)||new Map()).keys()]).map(d=>docNom(d)+' '+folioDe(d)))].join(', ');
@@ -5216,13 +5220,6 @@ function aplOrdDoc(d,extra){
   (extra||[]).forEach(rl=>{ if(!ord.includes(rl)) ord.push(rl); });
   return ord.sort((a,b)=>String(a.fac.fecha||'').localeCompare(String(b.fac.fecha||''))||folioDe(a.fac).localeCompare(folioDe(b.fac),'es'));
 }
-// lo que le queda a un anticipo o nota después de aplicarse en una factura (19-nov-2026, «4. b»): baja con sus aplicaciones
-// en ese orden, como en su hoja; en su última factura queda lo que le queda después de todas
-function aplQuedaEn(d,rl0){
-  let q=-d.saldo;
-  for(const rl of aplOrdDoc(d,[rl0])){ q-=rl.parte.get(d)||0; if(rl===rl0) break; }
-  return q;
-}
 // las franjas de arriba de los encabezados (19-nov-2026): [desde, hasta (columnas base 0, sin el grupo y la empresa),
 // texto, 'az' (azul claro) o 'na' (naranja, con letra azul muy oscura)], en el renglón fila
 function aplBandas(ws,fila,bandas,sx){
@@ -5254,12 +5251,23 @@ function hojaApl(wb,nombre,facs,c,corte,op){
   const cols=(gen?['Grupo','Empresa']:[]).concat(APL_XCOLS(lado)), nc=cols.length, mon=APL_XMON.map(i=>i+1+sx);
   (gen?[22,40]:[]).concat(APL_XANCHO).forEach((w,i)=>ws.getColumn(i+1).width=w);
   const fb=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones · '+nombre,lineas:(gen?op.lineas:[c[1]+' · '+c[2],
-    'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]).concat(['Demostrativo: no cambia saldos en QUO ni en la Cartera.'])});
+    'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]).concat(['El recuadro de la derecha cuenta cada anticipo o nota de crédito una sola vez.',APL_SIMULA])});
+  // lo que le queda a cada anticipo o nota después de todas sus aplicaciones del Excel (las de su hoja)
+  const ext=op.ext||{deDoc:new Map(),docs:[]}, extS=new Set(ext.docs), qFin=new Map();
+  const quedaFin=x=>{ if(!qFin.has(x)){ const R=aplDocFilas(x,ext.deDoc); qFin.set(x,{favor:R.favor,se:R.filas.reduce((a,y)=>a+(y.se||0),0)}); }
+    const q=qFin.get(x); return q.favor-q.se; };
   aplBandas(ws,fb,APL_XBANDAS,sx);
   // 19-nov-2026 (Fernando Cadengo: «los totales … tanto en la franja de abajo como … arriba»; escogió «Arriba de los
   // títulos»): la franja, el renglón de totales y los títulos; los totales se quedan fijos al bajar y, como el filtro
   // empieza en los títulos, suman solo lo filtrado sin esconderse
-  const ft=fb+1, f0=fb+2, monDoc=APL_XDOC.map(i=>i+1+sx), ci=k=>APL_XI[k]+1+sx;
+  const ft=fb+1, f0=fb+2, monDoc=APL_XDOC.map(i=>i+1+sx), ci=k=>APL_XI[k]+1+sx, BX=7;   // el recuadro de cuadre, de los renglones 5 a 10 (BX: «Relacionados»)
+  // los anticipos y notas (de las hojas de documentos) relacionados con unas facturas, cada uno una vez, y sus cifras
+  const aplXDocsDe=ds=>{ const q={set:new Set(ds),n:ds.length,tot:0,sal:0,se:0,qa:0,qn:0};
+    ds.forEach(x=>{ quedaFin(x); const y=qFin.get(x), se=cent(y.se), qd=cent(y.favor-se);   // cada cifra como en su renglón de Anticipos o Notas
+      q.tot+=cent(Math.abs(x.total||0)); q.sal+=cent(y.favor); q.se+=se; if(esNota(x)) q.qn+=qd; else q.qa+=qd; });
+    ['tot','sal','se','qa','qn'].forEach(k=>q[k]=cent(q[k])); return q; };
+  const aplXDocs=lista=>{ const u=new Set(); lista.forEach(F2=>{ (F2.apl.length?F2.apl.flatMap(o=>o.docs):F2.prim?F2.prim.docs:[]).forEach(x=>{ if(extS.has(x)) u.add(x); }); });
+    return aplXDocsDe([...u]); };
   ws.getRow(f0).values=cols; MK.cabecera(ws,f0,1,nc,{derecha:mon.concat(monDoc,[ci('dias'),ci('ddias')]),alto:44});   // títulos de hasta 3 renglones
   let n=f0+1;
   const vals=new Map();   // lo que lleva cada factura en su renglón: de ahí salen los resultados de los totales
@@ -5268,11 +5276,6 @@ function hojaApl(wb,nombre,facs,c,corte,op){
     const docs=F2.apl.flatMap(x=>x.docs), rel=F2.apl.length?docs:rl?rl.docs:[];
     // de un solo anticipo o nota, fecha, días y montos como fecha y número; de 2 o 3, en texto, en el mismo orden, con « + »
     const uno=rel.length===1, dd=uno?rel[0]:null;
-    // lo que le queda a cada anticipo o nota aplicado después de esta factura (con su relación en esta factura)
-    const relDe=x=>F2.apl.find(o=>o.docs.includes(x)&&o.parte.has(x));
-    const queda=docs.map(x=>{ const r0=relDe(x); return r0?aplQuedaEn(x,r0):(aplD(x)?aplD(x).queda:0); });
-    // sin nada aplicado (por confirmar o «No se aplica»): lo que le queda hoy a cada uno, sin tocarlo (19-nov-2026)
-    const qdocs=F2.apl.length?docs:rel, qv=F2.apl.length?queda:rel.map(x=>{ const X=aplD(x); return X?X.queda:Math.max(0,-x.saldo); });
     const v=(gen?[e[3]||'Sin grupo',e[1]]:[]).concat([cp[1]||'',cp[0]||'',folioDe(d),d.fecha?xd(d.fecha):null,
       d.dias!=null?d.dias:'',d.uuid||'',cent(Math.abs(d.total||0)),cent(d.saldo),null,
       F2.aplicado>0.005?cent(F2.aplicado):0,
@@ -5287,11 +5290,13 @@ function hojaApl(wb,nombre,facs,c,corte,op){
       // total no que te marque sumando las cifras»); cuáles son, en «Documentos relacionados»
       rel.length?cent(rel.reduce((s2,x)=>s2+Math.abs(x.total||0),0)):'',
       rel.length?cent(rel.reduce((s2,x)=>s2-x.saldo,0)):'',
-      F2.aplicado>0.005?cent(F2.aplicado):0,cent(F2.aplicado>0.005?F2.queda:d.saldo),
-      qdocs.length===1?cent(qv[0]):qdocs.map((x,i)=>folioDe(x)+': '+F.mxn2.format(qv[i])).join(' · ')]);
+      F2.aplicado>0.005?cent(F2.aplicado):0,cent(F2.aplicado>0.005?F2.queda:d.saldo)]);
+    { const an=rel.filter(x=>!esNota(x)), nt=rel.filter(esNota), sq=xs=>cent(xs.reduce((a,x)=>a+quedaFin(x),0)), X=sq(an), Y=sq(nt);
+      v.push(rel.length?{formula:'SUM('+colL(APL_XI.xq+sx)+n+':'+colL(APL_XI.yq+sx)+n+')',result:cent(X+Y)}:'',an.length?X:'',nt.length?Y:'',
+        rel.map(x=>(esNota(x)?'Nota':'Anticipo')+' ID '+(x.quo||'sin ID')+' ('+folioDe(x)+')').join(' · ')); }
     ws.getRow(n).values=v; vals.set(F2,v);
     ws.getCell(n,ci('fecha')).numFmt='dd/mm/yyyy'; mon.forEach(i=>ws.getCell(n,i).numFmt=RCX_MON);
-    monDoc.forEach(i=>{ if(typeof ws.getCell(n,i).value==='number') ws.getCell(n,i).numFmt=RCX_MON; });
+    monDoc.forEach(i=>{ const x=ws.getCell(n,i).value; if(typeof x==='number'||(x&&x.formula)) ws.getCell(n,i).numFmt=RCX_MON; });
     if(uno) ws.getCell(n,ci('dfecha')).numFmt='dd/mm/yyyy';
     n++;
   };
@@ -5301,6 +5306,12 @@ function hojaApl(wb,nombre,facs,c,corte,op){
     const tr=ws.getRow(fila||n); tr.getCell(1).value=etq;
     mon.forEach(i=>{ const L=colL(i-1); tr.getCell(i).value={formula:'SUBTOTAL(109,'+L+a+':'+L+Math.max(a,b)+')',
       result:cent(lista.reduce((s2,F2)=>s2+(+(vals.get(F2)||[])[i-1]||0),0))}; tr.getCell(i).numFmt=RCX_MON; });
+    // 3-dic-2026 (versión 6 de Fernando Barbosa): el total y el saldo de los anticipos y notas (S y T) y lo que les quedaría
+    // (W, X y Y) cuentan cada documento una sola vez; el TOTAL, del renglón «Relacionados» del recuadro de cuadre
+    { const q=aplXDocs(lista), r0=fila||n, put=(k,v)=>{ const x=tr.getCell(ci(k)); x.value=v; x.numFmt=RCX_MON; };
+      if(total){ put('dtot',{formula:'$'+colL(ci('dtot')-1)+'$'+(BX),result:q.tot}); put('dsal',{formula:'$'+colL(ci('dsal')-1)+'$'+(BX),result:q.sal}); }
+      else { put('dtot',q.tot); put('dsal',q.sal); }
+      put('xq',q.qa); put('yq',q.qn); put('wq',{formula:'SUM('+colL(ci('xq')-1)+r0+':'+colL(ci('yq')-1)+r0+')',result:cent(q.qa+q.qn)}); }
     for(let i=1;i<=nc;i++){ const x=tr.getCell(i); x.font={name:MK.fuente,size:10,bold:true,color:{argb:MK.colores.azul}};
       x.border=total==='arriba'?APL_TOT_ARRIBA.borde(MK):total?{top:{style:'thin',color:{argb:MK.colores.azul}}}:{top:{style:'hair',color:{argb:'FFB8C2D0'}},bottom:{style:'hair',color:{argb:'FFB8C2D0'}}};
       if(total!==true) x.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFEEF2F8'}}; }
@@ -5326,6 +5337,29 @@ function hojaApl(wb,nombre,facs,c,corte,op){
   ws.views=[{state:'frozen',ySplit:f0}];
   MK.impresion(ws,{repetir:f0});
   ws.pageSetup.printTitlesRow=fb+':'+f0;   // la franja y los encabezados se repiten en cada hoja impresa
+  // el recuadro «Cuadre de anticipos y notas de crédito» (3-dic-2026, versión 6 de Fernando Barbosa), arriba de «Documentos
+  // relacionados»: lo relacionado con las facturas de la pestaña, lo que no (o no se puede aplicar) y su total, con cada
+  // anticipo o nota una sola vez; su último renglón (✓) lo llena aplCuadreChk() cuando ya están las hojas de los documentos
+  const rel=aplXDocs(facs), sin=aplXDocsDe(ext.docs.filter(x=>ladoDoc(x)===lado&&!rel.set.has(x)));
+  const c0=ci('docs'), cc=k=>ci(k), sm=MK.sinMarca&&MK.sinMarca();
+  const tit=ws.getCell(BX-2,c0); ws.mergeCells(BX-2,c0,BX-2,cc('wq')); tit.value='Cuadre de anticipos y notas de crédito · cada documento se cuenta una sola vez';
+  tit.font={name:MK.fuente,size:10,bold:true,color:{argb:sm?'FF000000':MK.colores.azul}};
+  ['Concepto','','','','Total del documento','Saldo del documento','Se aplica','Documentos','Saldo del documento quedaría']
+    .forEach((t,i)=>{ if(t) ws.getCell(BX-1,c0+i).value=t; });
+  ws.mergeCells(BX-1,c0,BX-1,c0+3); MK.cabecera(ws,BX-1,c0,cc('wq'),{derecha:[cc('dtot'),cc('dsal'),cc('se2'),cc('queda'),cc('wq')],alto:30});
+  const fil=(f,t,q)=>{ ws.getCell(f,c0).value=t; ws.mergeCells(f,c0,f,c0+3);
+    [[cc('dtot'),q.tot],[cc('dsal'),q.sal],[cc('se2'),q.se],[cc('queda'),q.n],[cc('wq'),cent(q.qa+q.qn)]].forEach(([k,v])=>{ const x=ws.getCell(f,k); x.value=v; if(k!==cc('queda')) x.numFmt=RCX_MON; }); };
+  fil(BX,'Relacionados con facturas de esta pestaña',rel);
+  fil(BX+1,'Sin relación o que no se pueden aplicar (no aparecen en esta pestaña)',sin);
+  ws.getCell(BX+2,c0).value='Total de anticipos y notas de crédito de '+(lado?'proveedores':'clientes'); ws.mergeCells(BX+2,c0,BX+2,c0+3);
+  [cc('dtot'),cc('dsal'),cc('se2'),cc('queda'),cc('wq')].forEach(k=>{ const L=colL(k-1), x=ws.getCell(BX+2,k);
+    x.value={formula:L+(BX)+'+'+L+(BX+1),result:cent((+ws.getCell(BX,k).value||0)+(+ws.getCell(BX+1,k).value||0))}; if(k!==cc('queda')) x.numFmt=RCX_MON; });
+  ws.getCell(BX+3,c0).value='Cuadre con las pestañas Anticipos y Notas de crédito'; ws.mergeCells(BX+3,c0,BX+3,c0+3);
+  MK.cuerpo(ws,BX,BX+3,c0,cc('wq'));
+  for(let k=c0;k<=cc('wq');k++){ ws.getCell(BX+2,k).font={name:MK.fuente,size:10,bold:true,color:{argb:MK.colores.azul}};
+    ws.getCell(BX+3,k).font={name:MK.fuente,size:9,italic:true,color:{argb:'FF5A6577'}}; }
+  ws.getRow(BX).height=ws.getRow(BX+1).height=26; [BX,BX+1,BX+2,BX+3].forEach(f=>{ ws.getCell(f,c0).alignment={wrapText:true,vertical:'middle'}; });
+  return {ws,lado,sx,f:BX,ci,a:f0+1,b:Math.max(f0+1,n-1),tot:{n:rel.n+sin.n,tot:cent(rel.tot+sin.tot),sal:cent(rel.sal+sin.sal),se:cent(rel.se+sin.se),q:cent(rel.qa+rel.qn+sin.qa+sin.qn)}};
 }
 async function exportaAplicaciones(ci){
   const EX=await cargaExcelJS();
@@ -5336,10 +5370,12 @@ async function exportaAplicaciones(ci){
   const ext=aplDocsDe(facs,docsVentana(ci).filter(r=>pasaMF(r)),false);
   ext.can=await aplCanTrae([ci],cd=>cnPasaVentana(cd));
   const wb=MK.libro(EX,'Aplicaciones · '+c[1]);
+  // 3-dic-2026 (versión 6 de Fernando Barbosa): primero el Diagnóstico y el Trabajo por tipo (se llenan al final)
+  const V6=apl6Hojas(wb,[ci]);
   // Resumen
   const ws=wb.addWorksheet('Resumen'); [34,16,16,18,18].forEach((w,i)=>ws.getColumn(i+1).width=w);
   const f0=MK.encabezado(wb,ws,5,{titulo:'Aplicaciones de anticipos y notas de crédito',lineas:[c[1]+' · '+c[2],
-    'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora,'Demostrativo: no cambia saldos en QUO ni en la Cartera.']});
+    'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora,APL_SIMULA]});
   ws.getRow(f0).values=['Concepto','Clientes','Proveedores']; MK.cabecera(ws,f0,1,3,{derecha:[2,3]});
   const de=l=>facs.filter(x=>ladoFac(x.r)===l), s=[0,1].map(l=>aplStats(de(l)));
   const filas=APL_RES.map(([t,k,m])=>[t,...s.map(x=>m?cent(x[k]):x[k])]);
@@ -5347,10 +5383,10 @@ async function exportaAplicaciones(ci){
   MK.cuerpo(ws,f0+1,f0+filas.length,1,3);
   aplResumenExtra(ws,f0+filas.length+2,facs,ext);
   MK.impresion(ws,{vertical:true});
-  const corte=xd(M.generado||iso(TODAY));
-  hojaApl(wb,'Clientes',de(0),c,corte);
-  hojaApl(wb,'Proveedores',de(1),c,corte);
-  aplHojasExtra(wb,ext,{gen:false,orden:[ci],lineas:[c[1]+' · '+c[2],'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]});
+  const top=wb.addWorksheet('Top 10'), corte=xd(M.generado||iso(TODAY));
+  const cli=[hojaApl(wb,'Clientes',de(0),c,corte,{ext}),hojaApl(wb,'Proveedores',de(1),c,corte,{ext})];
+  const docs=aplHojasExtra(wb,ext,{gen:false,orden:[ci],lineas:[c[1]+' · '+c[2],'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]});
+  apl6Llena({wb,gen:false,emps:[ci],lineas:[c[1]+' · '+c[2]],ext,cli,docs,V6,top,glo:wb.addWorksheet('Glosario')});
   const mm=String(TODAY.getMonth()+1).padStart(2,'0');
   return descargaXlsx(wb,(mm+' Aplicaciones '+c[1]).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.xlsx');
 }
@@ -5397,7 +5433,7 @@ function ventanaAplGen(){
   grupo('Lado','lado',[['2','Clientes y proveedores'],['0','Solo clientes',plural(nl(0),'factura','facturas')],['1','Solo proveedores',plural(nl(1),'factura','facturas')]]);
   grupo('Qué facturas','que',[['t','Todas las que tienen saldo','También las que no tienen relación y las quitadas, como el Excel de la pestaña Aplicaciones de cada empresa.'],
     ['a','Solo donde se aplica algo','Las que se netean o se reducen; en Anticipos y Notas de crédito, solo los que se aplican.']]);
-  body.appendChild(el('p','enota','Trae Resumen, Clientes, Proveedores, Anticipos, Notas de crédito y Canceladas. Demostrativo: no cambia saldos en QUO ni en la Cartera. Sale con la marca PROFASE.'));
+  body.appendChild(el('p','enota','Trae un Diagnóstico por empresa, Trabajo por tipo, Resumen, Top 10, Clientes, Proveedores, Anticipos, Notas de crédito, Canceladas y Glosario. Simulación: no cambia saldos en QUO ni en la Cartera. Sale con la marca PROFASE.'));
   const pie=el('div','sheet-f'); pie.appendChild(boton('Cancelar','g',cierraOv2));
   pie.appendChild(boton('Generar','',()=>{ cierraOv2(); generaAplGen(); }));
   const s=sheet2('Excel de aplicaciones','Anticipos y notas de crédito que se podrían aplicar a facturas con saldo',body,pie);
@@ -5496,10 +5532,15 @@ async function exportaAplGeneral(paso,op){
   ext.can=await aplCanTrae(orden,cd=>op.lado==null||(cd.lado==='prov'?1:0)===op.lado,(k,t)=>paso('Trayendo las canceladas… '+F.int.format(k)+' de '+plural(t,'empresa','empresas')));
   paso('Armando el Excel…'); await espera();
   const wb=MK.libro(EX,'Aplicaciones · '+(una?una[1]:gr1||'general'));
+  // 3-dic-2026 (versión 6 de Fernando Barbosa): un Diagnóstico por empresa y el Trabajo por tipo primero; se llenan al final
+  const V6=apl6Hojas(wb,orden);
   hojaAplResumen(wb,facs,lineas,ext);
+  const top=wb.addWorksheet('Top 10'), cli=[null,null];
   const lados=op.lado==null?[0,1]:[op.lado];
-  lados.forEach(l=>{ const f=facs.filter(x=>ladoFac(x.r)===l); if(f.length||lados.length===1) hojaApl(wb,l===0?'Clientes':'Proveedores',f,null,corte,{gen:true,lineas}); });
-  aplHojasExtra(wb,ext,{gen:true,orden,lineas});
+  lados.forEach(l=>{ const f=facs.filter(x=>ladoFac(x.r)===l); if(f.length||lados.length===1) cli[l]=hojaApl(wb,l===0?'Clientes':'Proveedores',f,null,corte,{gen:true,lineas,ext}); });
+  const docs=aplHojasExtra(wb,ext,{gen:true,orden,lineas});
+  paso('Armando el diagnóstico…'); await espera();
+  apl6Llena({wb,gen:true,emps:orden,lineas,ext,cli,docs,V6,top,glo:wb.addWorksheet('Glosario')});
   paso('Guardando archivo…'); await espera();
   const mm=String(TODAY.getMonth()+1).padStart(2,'0');
   return descargaXlsx(wb,(mm+' Aplicaciones '+(una?una[1]:gr1||'General')).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.xlsx');
@@ -5510,7 +5551,7 @@ function hojaAplResumen(wb,facs,lineas,ext){
   const MK=window.PROFASE_MARCA, ws=wb.addWorksheet('Resumen'), nc=APLR_COLS.length, mon=[];
   APLR_COLS.forEach(([t,w],i)=>{ ws.getColumn(i+1).width=w; if(i>2&&APL_RES[i-3][2]) mon.push(i+1); });
   // 19-nov-2026: el TOTAL GENERAL también arriba de los títulos (y abajo, como siempre)
-  const ft=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones de anticipos y notas de crédito',lineas:lineas.concat(['Demostrativo: no cambia saldos en QUO ni en la Cartera.'])}), f0=ft+1;
+  const ft=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones de anticipos y notas de crédito',lineas:lineas.concat([APL_SIMULA])}), f0=ft+1;
   ws.getRow(f0).values=APLR_COLS.map(x=>x[0]); MK.cabecera(ws,f0,1,nc,{derecha:APLR_COLS.map((x,i)=>i+1).filter(i=>i>3),alto:44});   // títulos de hasta 3 renglones
   let n=ft;
   const lado=l=>l===0?'Clientes':'Proveedores';
@@ -5590,20 +5631,47 @@ function aplDocFilas(d,deDoc){
   const F2=aplF(rl.fac), qf=F2&&F2.aplicado>0.005?F2.queda:rl.fac.saldo;
   return {favor,filas:[{rl,f:rl.fac,est:null,pc:!!rl.pc,pcEst:F2&&F2.pcEst,se:0,antes:qf,queda:favor,despues:qf}]};
 }
-// las columnas de Anticipos y Notas de crédito (19-nov-2026, con su Excel de ONESTA «02»): el bloque del anticipo o nota
-// (con sus días de atraso y su saldo antes de aplicar) y, después de la columna angosta en blanco, el de la factura donde se
-// aplica (con «Se aplica» al principio y otra vez junto a lo que quedaría, la relación y su estado juntos, sus días de
-// atraso y su total antes de su saldo real). N: los nombres de cada hoja
-const APL_DN={ant:{de:'del anticipo',saldo:'Saldo del anticipo (antes de aplicar)',se:'Se aplica (anticipo)',el:'el anticipo',
-    queda:'Saldo del anticipo quedaría (demostrativo)',b1:'Datos de los anticipos con saldo a favor',b2:'Datos de la factura donde se puede aplicar el anticipo'},
-  nc:{de:'de la nota',saldo:'Saldo de la nota de crédito (antes de aplicar)',se:'Se aplica (nota de crédito)',el:'la nota',
-    queda:'Saldo de la nota quedaría (demostrativo)',b1:'Datos de las notas de crédito con saldo a favor',b2:'Datos de la factura donde se puede aplicar la nota de crédito'}};
-const APL_DCOLS=N=>['Cliente o proveedor '+N.de,'Lado','Fecha '+N.de,'Días de atraso','QUO ID '+N.de,'UUID o número interno de QUO '+N.de,
-  'Total '+N.de,N.saldo,'',N.se,'Relación de la factura · Sugerida','Estado de la relación','Cliente o proveedor de la factura','RFC',
-  'Factura','Fecha de la factura','Días de atraso','UUID de la factura','Total del documento (factura)','Saldo real (factura)',
-  'Saldo de la factura antes de aplicar '+N.el,N.se,N.queda,'Saldo de la factura quedaría'];
-const APL_DANCHO=[40,11,12,10,12,36,15,17,2,15,22,26,40,16,14,12,10,38,16,15,20,15,20,16];
-const APL_DBANDAS=N=>[[0,7,N.b1,'az'],[9,23,N.b2,'na']];
+// las columnas de Anticipos y Notas de crédito (19-nov-2026, con su Excel de ONESTA «02»; 3-dic-2026, con la versión 6)
+// 3-dic-2026 (Fernando Cadengo con el Excel «versión 6» de Fernando Barbosa; «a, sí, así es»): un renglón por anticipo o
+// nota. Si se aplica en varias facturas, van en el mismo renglón con « + » y el detalle de cuánto va a cada una en «Se aplica
+// por factura (detalle)»; al final, su «Nivel de esfuerzo» (fórmula). Antes (18-nov-2026, «1. a»): un renglón por pareja.
+const APL_SIMULA='Simulación: este reporte no modifica ningún saldo en QUO ni en la cartera; solo muestra cómo quedarían si se aplican.';
+const APL_DN={ant:{de:'del anticipo',saldo:'Saldo del anticipo (antes de aplicar)',se:'Se aplica (total del anticipo)',el:'el anticipo',
+    queda:'Saldo del anticipo quedaría',b1:'Datos de los anticipos con saldo a favor',b2:'Datos de la factura donde se puede aplicar el anticipo'},
+  nc:{de:'de la nota',saldo:'Saldo de la nota de crédito (antes de aplicar)',se:'Se aplica (total de la nota)',el:'la nota',
+    queda:'Saldo de la nota quedaría',b1:'Datos de las notas de crédito con saldo a favor',b2:'Datos de la factura donde se puede aplicar la nota de crédito'}};
+const APL_DCOLS=N=>['Cliente o proveedor '+N.de,'Lado','Fecha '+N.de,'Antigüedad (días)','QUO ID '+N.de,'UUID o número interno de QUO '+N.de,
+  'Total '+N.de,N.saldo,'',N.se,'Relación con la factura · Sugerida','Estado de la relación','Cliente o proveedor de la factura','RFC',
+  'Factura(s)','Fecha de la factura','Días de atraso de la factura','UUID de la factura','Total de la factura','Saldo real de la factura',
+  'Saldo de la factura antes de aplicar',N.se,N.queda,'Saldo de la factura quedaría','Se aplica por factura (detalle)','Nivel de esfuerzo del documento'];
+const APL_DANCHO=[40,11,12,10,12,36,15,17,2,15,22,26,40,16,22,12,10,38,16,15,17,15,20,16,45,26];
+const APL_DBANDAS=N=>[[0,7,N.b1,'az'],[9,25,N.b2,'na']];
+// los lugares (base 1, sin el grupo y la empresa) que usan las fórmulas del Diagnóstico, Trabajo por tipo y Top 10
+const APL_DI={nom:1,lado:2,dias:4,saldo:8,rel:11,est:12,se:22,queda:23,nivel:26};
+const APL_NIVELES=[['Listo para aplicar','Ya está identificada la factura; solo falta registrar la aplicación. Lo que queda es saldo de los que se usan en parte.'],
+  ['Por confirmar','Hay una factura probable; se valida con ustedes antes de aplicar.'],
+  ['Con relación, pero no se puede aplicar','La factura ya tiene otra aplicación o la relación fue rechazada; hay que revisar caso por caso.'],
+  ['Requiere investigación','No se encontró factura; se revisan pagos, estados de cuenta y se consulta al cliente o proveedor.']];
+// el renglón de un anticipo o nota: sus renglones de antes (uno por factura) en uno solo
+function aplDocFilaUna(d,R){
+  const xs=R.filas, vs=xs.map(x=>aplDocFila(d,R.favor,x)), v0=vs[0], uno=vs.length===1;
+  const jn=i=>uno?v0[i]:vs.map(v=>v[i]).join(' + ');
+  const und=i=>[...new Set(vs.map(v=>v[i]).filter(Boolean))].join(' + ');
+  const mx=i=>uno?v0[i]:vs.map(v=>typeof v[i]==='number'?F.mxn2.format(v[i]):'').join(' + ');
+  const se=cent(xs.reduce((s2,x)=>s2+(x.se||0),0));
+  const out=v0.slice(0,9).concat([se,jn(10),jn(11),und(12),und(13),jn(14),
+    uno?v0[15]:xs.map(x=>x.f&&x.f.fecha?fmtD(x.f.fecha):'sin fecha').join(' + '),jn(16),jn(17),mx(18),mx(19),mx(20),
+    se,cent(R.favor-se),mx(23),xs.filter(x=>x.f).map(x=>folioDe(x.f)+': '+F.mxn2.format(x.se||0)).join(' · ')]);
+  out.push(out[10]==='Sin relación'?'Requiere investigación':se>0.005?'Listo para aplicar'
+    :/Por confirmar/.test(String(out[11]))?'Por confirmar':'Con relación, pero no se puede aplicar');
+  return out;
+}
+// la fórmula del «Nivel de esfuerzo» (la de Fernando Barbosa), en el renglón n con sx columnas antes
+function aplNivelF(n,sx,res){
+  const L=k=>colL(APL_DI[k]-1+sx)+n;
+  return {formula:'IF('+L('rel')+'="Sin relación","Requiere investigación",IF('+L('se')+'>0,"Listo para aplicar",IF(ISNUMBER(SEARCH("Por confirmar",'
+    +L('est')+')),"Por confirmar","Con relación, pero no se puede aplicar")))',result:res};
+}
 function aplDocFila(d,favor,x){
   const cp=D.cp[d.cp]||['',''], f=x.f||null, cf=f?(D.cp[f.cp]||['','']):['',''], t=x.rl?relTipo(x.rl):null;
   const est=x.sin?'—':x.se>0.005?(x.est==='cancela'?'Se netea':'Se reduce'):x.pc?aplPcTxt(x.pcEst)
@@ -5723,7 +5791,7 @@ function hojaAplLista(wb,nombre,o){
   const cols=(gen?['Grupo','Empresa']:[]).concat(o.cols), nc=cols.length;
   (gen?[22,40]:[]).concat(o.anchos).forEach((w,i)=>ws.getColumn(i+1).width=w);
   const mon=o.mon.map(i=>i+sx), fe=o.fechas.map(i=>i+sx), su=o.suma.map(i=>i+sx);
-  const fb=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones · '+nombre,lineas:o.lineas.concat(['Demostrativo: no cambia saldos en QUO ni en la Cartera.'])});
+  const fb=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones · '+nombre,lineas:o.lineas.concat([APL_SIMULA])});
   // con franjas (Anticipos y Notas de crédito, 19-nov-2026): las franjas en su renglón y los encabezados en el siguiente
   if(o.bandas) aplBandas(ws,fb,o.bandas,sx);
   // con o.arriba (Anticipos y Notas de crédito, 19-nov-2026): el renglón de totales entre la franja y los títulos
@@ -5744,6 +5812,7 @@ function hojaAplLista(wb,nombre,o){
     if(gen){ const e=D.cli[g.ci]; ws.getRow(n).getCell(1).value=(e[3]||'Sin grupo')+' · '+e[1]+' · '+e[2]; pinta(n,'emp'); n++; }
     const a=n;
     g.filas.forEach(v=>{ const e=D.cli[g.ci], r=ws.getRow(n); r.values=(gen?[e[3]||'Sin grupo',e[1]]:[]).concat(v);
+      if(o.trasFila) o.trasFila(r,n,sx,v);
       fe.forEach(i=>{ const x=r.getCell(i); if(x.value instanceof Date) x.numFmt='dd/mm/yyyy'; });
       mon.forEach(i=>{ const x=r.getCell(i); if(typeof x.value==='number') x.numFmt=RCX_MON; }); n++; });
     if(n>a) MK.cuerpo(ws,a,n-1,1,nc);
@@ -5761,10 +5830,13 @@ function hojaAplLista(wb,nombre,o){
   ws.views=[{state:'frozen',ySplit:f0}];
   MK.impresion(ws,{repetir:f0});
   if(o.bandas||o.arriba) ws.pageSetup.printTitlesRow=fb+':'+f0;   // la franja, los totales y los títulos en cada hoja impresa
+  // 3-dic-2026 (versión 6 de Fernando Barbosa): los UUID y lo técnico, agrupados (se abren con el «+»; no salen en el PDF)
+  (o.ocultas||[]).forEach(i=>{ const c=ws.getColumn(i+sx); c.outlineLevel=1; c.hidden=true; });
+  return {ws,a:f0+1,b:Math.max(f0+1,n-1),sx};
 }
 // las tres hojas nuevas, en el orden de las empresas del Excel (o: {gen, lineas, orden: [empresas]})
 function aplHojasExtra(wb,ext,o){
-  const porCi=new Map(); ext.docs.forEach(d=>{ let a=porCi.get(d.cli); if(!a) porCi.set(d.cli,a=[]); a.push(d); });
+  const out={}, porCi=new Map(); ext.docs.forEach(d=>{ let a=porCi.get(d.cli); if(!a) porCi.set(d.cli,a=[]); a.push(d); });
   const cpNom=d=>String((D.cp[d.cp]||[])[1]||'');
   [[false,'Anticipos',APL_DN.ant,['anticipo','anticipos'],'Ningún anticipo con saldo a favor con los filtros.'],
    [true,'Notas de crédito',APL_DN.nc,['nota de crédito','notas de crédito'],'Ninguna nota de crédito con saldo a favor con los filtros.']]
@@ -5774,28 +5846,324 @@ function aplHojasExtra(wb,ext,o){
         const ds=(porCi.get(ci)||[]).filter(d=>esNota(d)===nota).sort((a,b)=>ladoDoc(a)-ladoDoc(b)||cpNom(a).localeCompare(cpNom(b),'es')
           ||String(a.fecha||'').localeCompare(String(b.fecha||''))||String(a.uuid||'').localeCompare(String(b.uuid||'')));
         if(!ds.length) return;
-        const filas=[]; ds.forEach(d=>{ const R=aplDocFilas(d,ext.deDoc); R.filas.forEach(x=>filas.push(aplDocFila(d,R.favor,x))); });
-        nd+=ds.length; nr+=filas.length; grupos.push({ci,filas,nd:ds.length});
+        const filas=ds.map(d=>aplDocFilaUna(d,aplDocFilas(d,ext.deDoc)));
+        nd+=ds.length; grupos.push({ci,filas,nd:ds.length});
       });
-      hojaAplLista(wb,nombre,{gen:o.gen,lineas:o.lineas,cols:APL_DCOLS(N),anchos:APL_DANCHO,arriba:true,mon:[7,8,10,19,20,21,22,23,24],fechas:[3,16],
-        // los totales (19-nov-2026, Fernando Cadengo: «Columnas anticipo I,J,L,U,V,W,X,Y,Z» y «notas de credito» las mismas,
-        // en el Excel general; en el de una empresa, dos columnas antes): todas las de dinero. Suman renglón por renglón: el
-        // total y el saldo de un anticipo o nota que se aplica en varias facturas cuentan una vez en cada renglón
-        suma:[7,8,10,19,20,21,22,23,24],bandas:APL_DBANDAS(N),sep:9,der:[4,17],
-        grupos,vacio,cuenta:g=>plural(g.nd,pl[0],pl[1])+' · '+plural(g.filas.length,'renglón','renglones'),
-        total:plural(nd,pl[0],pl[1])+' · '+plural(nr,'renglón','renglones')});
+      out[nombre]=hojaAplLista(wb,nombre,{gen:o.gen,lineas:o.lineas,cols:APL_DCOLS(N),anchos:APL_DANCHO,arriba:true,mon:[7,8,10,19,20,21,22,23,24],fechas:[3,16],
+        // los totales (3-dic-2026, como la versión 6 de Fernando Barbosa: I, J, L, X y Y en el Excel general; en el de una
+        // empresa, dos columnas antes): un renglón por documento, así cada anticipo o nota cuenta una sola vez
+        suma:[7,8,10,22,23],bandas:APL_DBANDAS(N),sep:9,der:[4,17],ocultas:[6,18,26],
+        trasFila:(r,n,sx,v)=>{ r.getCell(APL_DI.nivel+sx).value=aplNivelF(n,sx,v[APL_DI.nivel-1]); },
+        grupos,vacio,cuenta:g=>plural(g.nd,pl[0],pl[1]),total:plural(nd,pl[0],pl[1])});
     });
   const grupos=[]; let nc=0;
   if(ext.can) o.orden.forEach(ci=>{ const it=ext.can.get(ci); if(it===undefined) return;
     if(it===null){ grupos.push({ci,filas:[],nota:'No se pudieron traer sus canceladas. Qué hacer: vuelve a bajar el Excel en unos minutos.'}); return; }
     if(!it.length) return;
     const filas=it.slice().sort((a,b)=>a.lado-b.lado).map(aplCanFila); nc+=filas.length; grupos.push({ci,filas}); });
-  hojaAplLista(wb,'Canceladas',{gen:o.gen,cols:APL_CCOLS,anchos:APL_CANCHO,mon:[9,10,19],fechas:[6],suma:[9,10],grupos,
+  out.Canceladas=hojaAplLista(wb,'Canceladas',{gen:o.gen,cols:APL_CCOLS,anchos:APL_CANCHO,mon:[9,10,19],fechas:[6],suma:[9,10],grupos,
     lineas:o.lineas.concat(['Lo cancelado (en el SAT o en QUO) que sigue en el Tablero QUO o en su cartera: lo de la pestaña «Canceladas», con lo de sus aplicaciones.',
       '«Qué tiene en QUO»: sus cobros y pagos en los bancos de QUO (o por qué ya no tiene saldo). «Aplicación en la Cartera del CRM»: lo que se decidió en la pestaña Aplicaciones o lo que relaciona su XML, no lo que se hizo en QUO.',
       'Qué hacer en QUO con todas: quitarlas del Tablero QUO. Lo de meses ya declarados se revisa con el gerente antes, por si pide complementaria.']),
     vacio:ext.can?'Ninguna cancelada sigue en el Tablero QUO.':'No se pudo saber qué está cancelado. Qué hacer: vuelve a bajar el Excel en unos minutos.',
     cuenta:g=>plural(g.filas.length,'cancelada','canceladas'),total:plural(nc,'cancelada','canceladas')});
+  return out;
+}
+/* ── Excel de aplicaciones «versión 6» (3-dic-2026, Fernando Cadengo con el Excel de Fernando Barbosa; Barbosa contestó en la
+   pregunta excel-aplicaciones-barbosa: un Diagnóstico por empresa y las celdas amarillas vacías; Fernando: Trabajo por tipo y
+   Top 10 en una sola pestaña con todas las empresas, «a, sí, así es»). Van en los dos Excel (el general y el de la pestaña
+   Aplicaciones de cada empresa), en este orden: Diagnóstico (uno por empresa), Trabajo por tipo, Resumen, Top 10, Clientes,
+   Proveedores, Anticipos, Notas de crédito, Canceladas y Glosario. Sus cifras son fórmulas de Excel sobre las pestañas de
+   detalle (SUMIFS, COUNTIFS y MAXIFS), con su resultado ya puesto (el PDF lo usa) y que se recalculan al abrir; cada tabla
+   trae su «✓ Cuadra» contra las cifras del Resumen. Simulación, como todo lo de Aplicaciones: no cambia saldos. ── */
+const APL6_FILL={'Listo para aplicar':'FFE2F0D9','Por confirmar':'FFFFF2CC','Con relación, pero no se puede aplicar':'FFFCE4D6','Requiere investigación':'FFF8D7DA'};
+const apl6V=x=>x&&typeof x==='object'&&!(x instanceof Date)&&'result' in x?x.result:x;
+const apl6Txt=x=>String(x==null?'':x).replace(/"/g,'""');
+const apl6Crit=x=>apl6Txt(x).replace(/[~*?]/g,'~$&');   // en SUMIFS, * ? y ~ son comodines
+const apl6Pes=x=>'$'+Math.round(x||0).toLocaleString('en-US');
+const apl6Pct=x=>Math.round((x||0)*100)+'%';
+// una hoja de detalle ya armada: {ws, a, b} (sus renglones) → sus fórmulas y lo que darían en Excel. c: [[columna, op, valor]]
+// con op '=', '<>' (no vacía), '>=', '<=' o '' (vacía); el valor de '=' es texto (o {ref, v}: una celda y lo que trae)
+function apl6Q(h){
+  const rg=k=>"'"+h.ws.name.replace(/'/g,"''")+"'!$"+colL(k-1)+'$'+h.a+':$'+colL(k-1)+'$'+h.b;
+  const cr=([k,op,v])=>rg(k)+','+(op==='='?(v&&v.ref?v.ref:'"'+apl6Crit(v)+'"'):op==='<>'?'"<>"':op===''?'""':'"'+op+v+'"');
+  // lo que dice cada celda, leído una sola vez por columna; y, en el Excel general, los renglones de cada empresa (columna B)
+  const C=h.__c||(h.__c={}), col=k=>C[k]||(C[k]=Array.from({length:h.b-h.a+1},(_,i)=>apl6V(h.ws.getCell(h.a+i,k).value)));
+  const up=x=>String(x==null?'':x).toUpperCase();
+  const emp=()=>{ if(!h.__e){ h.__e=new Map(); col(2).forEach((x,i)=>{ const k=up(x); let a=h.__e.get(k); if(!a) h.__e.set(k,a=[]); a.push(i); }); } return h.__e; };
+  const pasa=(i,c)=>c.every(([k,op,v])=>{ const x=col(k)[i];
+    if(op==='=') return up(x)===up(v&&v.ref?v.v:v);
+    if(op==='<>') return x!=null&&x!=='';
+    if(op==='') return x==null||x==='';
+    return typeof x==='number'&&(op==='>='?x>=v:x<=v); });
+  const filas=c=>{ const e=h.sx===2&&c.find(([k,op])=>k===2&&op==='=');
+    const base=e?(emp().get(up(e[2]&&e[2].ref?e[2].v:e[2]))||[]):null;
+    if(base) return base.filter(i=>pasa(i,c));
+    const o=[]; for(let i=0;i<=h.b-h.a;i++) if(pasa(i,c)) o.push(i); return o; };
+  const num=(i,k)=>{ const x=col(k)[i]; return typeof x==='number'?x:0; };
+  return {
+    sum:(k,c)=>({f:'SUMIFS('+rg(k)+','+c.map(cr).join(',')+')',r:cent(filas(c).reduce((s,i)=>s+num(i,k),0))}),
+    cnt:c=>({f:'COUNTIFS('+c.map(cr).join(',')+')',r:filas(c).length}),
+    max:(k,c)=>({f:'_xlfn.MAXIFS('+rg(k)+','+c.map(cr).join(',')+')',r:filas(c).reduce((m,i)=>Math.max(m,num(i,k)),0)})};
+}
+// suma de varias partes {f, r}
+const apl6Mas=xs=>xs.length?{f:xs.map(x=>x.f).join('+'),r:cent(xs.reduce((s,x)=>s+x.r,0))}:{f:'0',r:0};
+const apl6F=(x,res)=>({formula:x.f!=null?x.f:x,result:res!=null?res:x.r});
+// las pestañas nuevas, vacías, en su lugar (se llenan al final con apl6Llena); emps: las empresas del Excel, en su orden
+function apl6Hojas(wb,emps){
+  const usados=new Set(['Resumen','Top 10','Clientes','Proveedores','Anticipos','Notas de crédito','Canceladas','Glosario','Trabajo por tipo']);
+  const diag=emps.map(ci=>{
+    let nom=emps.length===1?'Diagnóstico':('Diagnóstico · '+String(D.cli[ci][1]||'')).replace(/[\[\]:*?\/\\]+/g,' ').replace(/\s+/g,' ').trim().slice(0,31).trim();
+    for(let k=2;usados.has(nom.toUpperCase());k++) nom=nom.slice(0,31-String(k).length-1)+' '+k;
+    usados.add(nom.toUpperCase()); return {ci,ws:wb.addWorksheet(nom)}; });
+  return {diag,trab:wb.addWorksheet('Trabajo por tipo')};
+}
+// estilos de las pestañas nuevas (las de Fernando Barbosa)
+function apl6Est(ws){
+  const MK=window.PROFASE_MARCA, sm=MK.sinMarca&&MK.sinMarca(), az=sm?'FF000000':MK.colores.azul;
+  const fo=(sz,b,c,o)=>Object.assign({name:MK.fuente,size:sz,bold:!!b,color:{argb:c||'FF132036'}},o||{});
+  return {MK,az,
+    franja:(r,t,hasta)=>{ ws.mergeCells(r,1,r,hasta||8); const x=ws.getCell(r,1); x.value=t; x.font=fo(11,true,sm?'FF000000':'FFFFFFFF');
+      x.fill={type:'pattern',pattern:'solid',fgColor:{argb:sm?'FFD9D9D9':MK.colores.azul}}; x.alignment={vertical:'middle',indent:1}; ws.getRow(r).height=22; },
+    texto:(r,t,o)=>{ o=o||{}; ws.mergeCells(r,1,r,o.hasta||8); const x=ws.getCell(r,1); x.value=t;
+      x.font=fo(o.sz||10,o.b,o.c||(o.gris?'FF5A6577':null),o.i?{italic:true}:null); x.alignment={wrapText:true,vertical:'top'}; if(o.alto) ws.getRow(r).height=o.alto; },
+    fo};
+}
+// lo de unos anticipos o notas como lo traen sus renglones (cada cifra redondeada como en su renglón, para cuadrar al centavo)
+function apl6St(docs,deDoc){
+  const o={n:0,favor:0,apl:0,queda:0};
+  docs.forEach(d=>{ const R=aplDocFilas(d,deDoc), se=cent(R.filas.reduce((a,x)=>a+(x.se||0),0));
+    o.n++; o.favor+=cent(R.favor); o.apl+=se; o.queda+=cent(R.favor-se); });
+  ['favor','apl','queda'].forEach(k=>o[k]=cent(o[k])); return o;
+}
+// el «✓ Cuadra»: si ok, en verde; si no, en rojo (fórmula de Excel con su resultado)
+function apl6Chk(ws,E,r,cond,ok,si,no){
+  ws.mergeCells(r,1,r,8); const x=ws.getCell(r,1);
+  x.value=apl6F('IF('+cond+',"'+apl6Txt(si)+'","'+apl6Txt(no)+'")',ok?si:no);
+  x.font=E.fo(9,false,ok?'FF2E7D32':'FFC0392B',{italic:true});
+}
+// la tabla de trabajo por nivel de esfuerzo: hs [{h: hoja de documentos, c: sus condiciones}], r (su renglón), st (lo que
+// deben dar: n, favor, apl, queda) y etq (de qué es, para el «✓ Cuadra»). Regresa el renglón siguiente y el del total.
+function apl6Tabla(ws,E,r,hs,st,etq){
+  const {MK}=E;
+  ws.getRow(r).values=['Nivel de esfuerzo','','Documentos','Saldo a favor','Se puede aplicar','Quedaría','Qué implica',''];
+  MK.cabecera(ws,r,1,8,{derecha:[3,4,5,6],alto:28}); ws.mergeCells(r,1,r,2); ws.mergeCells(r,7,r,8); r++;
+  const a=r, t={C:0,D:0,E:0,F:0};
+  APL_NIVELES.forEach(([nv,que])=>{
+    const ref={ref:'$A'+r,v:nv}, cc=x=>x.c.concat([[APL_DI.nivel+x.h.sx,'=',ref]]);
+    const n=apl6Mas(hs.map(x=>apl6Q(x.h).cnt(cc(x)))), fav=apl6Mas(hs.map(x=>apl6Q(x.h).sum(APL_DI.saldo+x.h.sx,cc(x)))),
+      se=apl6Mas(hs.map(x=>apl6Q(x.h).sum(APL_DI.se+x.h.sx,cc(x)))), q=cent(fav.r-se.r);
+    t.C+=n.r; t.D+=fav.r; t.E+=se.r; t.F+=q;
+    ws.getRow(r).values=[nv,'',apl6F(n),apl6F(fav),apl6F(se),apl6F('D'+r+'-E'+r,q),que,''];
+    ws.mergeCells(r,1,r,2); ws.mergeCells(r,7,r,8); ws.getRow(r).height=44; r++; });
+  ['D','E','F'].forEach(k=>t[k]=cent(t[k]));
+  ws.getRow(r).values=['Total',''].concat(['C','D','E','F'].map(L=>apl6F('SUM('+L+a+':'+L+(r-1)+')',t[L]))).concat(['','']);
+  ws.mergeCells(r,1,r,2); ws.mergeCells(r,7,r,8);
+  MK.cuerpo(ws,a,r,1,8);
+  for(let f=a;f<=r;f++){ ['D','E','F'].forEach(L=>ws.getCell(L+f).numFmt=RCX_MON); [1,7].forEach(k=>ws.getCell(f,k).alignment={wrapText:true,vertical:'middle'});
+    [3,4,5,6].forEach(k=>ws.getCell(f,k).alignment={vertical:'middle'});
+    if(f<r){ ws.getCell(f,1).fill={type:'pattern',pattern:'solid',fgColor:{argb:APL6_FILL[ws.getCell(f,1).value]||'FFFFFFFF'}}; ws.getCell(f,1).font=E.fo(10,true); ws.getCell(f,7).font=E.fo(9); } }
+  for(let k=1;k<=8;k++) ws.getCell(r,k).font=E.fo(10,true,E.az);
+  const ok=t.C===st.n&&Math.abs(t.D-st.favor)<0.005&&Math.abs(t.E-st.apl)<0.005&&Math.abs(t.F-st.queda)<0.005, tr=r;
+  apl6Chk(ws,E,r+1,'AND(C'+tr+'='+st.n+',ROUND(D'+tr+'-'+st.favor+',2)=0,ROUND(E'+tr+'-'+st.apl+',2)=0,ROUND(F'+tr+'-'+st.queda+',2)=0)',ok,
+    '✓ Cuadra con el Resumen ('+etq+').','Revisar: no cuadra con el Resumen ('+etq+').');
+  return {r:r+3,tot:tr,t};
+}
+// ctx: {gen, emps, lineas (alcance, filtros y corte), ext, facs, cli: [hoja de Clientes, de Proveedores] (o null), docs: lo
+// que regresa aplHojasExtra, V6: lo de apl6Hojas, top y glo: sus hojas}
+function apl6Llena(ctx){
+  const {ext,docs,V6}=ctx, gen=!!ctx.gen, MK=window.PROFASE_MARCA, AN=docs['Anticipos'], NC=docs['Notas de crédito'], CA=docs['Canceladas'];
+  const ladosDoc=[0,1].filter(l=>ctx.cli[l]||ext.docs.some(d=>ladoDoc(d)===l));
+  const LT=l=>l===0?'Cliente':'Proveedor', corte='Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora;
+  const empC=(h,ci)=>gen?[[2,'=',D.cli[ci][1]]]:[];   // la empresa (columna B del Excel general)
+  const dc=(h,l,ci)=>[[APL_DI.lado+h.sx,'=',LT(l)]].concat(ci==null?[]:empC(h,ci));
+  const docsDe=(l,nota,ci)=>ext.docs.filter(d=>ladoDoc(d)===l&&(nota==null||esNota(d)===nota)&&(ci==null||d.cli===ci));
+  const anchos=ws=>[22,16,14,18,18,18,26,32].forEach((w,i)=>ws.getColumn(i+1).width=w);
+  // ── Diagnóstico, uno por empresa
+  V6.diag.forEach(({ci,ws})=>{
+    const e=D.cli[ci], E=apl6Est(ws); anchos(ws);
+    let r=MK.encabezado(ctx.wb,ws,8,{titulo:'Diagnóstico de anticipos y notas de crédito sin aplicar',lineas:[e[1]+' · '+e[2],corte,APL_SIMULA]});
+    E.franja(r,'Lo que encontramos'); r++;
+    // las cuatro tarjetas
+    const tarj=(k,tit,val,sub)=>{ const c1=1+2*k; ws.mergeCells(r,c1,r,c1+1); ws.mergeCells(r+1,c1,r+1,c1+1); ws.mergeCells(r+2,c1,r+2,c1+1);
+      const a=ws.getCell(r,c1), b=ws.getCell(r+1,c1), c=ws.getCell(r+2,c1), fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF3F6FB'}};
+      a.value=tit; a.font=E.fo(9,true,'FF5A6577'); b.value=val; b.font=E.fo(20,true,E.az); b.numFmt='"$"#,##0'; c.value=sub; c.font=E.fo(8.5,false,'FF5A6577');
+      [a,b,c].forEach(x=>{ x.fill=fill; x.alignment={wrapText:true,vertical:'middle'}; }); };
+    const lado=l=>{ const h=ctx.cli[l]; if(!h) return null; const q=apl6Q(h), c=[[2+h.sx,'<>']].concat(empC(h,ci));   // con RFC: renglón de factura
+      return {cub:q.sum(h.ci('se1'),c),car:q.sum(h.ci('saldo'),c)}; };
+    [0,1].forEach(l=>{ const x=lado(l), que=l===0?'su cartera':'sus cuentas por pagar', cub=l===0?'cubierta':'cubierto';
+      tarj(l,l===0?'Cuentas por cobrar ya cubiertas':'Cuentas por pagar ya cubiertas',x?apl6F(x.cub):0,
+        x?apl6F('IF('+x.car.f+'=0,"Sin '+(l===0?'cuentas por cobrar':'cuentas por pagar')+' con saldo en este Excel",TEXT('+x.cub.f+'/'+x.car.f+',"0%")&" de '+que+' de "&TEXT('+x.car.f+',"$#,##0")&" ya está '+cub+' por anticipos o notas de crédito")',
+          x.car.r?apl6Pct(x.cub.r/x.car.r)+' de '+que+' de '+apl6Pes(x.car.r)+' ya está '+cub+' por anticipos o notas de crédito':'Sin '+(l===0?'cuentas por cobrar':'cuentas por pagar')+' con saldo en este Excel')
+          :'No van '+(l===0?'clientes':'proveedores')+' en este Excel'); });
+    const hd=[AN,NC].map(h=>({h,c:[[APL_DI.lado+h.sx,'<>']].concat(empC(h,ci))}));
+    const fav=apl6Mas(hd.map(x=>apl6Q(x.h).sum(APL_DI.saldo+x.h.sx,x.c))), nfav=apl6Mas(hd.map(x=>apl6Q(x.h).cnt(x.c)));
+    tarj(2,'Saldo a favor sin aplicar',apl6F(fav),apl6F('('+nfav.f+')&" anticipos y notas de crédito con saldo pendiente de aplicar"',nfav.r+' anticipos y notas de crédito con saldo pendiente de aplicar'));
+    const cc=[[2+CA.sx,'<>']].concat(empC(CA,ci)), qc=apl6Q(CA), cs=qc.sum(10+CA.sx,cc), cn=qc.cnt(cc);
+    tarj(3,'Facturas canceladas aún en cartera',apl6F(cs),apl6F(cn.f+'&" CFDI cancelados en el SAT o en QUO que siguen registrados"',cn.r+' CFDI cancelados en el SAT o en QUO que siguen registrados'));
+    ws.getRow(r).height=18; ws.getRow(r+1).height=34; ws.getRow(r+2).height=40; r+=4;
+    // los anticipos de más de un año
+    { const q=apl6Q(AN), c=[[APL_DI.lado+AN.sx,'<>']].concat(empC(AN,ci)), t=q.sum(APL_DI.saldo+AN.sx,c), v=q.sum(APL_DI.saldo+AN.sx,c.concat([[APL_DI.dias+AN.sx,'>=',366]]));
+      const fin=') tiene más de un año sin aplicarse. Entre más tiempo pasa, más difícil es identificarlo.';
+      E.texto(r,apl6F('IF('+t.f+'=0,"No hay anticipos con saldo a favor.","El "&TEXT('+v.f+'/'+t.f+',"0%")&" del saldo en anticipos ("&TEXT('+v.f+',"$#,##0")&"'+fin+'")',
+        t.r?'El '+apl6Pct(v.r/t.r)+' del saldo en anticipos ('+apl6Pes(v.r)+fin:'No hay anticipos con saldo a favor.'),{alto:30,b:true}); r+=2; }
+    E.franja(r,'¿Por qué importa?'); r++;
+    ['Estados financieros inflados: la cartera y las cuentas por pagar muestran saldos que en realidad ya se cobraron o se pagaron.',
+     'Riesgo de cobrarle a un cliente lo que ya pagó, o de pagarle dos veces a un proveedor.',
+     'Diferencias entre la contabilidad, los CFDI y lo que ve el SAT, que pueden convertirse en contingencias fiscales.',
+     'Facturas canceladas que siguen apareciendo como pendientes de cobro o de pago.',
+     'Decisiones de cobranza y de flujo de efectivo tomadas con cifras que no son las reales.'].forEach(t=>{ E.texto(r,'•  '+t,{alto:18}); r++; });
+    r++;
+    const tot=[];
+    ladosDoc.forEach(l=>{
+      E.franja(r,'Trabajo necesario para depurarlo · '+(l===0?'Clientes':'Proveedores')); r++;
+      const t=apl6Tabla(ws,E,r,[AN,NC].map(h=>({h,c:dc(h,l,ci)})),apl6St(docsDe(l,null,ci),ext.deDoc),(l===0?'clientes':'proveedores')+' de '+e[1]);
+      r=t.r; tot.push(t); });
+    if(tot.length===2){ const s=L=>tot.map(x=>L+x.tot).join('+'), v=L=>tot.reduce((a,x)=>a+x.t[L],0);
+      E.texto(r,apl6F('"Entre los dos: "&TEXT('+s('C')+',"#,##0")&" documentos, "&TEXT('+s('D')+',"$#,##0")&" de saldo a favor, "&TEXT('+s('E')+',"$#,##0")&" se puede aplicar y quedarían "&TEXT('+s('F')+',"$#,##0")&"."',
+        'Entre los dos: '+Math.round(v('C')).toLocaleString('en-US')+' documentos, '+apl6Pes(v('D'))+' de saldo a favor, '+apl6Pes(v('E'))+' se puede aplicar y quedarían '+apl6Pes(v('F'))+'.'),{b:true}); r++; }
+    E.texto(r,'El detalle por anticipos y por notas de crédito está en la pestaña «Trabajo por tipo».',{gris:true,i:true}); r+=2;
+    // la antigüedad del saldo a favor
+    E.franja(r,'Antigüedad del saldo a favor (anticipos y notas de crédito)'); r++;
+    ws.getRow(r).values=['Antigüedad','','Documentos','Saldo a favor','% del saldo']; MK.cabecera(ws,r,1,5,{derecha:[3,4,5],alto:28}); ws.mergeCells(r,1,r,2); r++;
+    const a0=r, rangos=[['0 a 90 días',0,90],['91 a 180 días',91,180],['181 a 365 días',181,365],['Más de 1 año',366,null]];
+    const sinF=apl6Mas(hd.map(x=>apl6Q(x.h).cnt(x.c.concat([[APL_DI.dias+x.h.sx,'']]))));
+    if(sinF.r) rangos.push(['Sin fecha',null,null]);
+    rangos.forEach(([t,de,a])=>{ const c=x=>x.c.concat(t==='Sin fecha'?[[APL_DI.dias+x.h.sx,'']]:[[APL_DI.dias+x.h.sx,'>=',de]].concat(a==null?[]:[[APL_DI.dias+x.h.sx,'<=',a]]));
+      const n=apl6Mas(hd.map(x=>apl6Q(x.h).cnt(c(x)))), s=apl6Mas(hd.map(x=>apl6Q(x.h).sum(APL_DI.saldo+x.h.sx,c(x))));
+      ws.getRow(r).values=[t,'',apl6F(n),apl6F(s),null]; ws.mergeCells(r,1,r,2); r++; });
+    const tr=r, sum=L=>cent([...Array(tr-a0).keys()].reduce((s,i)=>s+(+apl6V(ws.getCell(L+(a0+i)).value)||0),0)), T=sum('D');
+    ws.getRow(tr).values=['Total','',apl6F('SUM(C'+a0+':C'+(tr-1)+')',sum('C')),apl6F('SUM(D'+a0+':D'+(tr-1)+')',T),null]; ws.mergeCells(tr,1,tr,2);
+    for(let f=a0;f<=tr;f++){ const d=+apl6V(ws.getCell('D'+f).value)||0;
+      ws.getCell('E'+f).value=apl6F('IF($D$'+tr+'=0,0,D'+f+'/$D$'+tr+')',T?d/T:0); ws.getCell('E'+f).numFmt='0%'; ws.getCell('D'+f).numFmt=RCX_MON; }
+    MK.cuerpo(ws,a0,tr,1,5); for(let k=1;k<=5;k++) ws.getCell(tr,k).font=E.fo(10,true,E.az);
+    { const fv=apl6St(docsDe(0,null,ci).concat(docsDe(1,null,ci)),ext.deDoc).favor;
+      apl6Chk(ws,E,tr+1,'ROUND(D'+tr+'-'+fv+',2)=0',Math.abs(T-fv)<0.005,'✓ Cuadra con el saldo a favor del Resumen.','Revisar: no cuadra con el saldo a favor del Resumen.'); r=tr+3; }
+    E.franja(r,'Nuestra propuesta'); r++;
+    ['1.  Aplicar lo que ya está identificado y dejar la cartera y las cuentas por pagar con su saldo real.',
+     '2.  Revisar con ustedes las sugerencias por confirmar y aplicar las que se acepten.',
+     '3.  Investigar los anticipos y notas sin relación hasta ubicar la factura que les corresponde.',
+     '4.  Depurar las facturas canceladas que siguen registradas en QUO.',
+     '5.  Entregar la conciliación final y un procedimiento mensual para que no se vuelva a acumular.'].forEach(t=>{ E.texto(r,t,{alto:18}); r++; });
+    r++;
+    // Honorarios y tiempo: celdas amarillas vacías, para llenarlas a mano antes de mandarlo al cliente (Barbosa: «amarillas»)
+    ['Honorarios propuestos','Tiempo estimado'].forEach((t,i)=>{ ws.mergeCells(r,1,r,2); ws.mergeCells(r,3,r,4);
+      const a=ws.getCell(r,1), b=ws.getCell(r,3); a.value=t; a.font=E.fo(10,true); a.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFE6ECF6'}};
+      b.value=null; b.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}}; [a,b].forEach(x=>{ x.border=MK.borde(); x.alignment={vertical:'middle',wrapText:true}; });
+      ws.getCell(r,4).border=MK.borde();
+      if(!i){ const x=ws.getCell(r,5); x.value='← Celdas amarillas: completar antes de enviar al cliente.'; x.font=E.fo(9,false,'FF5A6577',{italic:true}); }
+      ws.getRow(r).height=22; r++; });
+    r++;
+    E.texto(r,'Cifras calculadas con fórmulas a partir de las pestañas de detalle. Los términos se explican en la pestaña «Glosario».',{gris:true,i:true,sz:9});
+    MK.impresion(ws,{vertical:true});
+  });
+  // ── Trabajo por tipo: una sola pestaña con todas las empresas (Fernando Cadengo: «a»)
+  { const ws=V6.trab, E=apl6Est(ws); anchos(ws);
+    let r=MK.encabezado(ctx.wb,ws,8,{titulo:'Trabajo necesario por tipo de documento',lineas:[ctx.lineas[0],corte,
+      'La tabla del Diagnóstico separada en anticipos y notas de crédito, de clientes y de proveedores'+(ctx.emps.length>1?', con todas las empresas del Excel':'')+'.',APL_SIMULA]});
+    ladosDoc.forEach(l=>{
+      E.franja(r,l===0?'Clientes':'Proveedores'); r++;
+      [false,true].forEach(nota=>{ const h=nota?NC:AN, nom=APL_DGR.find(g=>g[0]===l&&g[1]===nota)[2];
+        E.texto(r,nom,{b:true,c:E.az}); r++;
+        const t=apl6Tabla(ws,E,r,[{h,c:dc(h,l)}],apl6St(docsDe(l,nota),ext.deDoc),'renglón «'+nom+'»');
+        r=t.r; });
+      const nom='Total '+(l===0?'clientes':'proveedores')+' (anticipos + notas de crédito)';
+      E.texto(r,nom,{b:true,c:E.az}); r++;
+      const t=apl6Tabla(ws,E,r,[AN,NC].map(h=>({h,c:dc(h,l)})),apl6St(docsDe(l,null),ext.deDoc),'total de '+(l===0?'clientes':'proveedores'));
+      r=t.r; });
+    MK.impresion(ws,{vertical:true}); }
+  // ── Top 10: con quién está el saldo a favor (una sola pestaña, con la empresa)
+  { const ws=ctx.top, E=apl6Est(ws);
+    [5,34,46,12,17,17,17,14].forEach((w,i)=>ws.getColumn(i+1).width=w);
+    let r=MK.encabezado(ctx.wb,ws,8,{titulo:'Top 10 · ¿Con quién está el saldo a favor sin aplicar?',lineas:[ctx.lineas[0],
+      'Anticipos y notas de crédito con saldo, agrupados por cliente o proveedor'+(gen?' y empresa':'')+'. Orden según el corte; los montos se calculan con fórmulas desde las pestañas de detalle.',corte]});
+    ladosDoc.forEach(l=>{
+      E.franja(r,l===0?'Clientes (anticipos recibidos y notas de crédito emitidas)':'Proveedores (anticipos pagados y notas de crédito recibidas)'); r++;
+      ws.getRow(r).values=['#','Empresa','Nombre','Documentos','Saldo a favor','Se puede aplicar','Quedaría sin aplicar','Antigüedad máx. (días)'];
+      MK.cabecera(ws,r,1,8,{derecha:[4,5,6,7,8],alto:30}); r++;
+      const g=new Map(); docsDe(l,null).forEach(d=>{ const nom=String((D.cp[d.cp]||[])[1]||''), k=d.cli+'|'+nom.toUpperCase();
+        const x=g.get(k)||{ci:d.cli,nom,fav:0}; x.fav+=-d.saldo; g.set(k,x); });
+      const top=[...g.values()].sort((a,b)=>b.fav-a.fav||a.nom.localeCompare(b.nom,'es')).slice(0,10), a0=r;
+      top.forEach((x,i)=>{
+        const c=h=>[[APL_DI.nom+h.sx,'=',{ref:'$C'+r,v:x.nom}],[APL_DI.lado+h.sx,'=',LT(l)]].concat(gen?[[2,'=',{ref:'$B'+r,v:D.cli[x.ci][1]}]]:[]);
+        const n=apl6Mas([AN,NC].map(h=>apl6Q(h).cnt(c(h)))), s=apl6Mas([AN,NC].map(h=>apl6Q(h).sum(APL_DI.saldo+h.sx,c(h)))),
+          se=apl6Mas([AN,NC].map(h=>apl6Q(h).sum(APL_DI.se+h.sx,c(h)))), mx=[AN,NC].map(h=>apl6Q(h).max(APL_DI.dias+h.sx,c(h)));
+        ws.getRow(r).values=[i+1,D.cli[x.ci][1],x.nom,apl6F(n),apl6F(s),apl6F(se),apl6F('E'+r+'-F'+r,cent(s.r-se.r)),
+          apl6F('MAX('+mx.map(m=>m.f).join(',')+')',Math.max(...mx.map(m=>m.r)))]; r++; });
+      if(!top.length){ ws.getCell(r,1).value='Sin anticipos ni notas de crédito con saldo a favor.'; r++; }
+      else {
+        const sm=L=>cent([...Array(r-a0).keys()].reduce((s,i)=>s+(+apl6V(ws.getCell(L+(a0+i)).value)||0),0));
+        ws.getRow(r).values=['','','Total top '+top.length].concat(['D','E','F','G'].map(L=>apl6F('SUM('+L+a0+':'+L+(r-1)+')',sm(L))));
+        MK.cuerpo(ws,a0,r,1,8); for(let k=1;k<=8;k++) ws.getCell(r,k).font=E.fo(10,true,E.az);
+        for(let f=a0;f<=r;f++) ['E','F','G'].forEach(L=>ws.getCell(L+f).numFmt=RCX_MON);
+        const tf=apl6Mas([AN,NC].map(h=>apl6Q(h).sum(APL_DI.saldo+h.sx,[[APL_DI.lado+h.sx,'=',LT(l)]])));
+        const sE=sm('E'), quien=top.length===1?'Este concentra':'Estos '+top.length+' concentran';   // antes de pasar al renglón siguiente
+        r++; E.texto(r,apl6F('IF('+tf.f+'=0,"","'+quien+' el "&TEXT(E'+(r-1)+'/('+tf.f+'),"0%")&" del saldo a favor de '+(l===0?'clientes':'proveedores')+' ("&TEXT('+tf.f+',"$#,##0")&").")',
+          tf.r?quien+' el '+apl6Pct(sE/tf.r)+' del saldo a favor de '+(l===0?'clientes':'proveedores')+' ('+apl6Pes(tf.r)+').':''),{gris:true,i:true}); r++;
+      }
+      r+=2; });
+    MK.impresion(ws,{}); }
+  // ── Glosario
+  { const ws=ctx.glo, E=apl6Est(ws); ws.getColumn(1).width=36; ws.getColumn(2).width=100;
+    let r=MK.encabezado(ctx.wb,ws,2,{titulo:'Cómo leer este reporte y glosario',lineas:['Definiciones de trabajo: ajústenlas a su forma de explicarlo con el cliente.']});
+    const sec=t=>{ E.franja(r,t,2); r++; }, it=(a,b)=>{ const x=ws.getCell(r,1), y=ws.getCell(r,2); x.value=a; y.value=b;
+      x.font=E.fo(10,true); y.font=E.fo(10); [x,y].forEach(z=>{ z.alignment={wrapText:true,vertical:'top'}; z.border=MK.borde(); }); r++; };
+    sec('Cómo leer este reporte');
+    [['1. Diagnóstico','Resumen ejecutivo de cada empresa (con varias, una pestaña «Diagnóstico · empresa» por cada una): cuánto se puede depurar, por qué importa y qué trabajo implica. Empiece aquí.'],
+     ['2. Trabajo por tipo','La tabla de trabajo del Diagnóstico separada en anticipos y notas de crédito, de clientes y de proveedores, con su cuadre contra el Resumen.'],
+     ['3. Resumen','Las cifras por tipo (clientes y proveedores) y su cuadre contra el detalle.'],
+     ['4. Top 10','Los clientes y proveedores que concentran el saldo a favor sin aplicar.'],
+     ['5. Clientes / Proveedores','Cada factura con saldo y el anticipo o la nota de crédito que se le puede aplicar.'],
+     ['6. Anticipos / Notas de crédito','Un renglón por anticipo o nota: cuánto saldo tiene, a qué factura(s) se aplica y cuánto le quedaría. Si se relaciona con varias facturas, aparecen en el mismo renglón separadas con «+», y el detalle de cuánto se aplica a cada una está en «Se aplica por factura (detalle)».'],
+     ['7. Canceladas','CFDI cancelados que siguen registrados y qué hacer con cada uno.'],
+     ['Columnas ocultas','UUID y campos técnicos están agrupados; se muestran con el botón «+» arriba de las columnas.']].forEach(x=>it(...x));
+    sec('Documentos');
+    [['Anticipo','Pago recibido de un cliente (o hecho a un proveedor) antes de que exista la factura. Mientras no se aplica, la factura sigue apareciendo con saldo.'],
+     ['Nota de crédito','CFDI que disminuye el monto de una factura (descuento, devolución, bonificación). Si no se aplica, la factura sigue apareciendo con su saldo completo.'],
+     ['Tablero QUO','Plataforma de donde se tomaron los saldos para este reporte.'],
+     ['UUID','Folio fiscal del CFDI asignado por el SAT.'],
+     ['Sin CFDI (registro interno)','Anticipo registrado en QUO que no tiene un CFDI con UUID; se identifica con su ID interno.']].forEach(x=>it(...x));
+    sec('Columnas');
+    [['Saldo real','Lo que la factura tiene pendiente de cobro o de pago hoy.'],
+     ['Se aplica','Monto del anticipo o nota que se aplicaría a esa factura.'],
+     ['Saldo de la factura quedaría','Saldo que tendría la factura después de aplicar.'],
+     ['Días de atraso','Días transcurridos desde la fecha de la factura.'],
+     ['Antigüedad (días)','Días que lleva el anticipo o la nota sin aplicarse.'],
+     ['Nivel de esfuerzo','Listo para aplicar (ya se sabe a qué factura va), Por confirmar (hay una factura probable), Con relación, pero no se puede aplicar (la factura ya tiene otra aplicación o la relación se rechazó) o Requiere investigación (sin relación).'],
+     ['Simulación','Nada de este reporte modifica saldos; muestra cómo quedarían si se aplican.']].forEach(x=>it(...x));
+    sec('Tipo de relación');
+    [['Confirmada (CFDI)','El propio CFDI de la nota de crédito trae la factura relacionada.'],
+     ['Coincidencia','Se encontró una factura del mismo cliente o proveedor que coincide con el anticipo o nota.'],
+     ['Automática','Relación generada automáticamente por el sistema.'],
+     ['Sugerencia por confirmar','Factura probable; necesita confirmación antes de aplicar.'],
+     ['Sin relación','No se encontró factura; requiere investigación.'],
+     ['Rechazada','Se revisó la relación propuesta y se descartó.'],
+     ['(+N más)','El documento tiene además otras N relaciones posibles.']].forEach(x=>it(...x));
+    sec('Estado de la relación');
+    [['Se netea','Se aplica completo y la factura (o el anticipo) queda en cero.'],
+     ['Se reduce','Se aplica una parte; queda un saldo menor.'],
+     ['Por confirmar · se netearía / reduciría','Lo que pasaría si se confirma la sugerencia.'],
+     ['No se aplica · …','Hay relación, pero la factura ya está cubierta por otro documento.']].forEach(x=>it(...x));
+    sec('Totales en Clientes / Proveedores');
+    [['Total / Saldo del documento (TOTAL)','Suma de los anticipos y notas de crédito relacionados con facturas de la pestaña, contando cada documento una sola vez aunque se aplique a varias facturas.'],
+     ['Cuadre de anticipos y notas','Recuadro arriba de esas columnas: lo relacionado en la pestaña más lo que no tiene relación (o no se puede aplicar) da el total de anticipos y notas de crédito de las pestañas de detalle y del Resumen.'],
+     ['Saldos que quedarían','Saldo final de los anticipos y notas de crédito relacionados con la factura, después de todas sus aplicaciones, y su suma. Si un documento se aplica a varias facturas, muestra el mismo saldo final en cada renglón y en el TOTAL se cuenta una vez.'],
+     ['Anticipos y notas relacionados (ID QUO)','ID QUO de cada anticipo y nota de la factura, el mismo que aparece en las pestañas Anticipos y Notas de crédito.']].forEach(x=>it(...x));
+    MK.impresion(ws,{vertical:true}); }
+  // ── el último renglón del recuadro de cuadre de Clientes y Proveedores (✓ contra las hojas de los documentos)
+  ctx.cli.forEach((h,l)=>{ if(!h) return;
+    const ws=h.ws, f=h.f+3, c=x=>[[APL_DI.lado+x.sx,'=',LT(l)]];
+    const S=k=>apl6Mas([AN,NC].map(x=>apl6Q(x).sum(k+x.sx,c(x)))), N=apl6Mas([AN,NC].map(x=>apl6Q(x).cnt(c(x))));
+    const pon=(k,cond,ok)=>{ const x=ws.getCell(f,h.ci(k)); x.value=apl6F('IF('+cond+',"✓","✗ Revisar")',ok?'✓':'✗ Revisar'); x.alignment={horizontal:'right'}; };
+    const L=k=>colL(h.ci(k)-1)+(h.f+2), T=h.tot;
+    const sT=S(7), sS=S(APL_DI.saldo), sA=S(APL_DI.se), sQ=S(APL_DI.queda);
+    pon('dtot','ROUND('+L('dtot')+'-('+sT.f+'),2)=0',Math.abs(T.tot-sT.r)<0.005);
+    pon('dsal','ROUND('+L('dsal')+'-('+sS.f+'),2)=0',Math.abs(T.sal-sS.r)<0.005);
+    pon('se2','ROUND('+L('se2')+'-('+sA.f+'),2)=0',Math.abs(T.se-sA.r)<0.005);
+    pon('queda',L('queda')+'=('+N.f+')',T.n===N.r);
+    pon('wq','ROUND('+L('wq')+'-('+sQ.f+'),2)=0',Math.abs(T.q-sQ.r)<0.005);
+  });
+  ctx.wb.calcProperties=Object.assign({},ctx.wb.calcProperties,{fullCalcOnLoad:true});   // que Excel recalcule al abrir
 }
 // los bloques del Resumen de una empresa (Concepto, y una columna por grupo): anticipos y notas, y canceladas
 function aplResumenExtra(ws,n,facs,ext){
@@ -5928,7 +6296,7 @@ const RCX_HOJAS=[
 const RCX_MON='_-[$$-80A]* #,##0.00_-;\\-[$$-80A]* #,##0.00_-;_-[$$-80A]* "-"??_-;_-@_-';
 const xd=s=>{const [y,m,d]=s.split('-').map(Number); return new Date(Date.UTC(y,m-1,d));};
 const sinGuion=v=>(v==null||v==='—')?'':v;
-const colL=i=>String.fromCharCode(65+i);
+const colL=i=>i<26?String.fromCharCode(65+i):colL(Math.floor(i/26)-1)+String.fromCharCode(65+i%26);   // A…Z, AA…
 // una fila con el contenido de cada columna, en el orden del encabezado de la hoja
 function filaRCX(cols,r,c,n){
   const f=r.fecha?xd(r.fecha):null, cp=D.cp[r.cp]||['',''];
