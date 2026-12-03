@@ -303,17 +303,23 @@ button{font:inherit;color:inherit}
     return g ? g.inicio : c.desde;
   }
   function textoClaude(s, d) {
-    var t = d.trabajar || {}, g = (d.resumen || {}).gold || {}, a = (d.resumen || {}).app || {};
+    var t = d.trabajar || {}, g = (d.resumen || {}).gold || {}, a = app(d);
     return 'Migración en vivo (CRM › QUO) marca ' + (s.c === 'rojo' ? 'ROJO' : 'AMARILLO') + ' a las ' + hm(d.hora) + ': ' + s.p + '.\n'
       + 'Cómo va: Gold de trabajar ' + n(t.pasadas) + ' de ' + n(t.de) + ' cuentas (' + n(t.corriendo) + ' corriendo, ' + n(t.esperando) + ' esperando); '
-      + 'historia ' + n(g.rfc_historia_pendiente) + ' RFC por completar; App ' + n(a.grupos_traidos) + ' grupos traídos.\n'
+      + 'historia ' + n(g.rfc_historia_pendiente) + ' RFC por completar; App ' + n(a.traidos) + ' de ' + n(a.de) + ' grupos traídos.\n'
       + 'Revisa qué pasó y arréglalo sin parar ni reiniciar lo que está migrando. Dime en pocas líneas qué hiciste.';
   }
 
   /* ---------- pintar ---------- */
+  // App (Héctor Daniel Nava, 3-dic-2026, 10:08: «el total correcto es 180»): de la foto, cada grupo una vez (d.app)
+  function app(d) {
+    var a = (d.resumen || {}).app || {}, x = d.app || {};
+    return { de: x.de != null ? x.de : d.app_de, traidos: x.traidos != null ? x.traidos : a.grupos_traidos,
+             fila: x.en_fila != null ? x.en_fila : a.primera_vuelta_en_fila, segunda: a.segunda_vuelta };
+  }
   function pilas(d) {
     var t = d.trabajar || {}, r = d.resumen || {}, g = r.gold || {}, a = r.app || {}, car = (r.carriles || []).slice().sort(function (x, y) { return x.llave - y.llave; });
-    var appFila = (r.fila || []).filter(function (f) { return f.carril === 'app'; });
+    var appFila = (r.fila || []).filter(function (f) { return f.carril === 'app'; }), ap = app(d);
     var appCorr = appFila.filter(function (f) { return f.estado !== 'espera'; }).reduce(function (s, f) { return s + (f.filas || 0); }, 0);
     var on = car.filter(function (c) { return c.activo; }).length;
     var dias = g.noches == null ? '' : g.noches === 0 ? 'Terminó' : (g.noches === 1 ? '1 día' : n(g.noches) + ' días');
@@ -323,9 +329,9 @@ button{font:inherit;color:inherit}
         d: n(t.corriendo) + ' corriendo · ' + n(t.esperando) + ' esperando', on: PILA === 'gold' },
       { k: 'hist', t: 'Gold · historia', n: g.rfc_historia_pendiente, txt: n(g.rfc_historia_pendiente) + ' RFC', tono: 'violeta',
         d: 'faltan · ' + n(g.completados_24h) + ' en 24 h' + (dias ? ' · ' + (dias === 'Terminó' ? dias : 'termina en ' + dias) : ''), on: PILA === 'hist' },
-      { k: 'app', t: 'App', n: a.grupos_traidos, txt: n(a.grupos_traidos) + ' de ' + n(d.app_de), tono: 'naranja',
-        mini: [{ v: a.grupos_traidos || 0, tono: 'verde' }, { v: Math.max(0, (d.app_de || 0) - (a.grupos_traidos || 0)), tono: 'gris' }],
-        d: n(a.primera_vuelta_en_fila) + ' grupos en la fila' + (appCorr ? ' · ' + n(appCorr) + ' corriendo' : ''), on: PILA === 'app' },
+      { k: 'app', t: 'App', n: ap.traidos, txt: n(ap.traidos) + ' de ' + n(ap.de), tono: 'naranja',
+        mini: [{ v: ap.traidos || 0, tono: 'verde' }, { v: Math.max(0, (ap.de || 0) - (ap.traidos || 0)), tono: 'gris' }],
+        d: n(ap.fila) + ' grupos en la fila' + (appCorr ? ' · ' + n(appCorr) + ' corriendo' : ''), on: PILA === 'app' },
       { k: 'car', t: 'Carriles', n: on, txt: n(on) + ' de ' + n(car.length) + ' prendidos', tono: on ? 'verde' : 'rojo',
         d: car.map(function (c) { return c.llave + (c.para === 'app' ? ' App' : ' Gold') + (c.activo ? ' ✓' : ' ✗'); }).join(' · ') + ' · ' + n(r.a_la_vez) + ' a la vez', on: PILA === 'car' }
     ];
@@ -338,9 +344,10 @@ button{font:inherit;color:inherit}
     var cuenta = function (l, est, que) { return l.filter(function (f) { return est.indexOf(f.estado) >= 0; }).reduce(function (s, f) { return s + (f[que] || 0); }, 0); };
     if (PILA === 'gold') {
       var gf = fila('gold', false);
-      h = '<h3>Gold · lo de trabajar</h3><dl class="kv">' + kv('Cuentas pasadas', n(t.pasadas) + ' de ' + n(t.de)) + kv('Corridas pasando una cuenta', n(t.corriendo))
+      h = '<h3>Gold · lo de trabajar</h3><dl class="kv">' + kv('Cuentas pasadas (con al menos una empresa)', n(t.pasadas) + ' de ' + n(t.de))
+        + (t.completas != null ? kv('Ya completas (todas sus empresas)', n(t.completas)) : '') + kv('Corridas pasando una cuenta', n(t.corriendo))
         + kv('Cuentas esperando en la fila', n(t.esperando)) + kv('Filas de trabajar esperando', n(cuenta(gf, ['espera'], 'filas')))
-        + kv('RFC pasados en total', n(g.rfc)) + kv('Cuentas con algo pasado', n(g.cuentas)) + '</dl>';
+        + kv('RFC pasados en total (también de antes)', n(g.rfc)) + kv('Cuentas con algo pasado (también de antes)', n(g.cuentas)) + '</dl>';
     } else if (PILA === 'hist') {
       var hf = fila('gold', true);
       h = '<h3>Gold · historia (años de antes)</h3><dl class="kv">' + kv('RFC por completar', n(g.rfc_historia_pendiente)) + kv('En cuántas cuentas', n(g.cuentas_historia_pendiente))
@@ -349,9 +356,10 @@ button{font:inherit;color:inherit}
         + kv('También de día', d.historia_de_dia ? 'sí' : 'no (solo de 21:00 a 06:00)') + '</dl>';
     } else if (PILA === 'app') {
       var af = fila('app');
-      h = '<h3>App</h3><dl class="kv">' + kv('Grupos traídos', n(a.grupos_traidos) + ' de unos ' + n(d.app_de)) + kv('Primera vuelta en la fila', n(a.primera_vuelta_en_fila) + ' grupos')
+      var ap2 = app(d);
+      h = '<h3>App</h3><dl class="kv">' + kv('Grupos traídos', n(ap2.traidos) + ' de ' + n(ap2.de)) + kv('Grupos en la fila', n(ap2.fila))
         + kv('Corridas', n(cuenta(af, ['mandada', 'corriendo'], 'filas')) + ' corriendo · ' + n(cuenta(af, ['espera'], 'filas')) + ' esperando')
-        + kv('Segunda vuelta (desde 2017)', a.segunda_vuelta || '—') + '</dl>';
+        + kv('Segunda vuelta (desde 2017)', ap2.segunda || '—') + '</dl>';
     } else if (PILA === 'car') {
       var tu = d.turno || [];
       h = '<h3>Carriles</h3><dl class="kv">' + ((r.carriles || []).slice().sort(function (x, y) { return x.llave - y.llave; }).map(function (c) {
