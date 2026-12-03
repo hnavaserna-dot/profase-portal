@@ -246,7 +246,11 @@
       // Migraciones (1-dic-2026, Héctor Daniel Nava, encargo de Marketing Sistemas QUO: «Autoricé todo»): la lista de «Tu mudanza a
       // lo nuevo de Quo» (www.quosistemas.com/mudanza). La ve quien ve lo de la dirección en Clientes Quo (quo_clientes_yo().admin;
       // bloque qmu_tab.js); los avisos «Migración Quo» de la campanita llevan aquí (liga quo-mudanzas)
-      { k: 'quo-mudanzas', v: 'qmu', t: 'Migraciones', d: 'Quién se apuntó para su mudanza de Quo Gold y App a lo nuevo: su correo, si se encontró, su fecha y quién la lleva.' }] },
+      { k: 'quo-mudanzas', v: 'qmu', t: 'Migraciones', d: 'Quién se apuntó para su mudanza de Quo Gold y App a lo nuevo: su correo, si se encontró, su fecha y quién la lleva.' },
+      // Migración en vivo (3-dic-2026, Héctor Daniel Nava, 07:10: «ver en un tablero en vivo cómo vamos, instantáneo»), TEMPORAL:
+      // cómo va la migración de Gold y App cada 30 s, solo lee. La ven Héctor Daniel Nava, Héctor Nava Ramos y Fernando Cadengo
+      // mientras Héctor Daniel no la quite (qmv_yo(), portal/sql/640_quo_migracion_vivo.sql; bloque qmv_tab.js)
+      { k: 'quo-vivo', v: 'qmv', t: 'Migración en vivo', d: 'Cómo va la migración de Quo Gold y App, al momento: semáforo, cuentas, historia, grupos, carriles y corridas.' }] },
     // Multinacional (2-nov-2026, Héctor Daniel, 12:01 a 12:20): la comercializadora de la dirección; no tiene que ver con
     // las compañías que facturan el despacho. Solo la ven Mónica Pedraza (sube las facturas), Eva Rangel (marca las
     // cobradas) y la dirección (mul_estado(), portal/sql/136_multinacional.sql; bloque mul_tab.js)
