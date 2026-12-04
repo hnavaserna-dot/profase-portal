@@ -127,7 +127,7 @@
   async function textoPdf(file) {
     try {
       var L = await window.PROFASE_VISOR.pdfjs();
-      var doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, out = [];
+      var doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise, out = [];
       for (var p = 1; p <= Math.min(doc.numPages, 8); p++) {
         var pg = await doc.getPage(p), t = await pg.getTextContent();
         out.push(t.items.map(function (i) { return i.str || ''; }).join(' '));

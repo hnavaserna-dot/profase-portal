@@ -42,7 +42,7 @@
      PROFASE_VISTA.wordPdf(op) pasa un Word a PDF (op.bytes, op.nombre, op.marca, op.boton) y regresa sus bytes; la descarga
                                la hace js/visor.js (ver «Bajar un Word como PDF», abajo)
    Cómo es (lo mismo que tenía el chat): se ve dentro del portal, sin bajar nada. El Excel se lee en un proceso aparte
-   (Worker) con SheetJS y ExcelJS de cdnjs (las mismas versiones de siempre), para que un archivo raro no pueda tocar la
+   (Worker) con SheetJS y ExcelJS de copia propia (js/lib/, las mismas versiones de siempre; seguridad, 4-dic-2026), para que un archivo raro no pueda tocar la
    página; el XML se lee con el lector del navegador, sin cargar nada de fuera, y su ficha del CFDI y el XML acomodado
    salen de js/cfdi.js (la página lo carga antes); todo lo que se pinta va escapado (esc). No baja, no sube ni guarda
    nada: «Bajar» lo hace la página. Sale con sus colores (claro u oscuro, los de la página que la pidió) en grande, con la
@@ -54,7 +54,8 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   var MAX_VISTA = 15 * 1024 * 1024, MAX_OFI = 30 * 1024 * 1024, MAX_FILAS = 1000, MAX_COLS = 60, MAX_TEXTO = 3 * 1024 * 1024;
   function tope(q) { return q === 'word' || q === 'ppt' ? MAX_OFI : MAX_VISTA; }
-  var XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  // dirección completa: el proceso aparte (Worker) nace de un blob y ahí una dirección relativa no sirve
+  var XLSX_URL = new URL('js/lib/xlsx-0.18.5/xlsx.full.min.js', location.href).href;
   // lo que tiene su propia vista (las mismas reglas del chat): el PDF (js/visor.js), la foto, el video y el audio
   function esPdf(a) { return /pdf/i.test(a.tipo || '') || /\.pdf$/i.test(a.nombre || ''); }
   function esImagen(a) { return /^image\/(png|jpe?g|gif|webp|bmp|heic|heif|avif)/i.test(a.tipo || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(a.nombre || ''); }
@@ -88,7 +89,7 @@
   // cómo se ve: letra, colores, rellenos, bordes, alineación, anchos, altos e imágenes (el signo PROFASE de los Excel
   // del portal). Pedido de Daniel (30-oct-2026): «no veo el branding profase aquí»: la vista previa enseña el archivo
   // tal como es; si ExcelJS no puede, se ve como antes (solo los datos).
-  var EXCELJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+  var EXCELJS_URL = new URL('js/lib/exceljs-4.4.0/exceljs.min.js', location.href).href;
   function trabajoExcel() {
     var MAXI = 20, MAXB = 3 * 1024 * 1024, EMU = 9525;
     function dos(n) { return (n < 10 ? '0' : '') + n; }

@@ -150,7 +150,8 @@
   }
   document.addEventListener('click', interceptaDescargas, true);
 
-  var EXCELJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+  // copia propia (js/lib/, misma versión; seguridad, 4-dic-2026), con dirección completa porque también la pide el Worker
+  var EXCELJS_URL = new URL('js/lib/exceljs-4.4.0/exceljs.min.js', location.href).href;
   function excelJS() {
     if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
     if (!EXJS) EXJS = new Promise(function (ok, ko) {
@@ -489,8 +490,8 @@
     });
   }
   async function pdfJS() {
-    await cargaJS('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', function () { return !!(window.jspdf && window.jspdf.jsPDF); });
-    await cargaJS('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js',
+    await cargaJS('js/lib/jspdf-2.5.1/jspdf.umd.min.js', function () { return !!(window.jspdf && window.jspdf.jsPDF); });
+    await cargaJS('js/lib/jspdf-autotable-3.5.28/jspdf.plugin.autotable.min.js',
       function () { return !!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable); });
     return window.jspdf.jsPDF;
   }
@@ -543,14 +544,13 @@
     return u;
   }
   /* pdf-lib vive en el mismo portal (js/lib/pdf-lib.min.js, la misma versión 1.17.1): llega más rápido que de fuera y
-     no depende de otro sitio; si no cargara, se pide a cdnjs como antes. Se pide una sola vez aunque la pidan varios. */
+     no depende de otro sitio (desde el 4-dic-2026 ya no se pide a cdnjs: nada de código de fuera sin revisar). Se pide una sola vez aunque la pidan varios. */
   var PDFLIB = null;
   function hayPdfLib() { return !!(window.PDFLib && window.PDFLib.PDFDocument); }
   function pdfLib() {
     if (hayPdfLib()) return Promise.resolve(window.PDFLib);
     if (!PDFLIB) {
       PDFLIB = cargaJS('js/lib/pdf-lib.min.js', hayPdfLib)
-        .catch(function () { return cargaJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js', hayPdfLib); })
         .then(function () { return window.PDFLib; });
       PDFLIB.catch(function () { PDFLIB = null; });
     }
