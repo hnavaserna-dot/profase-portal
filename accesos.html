@@ -76,7 +76,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=Public+Sans:wght@400;500;600&display=swap">
-<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=499a3a5e25"></script><script src="js/tabla-pegada.js?v=39e4e89ac1"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=448072076e"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/seguimiento.js?v=472416ff75"></script>
+<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=7ce4440b3b"></script><script src="js/tabla-pegada.js?v=39e4e89ac1"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=448072076e"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/seguimiento.js?v=472416ff75"></script>
 <style>
 /* Portal PROFASE · Usuarios › Accesos: la bitácora de quién entra al portal (portal/sql/13_accesos.sql). La ve la
    dirección completa y Fernando Cadengo sin las entradas ni los movimientos de la dirección (Daniel, 30-oct-2026: «Cadengo
@@ -125,6 +125,7 @@ button,select,input{font:inherit;color:inherit}
 .aviso{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:10px;padding:10px 14px;font-size:13.5px}
 .aviso.rojo{border-left-color:var(--red);background:var(--red-soft)}
 .aviso b{font-weight:600}
+.aviso .btn{margin:4px 0 0 6px;vertical-align:middle}
 
 .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin:0 0 16px;overflow:hidden}
 .card>header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line)}
@@ -221,7 +222,7 @@ td.ip{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
     </div>
     <div hidden>
       <select id="f-persona" aria-label="Persona"><option value="">Todas las personas</option></select>
-      <select id="f-tipo" aria-label="Tipo"><option value="">Todo</option><option value="entrada">Entradas</option><option value="fallo">Intentos fallidos</option><option value="salida">Salidas</option><option value="inactividad">Cierres por inactividad</option><option value="descarga">Descargas</option><option value="clave">Cambios de contraseña</option><option value="credencial">Contraseñas de clientes</option><option value="cerrada">Sacados de sus equipos</option></select>
+      <select id="f-tipo" aria-label="Tipo"><option value="">Todo</option><option value="entrada">Entradas</option><option value="fallo">Intentos fallidos</option><option value="salida">Salidas</option><option value="inactividad">Cierres por inactividad</option><option value="descarga">Descargas</option><option value="clave">Cambios de contraseña</option><option value="credencial">Contraseñas de clientes</option><option value="cerrada">Sacados de sus equipos</option><option value="bloqueo">Bloqueos</option><option value="equipo_nuevo">Equipos nuevos</option><option value="nofui">«No fui yo»</option></select>
     </div>
     <div class="tabla"><table><thead><tr><th>Fecha y hora</th><th>Persona</th><th>Qué pasó</th><th>Detalle</th><th>Equipo</th><th>IP</th></tr></thead><tbody id="movs"></tbody></table></div>
     <div class="vacio" id="movs-vacio" hidden>Sin movimientos con estos filtros.</div>
@@ -236,9 +237,11 @@ td.ip{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
   'use strict';
   var P = window.PORTAL, sb = P.sb, $ = function (id) { return document.getElementById(id); };
   var ZONA = 'America/Monterrey', DIA = 864e5, PAGINA = 200;
-  var TIPO = { entrada: 'Entrada', salida: 'Salida', inactividad: 'Cierre por inactividad', fallo: 'Intento fallido', descarga: 'Descarga', clave: 'Cambio de contraseña', credencial: 'Contraseña o archivo SAT de cliente', cerrada: 'Sacado de sus equipos' };
+  var TIPO = { entrada: 'Entrada', salida: 'Salida', inactividad: 'Cierre por inactividad', fallo: 'Intento fallido', descarga: 'Descarga', clave: 'Cambio de contraseña', credencial: 'Contraseña o archivo SAT de cliente', cerrada: 'Sacado de sus equipos',
+    // entrada segura (669_entrada_segura.sql, 4-dic-2026)
+    bloqueo: 'Bloqueado 15 minutos', bloqueado: 'Intento estando bloqueado', libre: 'Se quitó el bloqueo (contraseña nueva)', desbloqueo: 'Desbloqueado en Usuarios', equipo_nuevo: 'Equipo nuevo (se le avisó)', robot: 'La casilla contra robots no pasó', ataque: 'Ataque masivo: casilla para todos', nofui: '«No fui yo» (correo de equipo nuevo)' };
   var ROL = { director: 'Dirección', gerente: 'Gerente', contador: 'Contador' };
-  var filas = [], perfiles = [], pendientes = [], sesiones = null, mostrar = PAGINA, cargando = false, EST = null;
+  var filas = [], perfiles = [], pendientes = [], sesiones = null, bloqueados = [], mostrar = PAGINA, cargando = false, EST = null;
   // Que no se mueva al cargar (revisión de la noche del 13-nov-2026; como RH › Colaboradores el 12-nov): las pilas, los
   // avisos y las dos tablas llegan juntas con la bitácora y, al salir, empujaban todo hacia abajo (0.94 con la base lenta de
   // la prueba; el límite es 0.1). Mientras llega la primera vez, lo de abajo de la franja espera sin verse (su lugar se
@@ -290,6 +293,7 @@ td.ip{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
       var pP = Promise.resolve(sb.from('perfiles').select('usuario,nombre,rol').order('nombre'));
       var pQ = Promise.resolve(sb.rpc('accesos_pendientes'));
       var pS = Promise.resolve(sb.rpc('sesiones_abiertas'));   // null si la base todavía no tiene 28_sesiones.sql
+      var pB = Promise.resolve(sb.rpc('ent_bloqueados'));      // quién está bloqueado ahora (669_entrada_segura.sql)
       // de mil en mil, hasta 20 mil renglones (90 días); diez páginas a la vez y juntas en su orden (revisión de la noche
       // del 10-nov-2026: una tras otra eran ~20 vueltas a la base y la pantalla tardaba 5 a 6 s en abrir; el 13-nov, de cinco
       // a diez: con ~13 mil renglones, dos vueltas en lugar de tres)
@@ -316,6 +320,8 @@ td.ip{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
       pendientes = q.error ? [] : (q.data || []);
       var se = await pS;
       sesiones = se.error ? null : (se.data || []);
+      var bl = await pB;
+      bloqueados = bl.error || !Array.isArray(bl.data) ? [] : bl.data;
       $('sin-tabla').hidden = true; $('error').hidden = true;
       pinta();
       $('hora').textContent = 'Al momento · ' + hora(new Date()).replace(/^.*?, /, '');
@@ -369,6 +375,12 @@ td.ip{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
   // Lo que conviene revisar: varios intentos fallidos seguidos y entradas desde un equipo que esa persona no había usado
   function avisos() {
     var out = [], ahora = Date.now(), porUsuario = {};
+    // quién está bloqueado ahora por 5 contraseñas equivocadas en 15 minutos (se acaba solo; con su código o aquí se quita antes)
+    bloqueados.forEach(function (x) {
+      out.push('<div class="aviso rojo"><b>Bloqueado</b> el usuario «' + esc(x.usuario) + '»' + (x.existe ? ' (' + esc(x.nombre || x.usuario) + ')' : ', que no existe en el portal')
+        + ' por varias contraseñas equivocadas, hasta las ' + esc(hora(x.hasta).replace(/^.*?, /, '')) + '. Se acaba solo; con su código para una contraseña nueva se quita al momento.'
+        + (EST && EST.sacar ? ' <button class="btn" type="button" data-desb="' + esc(x.usuario) + '">Desbloquear</button>' : '') + '</div>');
+    });
     filas.forEach(function (f) { if (f.evento === 'fallo' && ahora - Date.parse(f.at) < DIA) (porUsuario[f.usuario] = porUsuario[f.usuario] || []).push(f); });
     Object.keys(porUsuario).forEach(function (u) {
       var l = porUsuario[u], n = l.length;
@@ -487,6 +499,22 @@ td.ip{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
     };
     try { v.scrim.querySelector('[data-cancelar]').focus({ preventScroll: true }); } catch (e) { /* nada */ }
   }
+  // Desbloquear (la dirección y Fernando Cadengo; a la dirección solo Daniel): ent_desbloquea de 669_entrada_segura.sql
+  $('avisos').addEventListener('click', async function (e) {
+    var b = e.target.closest && e.target.closest('[data-desb]');
+    if (!b || b.disabled) return;
+    var u = b.getAttribute('data-desb');
+    b.disabled = true; b.textContent = 'Desbloqueando…';
+    var r = await sb.rpc('ent_desbloquea', { p_usuario: u });
+    if (r.error) {
+      b.disabled = false; b.textContent = 'Desbloquear';
+      var t = (r.error.message || '') + ' ' + (r.error.code || '');
+      toast(/dirección/i.test(t) ? 'A la dirección solo la desbloquea Daniel.' : /42501|Solo Daniel/i.test(t) ? 'Solo Daniel y Fernando Cadengo desbloquean.' : PORTAL.falla(r.error, 'No se pudo desbloquear'));
+      return;
+    }
+    toast('Listo: «' + u + '» ya puede entrar.');   // a-la-mano: después de desbloquear no hay nada más que hacer; la persona ya entra sola
+    carga();
+  });
   $('personas').addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-sacar]');
     if (b) preguntaSacar(b.getAttribute('data-sacar'));
