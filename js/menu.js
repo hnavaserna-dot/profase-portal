@@ -175,6 +175,8 @@
       { k: 'tes-tdc', v: 'tdc', t: 'TDC DECOMSA', d: 'Los cargos de la tarjeta de crédito de DECOMSA y a quién va cada gasto.' }] },   // la dirección, Eva y Dora (Héctor Daniel Nava, 4-nov-2026; 248) · Facturas del Access: quitado del menú para todos el 20-nov-2026 (Héctor Daniel Nava: «y si quitamos eso de facturas del access? al cabo ya ni se usa»; «dale!»); sus facturas, pagos y recordatorios ya están en Facturación, Pagos, Recordatorios de pago y Reportes de cobranza
     { k: 'rep', t: 'Reportes', d: 'Los reportes para revisar los números del despacho.', subs: [
       { k: 'cartera', v: 'car', t: 'Depuración de CxC / CxP', d: 'Saldos por cobrar y por pagar de los clientes, según su Quo (antes «Cartera»).' },
+      // Cartera real (4-dic-2026, Héctor Daniel Nava): sale solo cuando la base ya la arma (bandera de 666) y a quien ve la Cartera
+      { k: 'cartera-real', v: 'creal', t: 'Cartera real', d: 'Lo que de verdad le deben y debe cada cliente: su Quo menos canceladas, notas y anticipos, amarrado contra su balanza.' },
       { k: 'variaciones', v: 'var', t: 'Variaciones / Movimientos', d: 'Variaciones contables mes a mes (antes «Variaciones»).' },
       { k: 'activofijo', v: 'af', t: 'Reclasificación de activo fijo', d: 'Compras y ventas de activo fijo mal registradas y su corrección (antes «Activo fijo»).' },
       // Carga de Quo (2-nov-2026, pedido de Fernando Cadengo): el control de lo que se carga de Quo; la base decide quién (qc_yo, 171)
