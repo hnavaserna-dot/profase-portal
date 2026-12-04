@@ -100,6 +100,37 @@
       { k: 'clientes', v: 'cli', t: 'Avance por cliente', d: 'Cada cliente y cómo va su trabajo.' },
       { k: 'comentarios', v: 'com', t: 'Comentarios', d: 'Ideas de cambio para las pantallas del Workflow.' },
       { k: 'workflow-config', v: 'wfc', t: 'Configuración', d: 'Catálogo de actividades, plantillas y las plantillas de cada cliente.' }] },   // las pantallas de configuración del Access (30-oct-2026, pedido de Fernando Cadengo) · Historial del Access: quitado del menú para todos el 17-nov-2026 (Héctor Daniel Nava: «quita del menú… lo del historial de acces (de todos)»; todo ya está en el Panel de trabajo)
+    /* QUO antes de Agenda (Héctor Daniel Nava, 3-dic-2026, 20:56: «a quien les aparezca la opción de Q en el menú súbelo
+       a antes de agenda»): va justo debajo de Workflow. Solo cambia el orden para quien ya tiene QUO en su menú; a los
+       demás no les aparece, así que su menú queda igual. Las claves no cambian: permisos, ligas, Inicio y recorridos siguen. */
+    /* QUO: lo de los sistemas Quo junto, lo que se vende y su soporte (Héctor Daniel Nava, 8-nov-2026, 15:46: «Así es»; antes
+       Q Chat iba en Chat). Q Chat es una sola pantalla (qchat.html, vista qch) con tres opciones: cada una abre su pestaña
+       (p; el botón de la vista dice cuál está abierta con data-sub, lo pone qch_tab.js). Solo a quien la base deja
+       (qchat_estado(), 326_qchat.sql); Clientes Quo, a quien ya lo tiene (es_quo()), y el Cotizador QUO, desde el 25-nov-2026
+       (540), solo a la dirección (es_quo_cot(): Héctor Daniel Nava lo usa y Héctor Nava Ramos lo ve; quo_tab.js no le pinta el
+       botón a nadie más, así que el menú tampoco lo ofrece). La clave «qchat» no cambió (las ligas de la campanita y los
+       recorridos siguen igual). */
+    /* «Clientes Quo» (21-nov-2026; Héctor Daniel Nava: «en el CRM… en el menú QUO»; «súper fácil de administrar»): antes
+       «Control de membresías»; la misma clave (quo-membresias) y la misma página, que ahora abre en cada cliente de los
+       sistemas Quo con su membresía, su cuenta, sus usuarios y lo de Gold. Va primero. */
+    { k: 'quo', t: 'QUO', d: 'Los sistemas Quo: sus clientes, cotizaciones, su soporte (Q Chat) y el vigía fiscal.', subs: [
+      { k: 'quo-membresias', v: 'quo', q: 'mem', t: 'Clientes Quo', d: 'Cada cliente de los sistemas Quo: su membresía y sus pagos, su cuenta, sus usuarios y lo de Gold.' },
+      { k: 'quo-cotizador', v: 'quo', q: 'cot', t: 'Cotizador QUO', d: 'Cotizaciones de los sistemas Quo: Contabilita, Facturita y Nominita, juntos en una sola.' },
+      { k: 'qchat', v: 'qch', p: 'conv', t: 'Conversaciones', d: 'Q Chat: la fila, lo que contesta la asistente y lo que atiende el equipo, por chat o llamada.' },
+      { k: 'qchat-tickets', v: 'qch', p: 'tk', t: 'Tickets a desarrollo', d: 'Q Chat: lo que solo se arregla cambiando el sistema, con su folio para el cliente.' },
+      { k: 'qchat-eficiencia', v: 'qch', p: 'efi', t: 'Eficiencia del soporte', d: 'Q Chat: lo que resolvió la asistente, lo que atendió cada persona y la espera.' },
+      // Vigía fiscal (21-nov-2026, Héctor Daniel Nava): los cambios de ley que piden ajustar los sistemas Quo; lo revisa cada noche
+      // la tarea del vigía. Lo ven Héctor Daniel Nava, Fernando Cadengo, Francisco Rivera y Héctor Nava Ramos (vq_estado(),
+      // portal/sql/483_vigia_quo.sql; bloque vqf_tab.js)
+      { k: 'quo-vigia', v: 'vqf', t: 'Vigía fiscal', d: 'Los cambios de ley que piden ajustar los sistemas Quo: qué cambió, si el código ya lo cumple y su fecha límite.' },
+      // Migraciones (1-dic-2026, Héctor Daniel Nava, encargo de Marketing Sistemas QUO: «Autoricé todo»): la lista de «Tu mudanza a
+      // lo nuevo de Quo» (www.quosistemas.com/mudanza). La ve quien ve lo de la dirección en Clientes Quo (quo_clientes_yo().admin;
+      // bloque qmu_tab.js); los avisos «Migración Quo» de la campanita llevan aquí (liga quo-mudanzas)
+      { k: 'quo-mudanzas', v: 'qmu', t: 'Migraciones', d: 'Quién se apuntó para su mudanza de Quo Gold y App a lo nuevo: su correo, si se encontró, su fecha y quién la lleva.' },
+      // Migración en vivo (3-dic-2026, Héctor Daniel Nava, 07:10: «ver en un tablero en vivo cómo vamos, instantáneo»), TEMPORAL:
+      // cómo va la migración de Gold y App cada 30 s, solo lee. La ven Héctor Daniel Nava, Héctor Nava Ramos y Fernando Cadengo
+      // mientras Héctor Daniel no la quite (qmv_yo(), portal/sql/640_quo_migracion_vivo.sql; bloque qmv_tab.js)
+      { k: 'quo-vivo', v: 'qmv', t: 'Migración en vivo', d: 'Cómo va la migración de Quo Gold y App, al momento: semáforo, cuentas, historia, grupos, carriles y corridas.' }] },
     /* «Agenda» (Héctor Daniel, 1-nov-2026, 04:54: «Si dale ya», a la propuesta de un menú propio para lo personal de
        todos los días): el Calendario, los Recordatorios y las Notificaciones salieron de «Administración». Aquí van
        también los Pendientes del expediente de clientes cuando se publiquen. Las claves no cambiaron. */
@@ -223,34 +254,6 @@
       { k: 'usuarios', v: 'usr', t: 'Usuarios del portal', d: 'Altas, bajas, códigos para la contraseña, regresos y el permiso de cerrar avisos del Buzón.' },
       { k: 'usuarios-wf', v: 'uwf', t: 'Personas del WorkFlow', d: 'Las personas del WorkFlow: cómo salen, si salen como contador, sus teléfonos y su carga.' },   // la pantalla «Usuarios» del Access (31-oct-2026): Daniel, Cadengo y Gabo
       { k: 'accesos', v: 'acc', t: 'Accesos', d: 'Quién entró al portal y cuándo.' }] },
-    /* QUO: lo de los sistemas Quo junto, lo que se vende y su soporte (Héctor Daniel Nava, 8-nov-2026, 15:46: «Así es»; antes
-       Q Chat iba en Chat). Q Chat es una sola pantalla (qchat.html, vista qch) con tres opciones: cada una abre su pestaña
-       (p; el botón de la vista dice cuál está abierta con data-sub, lo pone qch_tab.js). Solo a quien la base deja
-       (qchat_estado(), 326_qchat.sql); Clientes Quo, a quien ya lo tiene (es_quo()), y el Cotizador QUO, desde el 25-nov-2026
-       (540), solo a la dirección (es_quo_cot(): Héctor Daniel Nava lo usa y Héctor Nava Ramos lo ve; quo_tab.js no le pinta el
-       botón a nadie más, así que el menú tampoco lo ofrece). La clave «qchat» no cambió (las ligas de la campanita y los
-       recorridos siguen igual). */
-    /* «Clientes Quo» (21-nov-2026; Héctor Daniel Nava: «en el CRM… en el menú QUO»; «súper fácil de administrar»): antes
-       «Control de membresías»; la misma clave (quo-membresias) y la misma página, que ahora abre en cada cliente de los
-       sistemas Quo con su membresía, su cuenta, sus usuarios y lo de Gold. Va primero. */
-    { k: 'quo', t: 'QUO', d: 'Los sistemas Quo: sus clientes, cotizaciones, su soporte (Q Chat) y el vigía fiscal.', subs: [
-      { k: 'quo-membresias', v: 'quo', q: 'mem', t: 'Clientes Quo', d: 'Cada cliente de los sistemas Quo: su membresía y sus pagos, su cuenta, sus usuarios y lo de Gold.' },
-      { k: 'quo-cotizador', v: 'quo', q: 'cot', t: 'Cotizador QUO', d: 'Cotizaciones de los sistemas Quo: Contabilita, Facturita y Nominita, juntos en una sola.' },
-      { k: 'qchat', v: 'qch', p: 'conv', t: 'Conversaciones', d: 'Q Chat: la fila, lo que contesta la asistente y lo que atiende el equipo, por chat o llamada.' },
-      { k: 'qchat-tickets', v: 'qch', p: 'tk', t: 'Tickets a desarrollo', d: 'Q Chat: lo que solo se arregla cambiando el sistema, con su folio para el cliente.' },
-      { k: 'qchat-eficiencia', v: 'qch', p: 'efi', t: 'Eficiencia del soporte', d: 'Q Chat: lo que resolvió la asistente, lo que atendió cada persona y la espera.' },
-      // Vigía fiscal (21-nov-2026, Héctor Daniel Nava): los cambios de ley que piden ajustar los sistemas Quo; lo revisa cada noche
-      // la tarea del vigía. Lo ven Héctor Daniel Nava, Fernando Cadengo, Francisco Rivera y Héctor Nava Ramos (vq_estado(),
-      // portal/sql/483_vigia_quo.sql; bloque vqf_tab.js)
-      { k: 'quo-vigia', v: 'vqf', t: 'Vigía fiscal', d: 'Los cambios de ley que piden ajustar los sistemas Quo: qué cambió, si el código ya lo cumple y su fecha límite.' },
-      // Migraciones (1-dic-2026, Héctor Daniel Nava, encargo de Marketing Sistemas QUO: «Autoricé todo»): la lista de «Tu mudanza a
-      // lo nuevo de Quo» (www.quosistemas.com/mudanza). La ve quien ve lo de la dirección en Clientes Quo (quo_clientes_yo().admin;
-      // bloque qmu_tab.js); los avisos «Migración Quo» de la campanita llevan aquí (liga quo-mudanzas)
-      { k: 'quo-mudanzas', v: 'qmu', t: 'Migraciones', d: 'Quién se apuntó para su mudanza de Quo Gold y App a lo nuevo: su correo, si se encontró, su fecha y quién la lleva.' },
-      // Migración en vivo (3-dic-2026, Héctor Daniel Nava, 07:10: «ver en un tablero en vivo cómo vamos, instantáneo»), TEMPORAL:
-      // cómo va la migración de Gold y App cada 30 s, solo lee. La ven Héctor Daniel Nava, Héctor Nava Ramos y Fernando Cadengo
-      // mientras Héctor Daniel no la quite (qmv_yo(), portal/sql/640_quo_migracion_vivo.sql; bloque qmv_tab.js)
-      { k: 'quo-vivo', v: 'qmv', t: 'Migración en vivo', d: 'Cómo va la migración de Quo Gold y App, al momento: semáforo, cuentas, historia, grupos, carriles y corridas.' }] },
     // Multinacional (2-nov-2026, Héctor Daniel, 12:01 a 12:20): la comercializadora de la dirección; no tiene que ver con
     // las compañías que facturan el despacho. Solo la ven Mónica Pedraza (sube las facturas), Eva Rangel (marca las
     // cobradas) y la dirección (mul_estado(), portal/sql/136_multinacional.sql; bloque mul_tab.js)
