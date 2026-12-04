@@ -670,10 +670,13 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     if (c.estado === 'ia') return chip('Con la asistente', 'az') + pr;
     if (c.estado === 'fila') return chip('En la fila', 'mal') + (c.fuera_horario ? ' ' + chip('Fuera de horario', '') : '') + pr;
     if (c.estado === 'atencion') return chip(c.sin_contestar ? 'Espera tu respuesta' : c.leyo_se_fue ? 'Ya leyó y se fue' : 'En atención', c.sin_contestar ? 'na' : c.leyo_se_fue ? 'ok' : 'ojo') + pr
+      + (c.pide_folio ? ' ' + chip('Pide su folio', 'na') : '')
       + (c.cli && c.cli.aviso_cierre ? ' ' + chip('Se cierra sola' + (minHasta(c.cli.cierra_en) != null ? ' en ' + minHasta(c.cli.cierra_en) + ' min' : ''), 'az') : '')
       + (c.llamada === 'pedida' ? ' ' + chip('Llamada por abrir', 'na') : c.llamada === 'abierta' ? ' ' + chip(c.llamada_entro ? 'En llamada' : 'Llamada: falta entrar', c.llamada_entro ? 'ok' : 'na') : '')
       + (evDe(c) === 'si' ? ' ' + chip('Ves su pantalla', 'ok') : evDe(c) === 'pedido' ? ' ' + chip('Pediste ver su pantalla', 'na') : evDe(c) === 'ofrecido' ? ' ' + chip('Te deja ver su pantalla', 'na') : '');
     if (c.resuelto_por === 'ticket') return chip('Pasó a desarrollo' + (c.ticket ? ' · ' + c.ticket : ''), 'na');
+    // (4-dic-2026, Héctor Daniel Nava: «Esto NO es no se solucionó») quedó pendiente de nuestro lado: no es «Sin resolver»
+    if (c.pide_folio) return chip('Atendió una persona', '') + ' ' + chip('Pendiente de nuestro lado', 'na') + ' ' + chip('Falta su folio', 'mal');
     var t = c.resuelto_por === 'ia' ? 'Resolvió la asistente' : c.resuelto_por === 'llamada' ? 'Con llamada' : 'Atendió una persona';
     return chip(t, c.resuelto_por === 'ia' ? 'ok' : '') + (c.resuelta === false ? ' ' + chip('Sin resolver', 'mal') : '') + (c.calificacion === 1 ? ' ' + chip('Le sirvió', 'ok') : c.calificacion === 0 ? ' ' + chip('No le sirvió', 'mal') : '');
   }
@@ -728,15 +731,17 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     ['persona', 'Atendió una persona', function (c) { return !abierta(c) && c.resuelto_por !== 'ia' && c.resuelto_por !== 'ticket'; }, 'azul'],
     ['ticket', 'Pasó a desarrollo', function (c) { return !abierta(c) && c.resuelto_por === 'ticket'; }, 'naranja'],
     ['sin', 'Sin resolver', function (c) { return !abierta(c) && (c.resuelta === false || c.calificacion === 0); }, 'ambar'],
+    // (4-dic-2026) terminaron con «Queda pendiente de su lado» y nadie les ha dado su folio: se les da desde la conversación
+    ['folio', 'Falta su folio', function (c) { return !abierta(c) && !!c.pide_folio; }, 'naranja'],
     ['llamada_ce', 'Con llamada', function (c) { return !abierta(c) && !!c.llamada; }, 'violeta', 'Cerradas con llamada']
   ];
   // los dos bloques de abajo: primero las que suman (con su % del bloque) y luego las que son «de esas»
   var KGRUPOS = [
     { id: 'kpis-ab', t: 'Abiertas · en qué van', de: 'abiertas', suman: ['fila', 'ia', 'atencion'], dentro: ['contestar', 'leyo', 'mias', 'llamada_ab'] },
-    { id: 'kpis-ce', t: 'Cerradas · cómo terminaron', de: 'cerradas', suman: ['sola', 'persona', 'ticket'], dentro: ['sin', 'llamada_ce'] }
+    { id: 'kpis-ce', t: 'Cerradas · cómo terminaron', de: 'cerradas', suman: ['sola', 'persona', 'ticket'], dentro: ['sin', 'folio', 'llamada_ce'] }
   ];
   var KDESC = { contestar: 'De «En atención»', leyo: 'De «En atención»', mias: 'De «En atención»', llamada_ab: 'La pidieron o ya están en ella',
-    sin: 'No se resolvió o no le sirvió', llamada_ce: 'Hubo llamada' };
+    sin: 'No se resolvió o no le sirvió', folio: 'Quedó pendiente de nuestro lado: dale su folio', llamada_ce: 'Hubo llamada' };
   function vista(k) { return VISTAS.filter(function (v) { return v[0] === k; })[0]; }
 
   /* ---------- el periodo: por día o por mes, y «Todas las fechas» ----------
@@ -1145,6 +1150,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       a.push(CV.permiso_hasta && new Date(CV.permiso_hasta) > new Date() ? '<button class="btn" type="button" data-a="cuenta">Ver su cuenta</button>' : '<button class="btn" type="button" data-a="permiso"' + (CV.permiso_pedido && !CV.permiso_hasta ? ' disabled' : '') + '>' + (CV.permiso_pedido && !CV.permiso_hasta ? 'Esperando su permiso' : 'Pedir permiso para ver su cuenta') + '</button>');
       a.push('<button class="btn" type="button" data-a="ticket">Pasar a ticket</button>', '<button class="btn" type="button" data-a="regresar">Regresar a la fila</button>', '<button class="btn" type="button" data-a="terminar">Terminar</button>');
     }
+    // (4-dic-2026) terminó con «Queda pendiente de su lado» y sigue sin folio: cualquiera de soporte se lo da
+    if (puede() && c.estado === 'cerrada' && c.pide_folio) a.push('<button class="btn acento" type="button" data-a="ticket">Darle su folio</button>');
     $('cv-acc').innerHTML = a.join('');
     // los avisos de arriba: el resumen de la asistente, lo que pide el cliente y cómo va
     var av = [];
@@ -1627,8 +1634,13 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     try {
       if (a === 'tomar') { await toma(id); return; }
       b.disabled = true;
-      if (a === 'terminar') { pregunta('¿Se resolvió lo que pedía?', 'Al terminar, al cliente le sale «¿Te sirvió?» y te toca el siguiente de la fila.',
+      // (4-dic-2026, Héctor Daniel Nava: «Esto NO es no se solucionó») si falta algo de nuestro lado no es «No se resolvió»:
+      // se le da su folio (el ticket) y se le avisa cuando quede
+      if (a === 'terminar') { var cvc = CV.conv; pregunta(cvc.pide_folio ? 'Pide su folio' : '¿Se resolvió lo que pedía?',
+          cvc.pide_folio ? 'Dijo que queda pendiente de nuestro lado: dale su folio y le avisamos cuando quede.'
+            : 'Al terminar, al cliente le sale «¿Te sirvió?» y te toca el siguiente de la fila. Si falta algo de nuestro lado, no es «No se resolvió»: dale su folio.',
           [['Sí, se resolvió', 'ok', async function () { CV = await qc('cerrar', { id: id, resuelta: true }); fin(); }],
+           ['Queda pendiente de nuestro lado: darle folio', 'acento', function () { setTimeout(function () { pasaDesarrollo(cvc); }, 0); }],
            ['No se resolvió', 'peligro', async function () { CV = await qc('cerrar', { id: id, resuelta: false }); fin(); }]]); b.disabled = false; return; }
       if (a === 'regresar') { pregunta('¿La regresas a la fila?', 'La toma la siguiente persona disponible; al cliente le decimos que lo pasamos con alguien más.',
           [['Sí, regresarla', 'acento', async function () { await qc('regresar', { id: id }); cierraConv(); await carga(); }]]); b.disabled = false; return; }
@@ -1856,7 +1868,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     var res = String((c && c.resumen) || (CV && CV.resumen) || ''), sug = /Si va a ticket:\s*(Operaci[oó]n|Falla|Mejora)/i.exec(res);
     sug = sug ? ({ o: 'operacion', f: 'falla', m: 'mejora' })[sug[1].charAt(0).toLowerCase()] : '';
     var opc = function (v, t, x) { return '<label><input type="radio" name="tk-tipo" value="' + v + '"' + (sug === v ? ' checked' : '') + '><span><b>' + t + '</b><small>' + x + '</small></span></label>'; };
-    d.innerHTML = '<h3 id="dlg-t">Pasar a ticket</h3>'
+    d.innerHTML = '<h3 id="dlg-t">' + (c.estado === 'cerrada' ? 'Darle su folio' : 'Pasar a ticket') + '</h3>'
       + '<p>Para lo que no se resuelve en el chat. La conversación se cierra como «Ticket» y el cliente ve su folio. <b>Operación</b> le llega a Héctor Daniel Nava; <b>falla</b> o <b>mejora</b>, a Fernando Cadengo.</p>'
       + '<div class="ligar" id="tk-ligar" hidden><b>¿A otro cliente ya le pasó lo mismo?</b><span class="mut">Si ya hay un ticket abierto de esto, «Ligar a este» suma al cliente: cuando quede, les avisa a todos. Si no, abre uno nuevo abajo.</span>'
       + '<input type="search" id="tk-lq" placeholder="Busca en los tickets abiertos" aria-label="Buscar en los tickets abiertos"><ul id="tk-ll"></ul></div>'
@@ -1975,6 +1987,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
         { k: 'du', t: 'Duración con persona', n: 0, txt: dur(m.duracion_prom), tono: 'gris' },
         { k: 's', t: 'Les sirvió', n: 0, txt: pct(m.bien || 0, m.calificadas || 0), d: F0.format(m.calificadas || 0) + ' calificaron · la asistente ' + pct(m.bien_ia || 0, m.calificadas_ia || 0), tono: 'verde' },
         { k: 'sr', t: 'Sin resolver', n: m.sin_resolver || 0, tono: 'rojo' },
+        { k: 'pe', t: 'Pendientes de nuestro lado', n: m.pendientes || 0, d: (m.pide_folio ? F0.format(m.pide_folio) + ' sin folio todavía' : 'todas con su folio'), tono: 'ambar' },
         { k: 'ab', t: 'Se fueron de la fila', n: m.abandonos || 0, d: 'antes de que los atendieran', tono: 'ambar' },
         { k: 'sn', t: 'Se quedaron sin respuesta', n: m.sin_respuesta || 0, d: 'el cliente fue el último en escribir', tono: 'rojo' },
         { k: 'tk', t: 'Pasó a desarrollo', n: m.tickets || 0, d: pct(m.tickets || 0, tot) + ' del total', tono: 'naranja' },
@@ -2302,7 +2315,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
         ws.getRow(f0 + 1 + i).values = [fechaHora(c.creada), c.cliente || c.usuario || '', c.cuenta || '', SIS_TXT[c.sistema] || c.sistema, EST_TXT[c.estado] || c.estado, c.tema || '',
           c.espera_seg != null ? Math.round(c.espera_seg / 60) : '', c.agente_nombre || (c.resuelto_por === 'ia' ? 'La asistente' : ''),
           c.resuelto_por === 'ia' ? 'La asistente' : c.resuelto_por === 'llamada' ? 'Con llamada' : c.resuelto_por ? 'Una persona' : '',
-          c.resuelta === true ? 'Sí' : c.resuelta === false ? 'No' : '', c.calificacion === 1 ? 'Sí' : c.calificacion === 0 ? 'No' : '', c.llamada ? 'Sí' : ''];
+          c.resuelta === true ? 'Sí' : c.resuelta === false ? 'No' : c.pendiente ? 'Pendiente de nuestro lado' : '', c.calificacion === 1 ? 'Sí' : c.calificacion === 0 ? 'No' : '', c.llamada ? 'Sí' : ''];
       });
       if (L.length) MK.cuerpo(ws, f0 + 1, f0 + L.length, 1, head.length);
       ws.views = [{ state: 'frozen', ySplit: f0 }];
@@ -2348,7 +2361,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       hoja('Resumen', ['Qué', 'Cuánto'], [['Conversaciones', m.total || 0], ['Resolvió la asistente sola', m.solo_ia || 0], ['Atendió una persona', m.con_persona || 0], ['Con llamada', m.llamadas || 0],
         ['Espera promedio en la fila (min)', min(m.espera_prom)], ['Espera más larga (min)', min(m.espera_max)], ['Atendidos en menos de 2 min', m.menos_2min || 0], ['Atendidos', m.atendidas || 0],
         ['Primera respuesta promedio (min)', min(m.primera_prom)], ['Duración promedio con persona (min)', min(m.duracion_prom)], ['Calificaron', m.calificadas || 0], ['Les sirvió', m.bien || 0],
-        ['Sin resolver', m.sin_resolver || 0], ['Se fueron de la fila sin que los atendieran', m.abandonos || 0], ['Se quedaron sin respuesta nuestra', m.sin_respuesta || 0],
+        ['Sin resolver', m.sin_resolver || 0], ['Pendientes de nuestro lado', m.pendientes || 0], ['De esas, sin folio todavía', m.pide_folio || 0], ['Se fueron de la fila sin que los atendieran', m.abandonos || 0], ['Se quedaron sin respuesta nuestra', m.sin_respuesta || 0],
         ['Llegaron fuera de horario', m.fuera_horario || 0], ['Pasaron a desarrollo', m.tickets || 0],
         ['Tickets que ya quedaron', (m.tickets_estado || {}).listo || 0], ['Días en promedio para que quede', (m.tickets_estado || {}).dias_prom != null ? Number(m.tickets_estado.dias_prom) : ''],
         ['Tickets por trabajar', ((m.tickets_estado || {}).revisar || 0) + ((m.tickets_estado || {}).proceso || 0)]], [40, 14]);
