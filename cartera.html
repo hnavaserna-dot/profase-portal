@@ -1587,9 +1587,11 @@ function pasa(r,o){
   if(!o.ven&&OCU(D.cli[r.cli][2])) return false;
   if(!o.sinMod&&!o.ven&&!S.mod.has(r.mod)) return false;
   if(!o.sinEst){
-    if(!S.estc.has(catDe(r,o.ven))) return false;
-    if(S.marca.size&&!S.marca.has(r.st)) return false;
-    if(S.motivo.size&&!S.motivo.has(r.mot||'—')) return false;
+    // o.apl (Aplicaciones y sus Excel, 4-dic-2026): lo de público en general que sacó la regla automática cuenta como normal
+    const ag=o.apl&&aplGenFuera(r);
+    if(!S.estc.has(catDe(r,o.ven))&&!(ag&&S.estc.has(r.alerta?'origen':'dentro'))) return false;
+    if(S.marca.size&&!S.marca.has(r.st)&&!(ag&&S.marca.has('normal'))) return false;
+    if(S.motivo.size&&!S.motivo.has(r.mot||'—')&&!(ag&&S.motivo.has('—'))) return false;
   }
   // Aplicaciones (FILTROS › Aplicaciones): las empresas con aplicaciones posibles y el estado de la relación
   if(!o.ven&&(S.aplE.size||S.aplT.size)&&!pasaApl(r)) return false;
@@ -1906,7 +1908,8 @@ function modulos(base,cuales,conApl){
   if(conApl===false) return box;
   // «Se puede aplicar» (4-nov-2026): lo que los anticipos y notas de crédito a favor podrían cerrar o reducir de las
   // facturas (demostrativo); al picarla, solo las empresas con aplicaciones posibles
-  const ap=aplSuma(base), sola=S.aplE.size===1&&S.aplE.has('con');
+  // con lo de público en general que la regla saca de la Cartera (aplGenFuera), igual que el Excel de aplicaciones
+  const ap=aplSuma(base.concat(ROWS.filter(r=>aplGenFuera(r)&&esFacApl(r)&&!pasa(r,{sinMod:true})&&pasa(r,{sinMod:true,apl:true})))), sola=S.aplE.size===1&&S.aplE.has('con');
   const b=el('button','mod apl'); b.type='button'; b.dataset.rubro='apl'; b.setAttribute('aria-pressed',sola);
   const k=el('div','k'); const d=el('span','dot'); d.style.background='var(--accent)';
   k.appendChild(d); k.appendChild(document.createTextNode('Se puede aplicar')); b.appendChild(k);
@@ -2065,6 +2068,7 @@ function abreModal(){
 /* los documentos de la ventana: los de la empresa con los filtros del resumen que son de documentos (moneda, año, método,
    plantilla, antigüedad, búsqueda y estatus del reporte); lo cancelado lo decide el filtro de la ventana */
 const docsVentana=ci=>ROWS.filter(r=>r.cli===ci&&pasa(r,{ven:true}));
+const docsVentanaApl=ci=>ROWS.filter(r=>r.cli===ci&&pasa(r,{ven:true,apl:true}));   // con lo de público en general (aplGenFuera)
 const docsCliente=()=>docsVentana(S.cliente);
 /* los filtros propios de la ventana (botón FILTROS): cliente o proveedor, saldo (sin signo) y días de atraso, fecha del
    CFDI, plantilla y estatus, y en Todos y Terceros, el rol, la naturaleza y la cuenta contable de los terceros. Se quedan
@@ -2493,7 +2497,7 @@ function pintaModal(){
   const lista=el('div','mlist');
   N_VEN=0;
   if(S.tab==='apl'){
-    S.sel=new Set(); pestanaApl(todos,lista,m);
+    S.sel=new Set(); pestanaApl(docsVentanaApl(S.cliente).filter(r=>LADO[S.lado].includes(r.mod)).filter(pasaMF),lista,m);
   } else if(S.tab==='can'){
     S.sel=new Set(); pestanaCan(lista);
   } else listaDocs(lista,m,base,todos);
@@ -4202,7 +4206,14 @@ const nomLimpio=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLower
   .split(' ').filter(w=>w&&!SUF_NOM.has(w)).join(' ');
 const ladoFac=r=>r.mod===0?0:r.mod===1?1:-1;            // 0: clientes; 1: proveedores
 const ladoDoc=r=>(r.mod===2||r.mod===4)?0:(r.mod===3||r.mod===5)?1:-1;
-const aplVig=r=>r.est!=='Cancelada'&&r.st!=='fuera'&&!r.satCan;
+/* Público en general en Aplicaciones (4-dic-2026; Fernando Barbosa, por Fernando Cadengo: «no le está contemplando las
+   facturas de público en general»; «1. a, 2. b», «Si así es»; nivel 1): lo que tiene como contraparte XAXX010101000 y la
+   regla automática «RFC genérico nacional» dejó «Fuera del reporte» sí entra en Aplicaciones, en su tarjeta y en sus dos
+   Excel, como cualquier otra y sin nota aparte (la pantalla lo empareja por nombre o importe exacto: cpKey, «rev»). Los
+   saldos y el IVA de la Cartera siguen sin contarlo. No entra lo marcado a mano (manda sobre la regla) ni lo de una empresa
+   que está completa «Fuera del reporte». */
+const aplGenFuera=r=>r.st==='fuera'&&r.por==='regla'&&r.rg==='rfc_generico'&&(()=>{ const e=ESTC.porRfc.get(rfcDe(r)); return !(e&&viva(e)&&stDe(e)==='fuera'); })();
+const aplVig=r=>r.est!=='Cancelada'&&(r.st!=='fuera'||aplGenFuera(r))&&!r.satCan;
 const esFacApl=r=>ladoFac(r)>=0&&aplVig(r)&&r.saldo>0.005;
 const esDocApl=r=>ladoDoc(r)>=0&&aplVig(r)&&r.saldo<-0.005;
 const cpRfc=r=>String((D.cp[r.cp]||[])[0]||'').toUpperCase().trim();
@@ -5372,9 +5383,9 @@ async function exportaAplicaciones(ci){
   const EX=await cargaExcelJS();
   await cargaUuids([D.cli[ci][2]]);
   const c=D.cli[ci], MK=window.PROFASE_MARCA;
-  const facs=aplFacsDe(docsVentana(ci).filter(pasaMF));
+  const facs=aplFacsDe(docsVentanaApl(ci).filter(pasaMF));
   // los anticipos y notas (los mismos filtros de la ventana) y las canceladas (los de la pestaña «Canceladas»)
-  const ext=aplDocsDe(facs,docsVentana(ci).filter(r=>pasaMF(r)),false);
+  const ext=aplDocsDe(facs,docsVentanaApl(ci).filter(r=>pasaMF(r)),false);
   ext.can=await aplCanTrae([ci],cd=>cnPasaVentana(cd));
   const wb=MK.libro(EX,'Aplicaciones · '+c[1]);
   // 3-dic-2026 (versión 6 de Fernando Barbosa): primero el Diagnóstico y el Trabajo por tipo (se llenan al final)
@@ -5414,7 +5425,7 @@ const APL_RES=[['Facturas vigentes con saldo','n'],['Saldos facturas con IVA','s
 let APLG_TXT=null;
 const APLG_LAB='Excel de aplicaciones';
 const APLG={lado:'2',que:'t'};
-const aplGenBase=()=>ROWS.filter(r=>esFacApl(r)&&pasa(r,{sinMod:true}));
+const aplGenBase=()=>ROWS.filter(r=>esFacApl(r)&&pasa(r,{sinMod:true,apl:true}));
 function botonAplGen(){
   const b=el('button','xls xlgen',APLG_TXT||APLG_LAB); b.type='button'; b.id='xlapl'; b.disabled=!!APLG_TXT; b.setAttribute('data-excel',APLG_LAB);
   b.title='Las aplicaciones de anticipos y notas de crédito de todas las empresas con lo filtrado: resumen por grupo y empresa, clientes, proveedores, anticipos, notas de crédito y canceladas (demostrativo)';
@@ -5534,7 +5545,7 @@ async function exportaAplGeneral(paso,op){
   // los anticipos y notas de esas empresas (los mismos filtros; con «solo donde se aplica algo», solo los que se aplican) y
   // sus canceladas (la puerta de la pestaña «Canceladas», una empresa por llamada)
   const orden=[...emps];
-  const ext=aplDocsDe(facs,op.solo?[]:ROWS.filter(r=>esDocApl(r)&&emps.has(r.cli)&&(op.lado==null||ladoDoc(r)===op.lado)&&pasa(r,{sinMod:true})),op.solo);
+  const ext=aplDocsDe(facs,op.solo?[]:ROWS.filter(r=>esDocApl(r)&&emps.has(r.cli)&&(op.lado==null||ladoDoc(r)===op.lado)&&pasa(r,{sinMod:true,apl:true})),op.solo);
   paso('Trayendo las canceladas…'); await espera();
   ext.can=await aplCanTrae(orden,cd=>op.lado==null||(cd.lado==='prov'?1:0)===op.lado,(k,t)=>paso('Trayendo las canceladas… '+F.int.format(k)+' de '+plural(t,'empresa','empresas')));
   paso('Armando el Excel…'); await espera();
