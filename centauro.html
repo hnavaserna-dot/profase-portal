@@ -963,7 +963,20 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
   }
   function cuenta(n, uno, varios) { n = +n || 0; return n.toLocaleString('es-MX') + ' ' + (n === 1 ? uno : varios); }
   function falla(e, que) { return window.PORTAL && PORTAL.falla ? PORTAL.falla(e, que) : (String((e && (e.message || e.error_description || e.msg)) || '').replace(/^.*?ERROR:\s*/, '') || 'No se pudo. Qué hacer: vuelve a intentar en un momento.'); }
-  async function rpc(fn, args) { var r = await P.sb.rpc(fn, args || {}); if (r.error) throw r.error; return r.data; }
+  /* Revisión nocturna 4-dic-2026: lo primero que pide cada pantalla de Centauro sale al mismo tiempo que cen_estado (antes,
+     hasta que cen_estado contestaba, ~0.15 s después) y, en la Bóveda, la lista de XML al mismo tiempo que la de los clientes
+     (antes, hasta que esa contestaba: en «Comprobar real», ~1.3 s después). Son las mismas funciones con lo mismo (todas solo
+     leen y la base decide quién ve qué igual que antes) y se pintan en el mismo orden; si al usarla ya no coincide lo que se
+     pide (otra pantalla u otros filtros), se pide como antes, y lo adelantado solo vale para la primera carga. */
+  var ADEL = {};
+  function llaveRpc(fn, args) { return fn + '|' + JSON.stringify(args || {}); }
+  function adelanta(fn, args) {
+    try { var pr = Promise.resolve(P.sb.rpc(fn, args || {})); pr.catch(function () {}); ADEL[llaveRpc(fn, args)] = pr; } catch (e) {}
+  }
+  async function rpc(fn, args) {
+    var k = llaveRpc(fn, args), a = ADEL[k]; if (a) delete ADEL[k];
+    var r = a ? await a : await P.sb.rpc(fn, args || {}); if (r.error) throw r.error; return r.data;
+  }
   function avisa(t) { $('aviso').textContent = t; $('aviso').hidden = false; clearTimeout(avisa.t); avisa.t = setTimeout(function () { $('aviso').hidden = true; }, 9000); }
   function error(t) { t = window.PORTAL && PORTAL.conQueHacer ? PORTAL.conQueHacer(t) : t; $('error').textContent = t; $('error').hidden = !t; if (t) { clearTimeout(error.t); error.t = setTimeout(function () { $('error').hidden = true; }, /Qué hacer/.test(t) ? 30000 : 12000); } }
   function chip(t, c) { return '<span class="chip ' + (c || '') + '">' + esc(t) + '</span>'; }
@@ -5251,11 +5264,25 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     else if (S === 'comovamos') await cargaComoVamos();
     else await cargaReportes();
   }
+  /* Lo primero que pide cada pantalla, con lo mismo que ella (ver ADEL, arriba). La Bóveda, también su lista de XML con los
+     filtros como están al abrir; si llega de «Lo que llegó» del expediente (otro cliente y día), esa no se adelanta. */
+  function adelantaSeccion() {
+    var L = { boveda: [['cen_xml_clientes'], ['cen_xml_sin_bajar']], reportes: [['cen_xml_clientes']], canceladas: [['sat_resumen']],
+      '69b': [['sat_69b_lista'], ['sat_resumen']], declaraciones: [['cen_decl_clientes'], ['cen_decl_rev_resumen', { p: {} }]],
+      ficha: [['cen_decl_ficha', { p: {} }]], devoluciones: [['cen_decl_dev', { p: {} }]], certificados: [['cen_cert_lista', { p: {} }]],
+      comovamos: [['cen_decl_como_vamos', { p: {} }]] }[S] || [];
+    L.forEach(function (x) { adelanta(x[0], x[1]); });
+    if (S === 'boveda') {
+      var pide = null; try { pide = sessionStorage.getItem('cen-xml-abre'); } catch (e) { pide = null; }
+      if (!pide) try { adelanta('cen_xml_lista', { p: Object.assign(filtroB(), { max: 300, desde_n: 0 }) }); } catch (e) {}
+    }
+  }
   async function arranca() {
     try {
       if (!P) { $('cargando').textContent = 'Sin conexión con la base. Qué hacer: recarga la página.'; return; }
       var p = await P.listo; if (!p) return;
       if (window.top === window.self) $('logo').hidden = false;
+      adelantaSeccion();   // revisión nocturna 4-dic-2026 (arriba, ADEL): lo primero de la pantalla, junto con cen_estado
       EST = await rpc('cen_estado');
       if (!EST || !EST.ve) throw new Error('Centauro lo ven, por ahora, Héctor Daniel Nava, Héctor Nava Ramos, Fernando Gutiérrez, Fernando Cadengo y Francisco Rivera.');
       CONSULTA = !!P.consulta || !!EST.consulta;
@@ -5264,6 +5291,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
       $('titulo').textContent = TIT[S][0]; $('desc').textContent = TIT[S][1];
       try { document.title = 'Portal PROFASE · Centauro · ' + TIT[S][0]; } catch (e) {}
       await carga();
+      ADEL = {};   // lo adelantado solo vale para la primera carga
       $('cargando').hidden = true; $('s-' + S).hidden = false;
     } catch (e) { $('cargando').hidden = true; error(falla(e)); }
   }
