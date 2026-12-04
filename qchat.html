@@ -707,20 +707,36 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     return '<span class="mut">—</span>';
   }
   function conversaciones() { return (DATOS && DATOS.conversaciones) || []; }
+  // (Héctor Daniel Nava, 4-dic-2026, 12:14, con la captura de «Tu trabajo · Q Chat»: «reorganiza esta para poder ver los
+  // totales; cerrados y los abiertos y los abiertos en qué estatus están y demás»). Abierta = en la fila, con la asistente o en
+  // atención; todo lo demás es cerrada. Abiertas + Cerradas = Total; En la fila + Con la asistente ahora + En atención =
+  // Abiertas; Resolvió la asistente + Atendió una persona + Pasó a desarrollo = Cerradas. Las demás son «de esas» (se enciman).
+  // El 5.º dato, si lo hay, es el título de la lista (las dos «Con llamada» se distinguen ahí).
+  function abierta(c) { return c.estado === 'fila' || c.estado === 'ia' || c.estado === 'atencion'; }
   var VISTAS = [
+    ['abiertas', 'Abiertas', abierta, 'naranja', 'Abiertas'],
+    ['cerradas', 'Cerradas', function (c) { return !abierta(c); }, 'verde', 'Cerradas'],
     ['fila', 'En la fila', function (c) { return c.estado === 'fila'; }, 'rojo'],
-    ['mias', 'Mías', function (c) { return c.estado === 'atencion' && YO && c.agente === YO.usuario; }, 'naranja'],
+    ['ia', 'Con la asistente ahora', function (c) { return c.estado === 'ia'; }, 'violeta'],
+    ['atencion', 'En atención', function (c) { return c.estado === 'atencion'; }, 'azul'],
     ['contestar', 'Esperan respuesta', function (c) { return c.estado === 'atencion' && c.sin_contestar; }, 'ambar'],
     // (26-nov-2026) leyó lo último que le escribimos (✓✓ azul) y ya no está en el chat: si ya quedó, se puede terminar
     ['leyo', 'Ya leyó y se fue', function (c) { return c.estado === 'atencion' && !!c.leyo_se_fue; }, 'verde'],
-    ['atencion', 'En atención', function (c) { return c.estado === 'atencion'; }, 'azul'],
-    ['ia', 'Con la asistente ahora', function (c) { return c.estado === 'ia'; }, 'violeta'],
-    ['sola', 'Resolvió la asistente', function (c) { return c.estado === 'cerrada' && c.resuelto_por === 'ia'; }, 'verde'],
-    ['persona', 'Atendió una persona', function (c) { return c.estado === 'cerrada' && c.resuelto_por !== 'ia' && c.resuelto_por !== 'ticket'; }, 'azul'],
-    ['llamadas', 'Con llamada', function (c) { return !!c.llamada; }, 'violeta'],
-    ['ticket', 'Pasó a desarrollo', function (c) { return c.resuelto_por === 'ticket'; }, 'naranja'],
-    ['sin', 'Sin resolver', function (c) { return c.estado === 'cerrada' && (c.resuelta === false || c.calificacion === 0); }, 'ambar']
+    ['mias', 'Mías', function (c) { return c.estado === 'atencion' && YO && c.agente === YO.usuario; }, 'naranja'],
+    ['llamada_ab', 'Con llamada', function (c) { return abierta(c) && !!c.llamada; }, 'violeta', 'Abiertas con llamada'],
+    ['sola', 'Resolvió la asistente', function (c) { return !abierta(c) && c.resuelto_por === 'ia'; }, 'verde'],
+    ['persona', 'Atendió una persona', function (c) { return !abierta(c) && c.resuelto_por !== 'ia' && c.resuelto_por !== 'ticket'; }, 'azul'],
+    ['ticket', 'Pasó a desarrollo', function (c) { return !abierta(c) && c.resuelto_por === 'ticket'; }, 'naranja'],
+    ['sin', 'Sin resolver', function (c) { return !abierta(c) && (c.resuelta === false || c.calificacion === 0); }, 'ambar'],
+    ['llamada_ce', 'Con llamada', function (c) { return !abierta(c) && !!c.llamada; }, 'violeta', 'Cerradas con llamada']
   ];
+  // los dos bloques de abajo: primero las que suman (con su % del bloque) y luego las que son «de esas»
+  var KGRUPOS = [
+    { id: 'kpis-ab', t: 'Abiertas · en qué van', de: 'abiertas', suman: ['fila', 'ia', 'atencion'], dentro: ['contestar', 'leyo', 'mias', 'llamada_ab'] },
+    { id: 'kpis-ce', t: 'Cerradas · cómo terminaron', de: 'cerradas', suman: ['sola', 'persona', 'ticket'], dentro: ['sin', 'llamada_ce'] }
+  ];
+  var KDESC = { contestar: 'De «En atención»', leyo: 'De «En atención»', mias: 'De «En atención»', llamada_ab: 'La pidieron o ya están en ella',
+    sin: 'No se resolvió o no le sirvió', llamada_ce: 'Hubo llamada' };
   function vista(k) { return VISTAS.filter(function (v) { return v[0] === k; })[0]; }
 
   /* ---------- el periodo: por día o por mes, y «Todas las fechas» ----------
@@ -850,20 +866,44 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     // la fila es la de hoy, se vea el mes que se vea: «Tomar el siguiente de la fila» siempre dice cuántos esperan
     var b = baseLista(), fila = baseLista(true).filter(vista('fila')[2]).length;
     var libre = puede() && DATOS && DATOS.yo && DATOS.yo.disponible;
-    PROFASE_PILAS.pinta($('kpis'), {
+    var caja = $('kpis');
+    if (!$('kpis-tot')) caja.innerHTML = '<div id="kpis-tot"></div><div id="kpis-ab"></div><div id="kpis-ce"></div>';
+    caja.hidden = false;
+    var N = {};
+    VISTAS.forEach(function (v) { N[v[0]] = b.filter(v[2]).length; });
+    function pila(k, extra) {
+      var v = vista(k), n = N[k];
+      var p = { k: k, t: v[1], n: n, tono: v[3], on: VISTA === k,
+        tag: (k === 'mias' && n) || (k === 'fila' && n && libre) || (k === 'leyo' && YO && b.some(function (c) { return v[2](c) && c.agente === YO.usuario; })) ? 'Te toca' : '' };
+      for (var x in extra) p[x] = extra[x];
+      return p;
+    }
+    function alPicar(k) { VISTA = (k === 'total' || VISTA === k) ? '' : k; if (PAG) PAG.inicio(); pinta(); }
+    // arriba: Total, Abiertas y Cerradas (Abiertas + Cerradas = Total); su barrita dice cómo se reparten
+    // (Héctor Daniel Nava, 4-dic-2026, 11:28: «no veo un "total"»): el total del periodo, con la búsqueda y los FILTROS; al
+    // picarlo se ve toda la lista (quita la pila escogida)
+    PROFASE_PILAS.pinta($('kpis-tot'), {
       titulo: 'Tu trabajo · Q Chat',
       meta: 'Se pone al día solo cada pocos segundos',
-      // (Héctor Daniel Nava, 4-dic-2026, 11:28, con la captura de Tu trabajo: «no veo un "total"»): la primera pila es el total
-      // del periodo, con la búsqueda y los FILTROS; al picarla se ve toda la lista (quita la pila escogida)
-      pilas: [{ k: 'total', t: 'Total', n: b.length, d: perTxt() + (conAbiertas() ? ' y las abiertas' : ''), tono: 'azul', on: false }].concat(VISTAS.map(function (v) {
-        var n = b.filter(v[2]).length;
-        return { k: v[0], t: v[1], n: n, tono: v[3], on: VISTA === v[0],
-          tag: (v[0] === 'mias' && n) || (v[0] === 'fila' && n && libre) || (v[0] === 'leyo' && YO && b.some(function (c) { return v[2](c) && c.agente === YO.usuario; })) ? 'Te toca' : '' };
-      })),
-      alPicar: function (k) { VISTA = (k === 'total' || VISTA === k) ? '' : k; if (PAG) PAG.inicio(); pinta(); },
-      boton: puede() ? { t: 'Tomar el siguiente de la fila', n: fila, alPicar: tomaSiguiente } :
-        { t: 'Empezar a revisar', n: LISTA.length, alPicar: function () { if (!LISTA.length) return; COLA = LISTA.map(function (c) { return c.id; }); abre(COLA[0]); } },
-      nota: puede() ? 'La fila va por orden de llegada: el primero que llegó es el siguiente.' : 'Abre la primera de la lista; en ella, «Siguiente ›» pasa a la que sigue.'
+      pilas: [{ k: 'total', t: 'Total', n: b.length, d: perTxt() + (conAbiertas() ? ' y las abiertas' : ''), tono: 'azul', on: false },
+        pila('abiertas', { d: 'En la fila, con la asistente o en atención',
+          mini: [{ v: N.fila, tono: 'rojo' }, { v: N.ia, tono: 'violeta' }, { v: N.atencion, tono: 'azul' }] }),
+        pila('cerradas', { d: 'Por la asistente, una persona o desarrollo',
+          mini: [{ v: N.sola, tono: 'verde' }, { v: N.persona, tono: 'azul' }, { v: N.ticket, tono: 'naranja' }] })],
+      alPicar: alPicar
+    });
+    KGRUPOS.forEach(function (g, i) {
+      var tot = N[g.de], ultimo = i === KGRUPOS.length - 1;
+      PROFASE_PILAS.pinta($(g.id), {
+        titulo: g.t,
+        meta: tot ? 'Las primeras tres suman las ' + F0.format(tot) + ' ' + g.de : 'No hay ' + g.de,
+        pilas: g.suman.map(function (k) { return pila(k, { d: tot ? Math.round(N[k] * 100 / tot) + ' % de las ' + g.de : '' }); })
+          .concat(g.dentro.map(function (k) { return pila(k, { d: KDESC[k] }); })),
+        alPicar: alPicar,
+        boton: !ultimo ? null : puede() ? { t: 'Tomar el siguiente de la fila', n: fila, alPicar: tomaSiguiente } :
+          { t: 'Empezar a revisar', n: LISTA.length, alPicar: function () { if (!LISTA.length) return; COLA = LISTA.map(function (c) { return c.id; }); abre(COLA[0]); } },
+        nota: !ultimo ? '' : puede() ? 'La fila va por orden de llegada: el primero que llegó es el siguiente.' : 'Abre la primera de la lista; en ella, «Siguiente ›» pasa a la que sigue.'
+      });
     });
   }
   function pintaYo() {
@@ -893,7 +933,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     pintaPer();   // también «Ayer» y los límites de ‹ › al pasar la medianoche
     LISTA = filtradas();
     var v = vista(VISTA);
-    $('t-lista').textContent = v ? v[1] : 'Conversaciones';
+    $('t-lista').textContent = v ? (v[4] || v[1]) : 'Conversaciones';
     // cuántas y de qué periodo; si Quo no alcanza a traer todo (más de 600 o de más de 400 días atrás), se dice
     $('t-cuenta').textContent = F0.format(LISTA.length) + (LISTA.length === 1 ? ' conversación' : ' conversaciones') + ' · '
       + perTxt() + (conAbiertas() ? ' y las abiertas' : '')
