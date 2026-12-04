@@ -637,7 +637,7 @@ label.soltar,label.soltar b,label.soltar small,label.soltar span{
 .lupa-pie{margin:-4px 0 14px;font-size:.6rem;color:var(--tenue);line-height:1.6}
 
 /* ---------- Explorar información ---------- */
-.explora{display:grid;grid-template-columns:repeat(auto-fit,minmax(318px,1fr));gap:10px}
+.explora{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(318px,100%),1fr));gap:10px}
 .cat{display:flex;align-items:center;gap:13px;width:100%;text-align:left;cursor:pointer;font:inherit;color:inherit;
   background:rgba(255,255,255,.015);border:1px solid var(--line);border-radius:.75rem;padding:14px 15px;transition:.15s;min-width:0}
 .cat:hover{background:rgba(13,49,65,.66);border-color:rgba(22,132,189,.3);transform:translateY(-1px)}
@@ -1218,6 +1218,7 @@ function pagosQueCubren(c, lista){
   if(g) clientes.forEach(function(x){ if(String(x.grupo||'').trim()===g) delGrupo[x.id]=1; });
   return (lista||pagos).filter(function(p){
     if(esFacturita(p)) return false;            // los timbres no suman vigencia
+    if(p.abono) return false;                   // un abono a una factura que ya se empezó a pagar no abre otro ciclo (4-dic-2026)
     if(p.clienteId===c.id) return true;
     return !!(p.cubreGrupo && delGrupo[p.clienteId]);
   });
@@ -2800,7 +2801,7 @@ function vistaPagos(){
   let h='';
   h+='<div class="page-head"><div><h1>Pagos y vigencia</h1>';
   h+='<p>El historial completo. Abre un renglón para ver su detalle, sus archivos y editarlo.</p></div>';
-  h+=(soloLectura()?'<span class="chip neutral"><span class="dot"></span>Sólo lectura</span>':'<button class="btn accent" data-pago="">Registrar pago</button>')+'</div>';
+  h+=(soloLectura()?'<span class="chip neutral"><span class="dot"></span>Sólo lectura</span>':'<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-subirformato>Bajar el formato</button><button class="btn sm" data-subirpagos>Subir pagos desde Excel</button><button class="btn accent" data-pago="">Registrar pago</button></span>')+'</div>';
 
   const todos=pagosTodos();
   const lista=pagosVisibles();
@@ -4060,7 +4061,7 @@ function modalPago(idCliente, idPago){
 
   const plazoIni = (p && Number(p.dias)>0) ? Number(p.dias) : (c?diasDelCiclo(c):30);
   b+='<div class="field wide"><label>Plazo que cubre este pago</label><div class="picker" id="pick-plazo">'+
-     [[30,'30 días','Mensualidad'],[360,'360 días','Anualidad']].map(function(o){
+     [[30,'30 días','Mensualidad'],[360,'360 días','Anualidad']].concat([30,360].indexOf(plazoIni)<0?[[plazoIni,plazoIni+' días',plazoIni>=180?'Anualidad':'Plazo del pago']]:[]).map(function(o){
        return '<button type="button" data-plazo="'+o[0]+'" aria-pressed="'+(plazoIni===o[0])+'" '+
               'style="--c:var(--t-azul)">'+o[1]+' · '+o[2]+'</button>'; }).join('')+
      '</div><span class="help">Es lo que se le suma a la vigencia. No tiene que coincidir con el esquema '+
@@ -4495,9 +4496,10 @@ async function guardarPago(){
 
   // Campos que ya no se capturan: si el movimiento los traía de la carga inicial, se conservan.
   if(existente){
-    ['referencia','pagadoPor','facturaRazon','facturaFecha'].forEach(function(k){
+    ['referencia','pagadoPor','facturaRazon','facturaFecha','abono','origen'].forEach(function(k){
       if(existente[k]) datos[k]=existente[k];
     });
+    if(existente.abono) datos.dias=0;   // un abono sigue sin abrir ciclo aunque se edite (4-dic-2026)
     if(existente.etiquetas && existente.etiquetas.length) datos.etiquetas=existente.etiquetas;
   }
 
@@ -7675,6 +7677,265 @@ function pintaNav(){
   n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(m.id!=='cqt'||cqAdmin())&&(m.id!=='cqk'||cqAdmin())&&(!m.mas||vista===m.id)).map(m=>
     '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
 }
+/* =========================================================
+   SUBIR PAGOS DESDE EXCEL (4-dic-2026, Fernando Cadengo)
+   Pagos y vigencia › «Subir pagos desde Excel»: lee una hoja con FECHA, RFC, MONTO y, si los trae, CLIENTE,
+   CUENTA EN EL CRM, MÉTODO, FOLIO FACTURA, FECHA FACTURA, PLAZO (DÍAS), SERVICIO y COMENTARIO; liga cada renglón a
+   su cuenta (por su nombre en el CRM, por RFC o por el nombre del cliente) y enseña antes qué hará: si el mismo
+   depósito ya está en «Sin asignar» (misma fecha ±3 días y mismo monto) le pone su cuenta, folio y plazo, sin
+   duplicarlo; si ya estaba en su cuenta no lo toca; si no está, lo agrega como «Registrar pago». A una cuenta sin
+   RFC le pone el del Excel. Al confirmar recalcula la vigencia de cada cuenta tocada. El plazo lo trae el Excel
+   (365, 30 o ABONO: la segunda parte de un pago en partes, que no abre otro ciclo); si no, el del plan. Nada se borra.
+   ========================================================= */
+let SUBIR_LISTA=null;
+function subirDia(s){ const p=String(s||'').slice(0,10).split('-'); return p.length===3?p[2]+'/'+p[1]+'/'+p[0]:String(s||''); }   // dd/mm/aaaa
+const SUBIR_COLS={
+  fecha:['FECHA','FECHA DE PAGO','FECHA DEL DEPOSITO','FECHA DEPOSITO'],
+  rfc:['RFC'], cliente:['CLIENTE','NOMBRE','RAZON SOCIAL'], cuenta:['CUENTA EN EL CRM','CUENTA'],
+  monto:['MONTO','IMPORTE','DEPOSITO','MONTO PAGADO'],
+  metodo:['METODO','FORMA DE PAGO','METODO DE PAGO'],
+  folio:['FOLIO FACTURA','FOLIO','FACTURA'], ffac:['FECHA FACTURA','FECHA DE FACTURA'],
+  dias:['PLAZO (DIAS)','PLAZO','DIAS'], servicio:['SERVICIO'], coment:['COMENTARIO','NOTA','NOTAS']
+};
+function subirNorm(s){ return String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim(); }
+function subirRfc(s){ return String(s==null?'':s).toUpperCase().replace(/[^A-Z0-9&Ñ]/g,''); }
+function subirCelda(v){
+  if(v==null) return '';
+  if(v instanceof Date) return v;
+  if(typeof v==='object'){
+    if(v.richText) return v.richText.map(function(x){ return x.text; }).join('');
+    if('result' in v) return subirCelda(v.result);
+    if(v.text!=null) return subirCelda(v.text);
+    return '';
+  }
+  return v;
+}
+function subirFecha(v){
+  if(v instanceof Date && !isNaN(v)) return v.getUTCFullYear()+'-'+('0'+(v.getUTCMonth()+1)).slice(-2)+'-'+('0'+v.getUTCDate()).slice(-2);
+  if(typeof v==='number' && v>20000 && v<80000){ const d=new Date(Math.round((v-25569)*864e5)); return subirFecha(d); }
+  const s=String(v||'').trim();
+  let m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s); if(m) return m[1]+'-'+m[2]+'-'+m[3];
+  m=/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/.exec(s);
+  if(m){ const y=m[3].length===2?'20'+m[3]:m[3]; return y+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[1]).slice(-2); }
+  return '';
+}
+function subirNum(v){
+  if(typeof v==='number') return v;
+  const s=String(v==null?'':v).replace(/[$\s,]/g,'');
+  const n=Number(s); return s!==''&&isFinite(n)?n:NaN;
+}
+function subirMetodo(s){
+  const t=subirNorm(s);
+  if(!t) return 'Transferencia SPEI';
+  if(/SPEI|TRANSF/.test(t)) return 'Transferencia SPEI';
+  if(/VENTANILLA|DEPOSITO|DEP\b/.test(t)) return 'Depósito en ventanilla';
+  if(/TARJETA|OPENPAY|CREDITO|DEBITO/.test(t)) return 'Tarjeta';
+  if(/EFECTIVO/.test(t)) return 'Efectivo';
+  if(/TRASPASO|INTERNO/.test(t)) return 'Traspaso interno';
+  return 'Otro';
+}
+async function subirLee(file){
+  const EX=await window.PROFASE_MARCA.excelJS(), wb=new EX.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  const hojas=wb.worksheets.filter(function(ws){ return ws.state!=='hidden'&&ws.state!=='veryHidden'; });
+  for(let h=0;h<hojas.length;h++){
+    const ws=hojas[h], tope=Math.min(ws.rowCount,3000);
+    for(let r=1;r<=Math.min(tope,30);r++){
+      const vals=ws.getRow(r).values||[], idx={};
+      for(let c=1;c<vals.length;c++){
+        const t=subirNorm(subirCelda(vals[c]));
+        Object.keys(SUBIR_COLS).forEach(function(k){ if(idx[k]==null && SUBIR_COLS[k].indexOf(t)>=0) idx[k]=c; });
+      }
+      if(idx.fecha!=null && idx.monto!=null && idx.rfc!=null){
+        const filas=[];
+        for(let i=r+1;i<=tope;i++){
+          const v=ws.getRow(i).values||[], g=function(k){ return idx[k]==null?'':subirCelda(v[idx[k]]); };
+          if(!String(g('fecha')).trim() && !String(g('monto')).trim() && !String(g('rfc')).trim()) continue;
+          filas.push({ n:i, fecha:subirFecha(g('fecha')), rfc:subirRfc(g('rfc')), cliente:String(g('cliente')).trim(),
+            monto:subirNum(g('monto')), metodo:subirMetodo(g('metodo')), folio:String(g('folio')).trim(),
+            ffac:subirFecha(g('ffac')), dias:Math.round(subirNum(g('dias'))), diasTxt:subirNorm(g('dias')), servicio:subirNorm(g('servicio')), cuenta:String(g('cuenta')).trim(),
+            coment:String(g('coment')).trim() });
+        }
+        return { hoja:ws.name, filas:filas };
+      }
+    }
+  }
+  return null;
+}
+/** Liga cada renglón a su cuenta (por «CUENTA EN EL CRM», si no por RFC y si no por el nombre del cliente) y dice qué
+ *  se hará: «completa» (el depósito ya estaba en «Sin asignar»: se le pone su cuenta, folio y plazo), «nuevo», «ya» (ya
+ *  estaba registrado en su cuenta), «otra» (el mismo depósito ya está en otra cuenta: no se toca) o «error». */
+function subirClasifica(filas){
+  const porRfc={}, porNom={};
+  clientes.forEach(function(c){
+    const k=subirRfc(c.rfc); if(k) (porRfc[k]=porRfc[k]||[]).push(c);
+    const n=subirNorm(c.nombre); if(n) (porNom[n]=porNom[n]||[]).push(c);
+  });
+  const prim=function(l){ return (l||[]).slice().sort(function(a,b){ return (a.estatus==='baja')-(b.estatus==='baja'); })[0]||null; };
+  const fol=function(s){ return String(s||'').toUpperCase().replace(/[^0-9]/g,' ').trim().split(/\s+/).filter(Boolean); };
+  const usados={};
+  return filas.map(function(f){
+    const o=Object.assign({}, f);
+    if(!o.fecha){ o.estado='error'; o.porque='Sin fecha válida. Qué hacer: escribe la fecha como dd/mm/aaaa.'; return o; }
+    if(!(o.monto>0)){ o.estado='error'; o.porque='Sin monto. Qué hacer: escribe el monto pagado, mayor a cero.'; return o; }
+    o.c = prim(porNom[subirNorm(o.cuenta)]) || prim(porRfc[o.rfc]) || prim(porNom[subirNorm(o.cliente)]);
+    o.facturita = /FACTURITA|TIMBRE/.test(o.servicio);
+    o.abono = /ABONO/.test(o.diasTxt);
+    if(o.abono) o.dias=0; else if(!(o.dias>0)) o.dias = o.c ? diasDelCiclo(o.c) : 30;
+    o.ponRfc = !!(o.c && o.rfc && !subirRfc(o.c.rfc));
+    const grupo = o.c ? cuentasDelGrupo(o.c).map(function(x){ return x.id; }) : [];
+    // 1) El mismo depósito (misma fecha ±3 días y mismo monto) ya en el CRM.
+    const mismo=pagos.filter(function(p){
+      return !usados[p.id] && p.fecha && Math.abs(Number(p.monto||0)-o.monto)<0.01 && Math.abs(diasEntre(p.fecha,o.fecha))<=3;
+    }).sort(function(a,b){ return Math.abs(diasEntre(a.fecha,o.fecha))-Math.abs(diasEntre(b.fecha,o.fecha)); });
+    const suelto=mismo.find(function(p){ return sinAsignar(p); });
+    const suyo=mismo.find(function(p){ return grupo.indexOf(p.clienteId)>=0; });
+    const ajeno=mismo.find(function(p){ return !sinAsignar(p) && grupo.indexOf(p.clienteId)<0; });
+    // 2) En su cuenta, con el mismo folio, o con el mismo monto (±$1) a 10 días o menos.
+    const misFol=fol(o.folio);
+    const yaSuyo = suyo || (o.c ? pagos.find(function(p){
+      if(usados[p.id] || grupo.indexOf(p.clienteId)<0) return false;
+      if(misFol.length && fol(p.facturaFolio).some(function(x){ return misFol.indexOf(x)>=0; })) return !o.abono && !/MENSUALIDAD/i.test(o.coment||'');
+      return Math.abs(Number(p.monto||0)-o.monto)<=1 && p.fecha && Math.abs(diasEntre(p.fecha,o.fecha))<=10;
+    }) : null);
+    if(yaSuyo){ usados[yaSuyo.id]=1; o.estado='ya'; o.porque='Ya estaba en su cuenta el '+subirDia(yaSuyo.fecha)+' por '+money(yaSuyo.monto)+
+      (yaSuyo.facturaFolio?' (factura '+yaSuyo.facturaFolio+')':'')+': no se cambia.'; return o; }
+    if(suelto && o.c){ usados[suelto.id]=1; o.p=suelto; o.estado='completa';
+      o.porque='Estaba en «Sin asignar» ('+subirDia(suelto.fecha)+'): se le pone su cuenta, su folio y su plazo.'+(o.ponRfc?' A la cuenta se le pone su RFC.':''); return o; }
+    if(ajeno){ usados[ajeno.id]=1; const cc=cliente(ajeno.clienteId); o.estado='otra';
+      o.porque='Ese depósito ya está en la cuenta «'+(cc?cc.nombre:'otra')+'»: no se toca. Qué hacer: si es de esta cuenta, ábrelo en la lista y cámbialo.'; return o; }
+    if(suelto){ usados[suelto.id]=1; o.estado='ya';
+      o.porque='Ya está en «Sin asignar» y no encontré su cuenta'+(o.rfc?' (RFC '+o.rfc+')':'')+'. Qué hacer: ábrelo en la lista y escoge su cuenta.'; return o; }
+    o.estado='nuevo';
+    o.porque=(o.c?'':'No encontré su cuenta'+(o.rfc?' (RFC '+o.rfc+')':'')+': entra en «Sin asignar». Qué hacer: después ábrelo y escoge su cuenta.')+
+             (o.ponRfc?' A la cuenta se le pone su RFC.':'');
+    return o;
+  });
+}
+function subirAbre(){
+  if(soloLectura()){ avisar('Tu usuario es de solo consulta: no puede subir pagos. Qué hacer: pide a la gerencia que los suba.'); return; }
+  const inp=document.createElement('input'); inp.type='file'; inp.accept='.xlsx';
+  inp.onchange=async function(){
+    const file=inp.files&&inp.files[0]; if(!file) return;
+    try{
+      const r=await subirLee(file);
+      if(!r){ avisar('No encontré en el Excel una hoja con las columnas FECHA, RFC y MONTO. Qué hacer: baja el formato con «Bajar el formato» y pega ahí los pagos.'); return; }
+      if(!r.filas.length){ avisar('La hoja «'+r.hoja+'» no trae renglones de pagos. Qué hacer: revisa que los pagos estén debajo de los títulos.'); return; }
+      SUBIR_LISTA=subirClasifica(r.filas);
+      subirPinta(file.name, r.hoja);
+    }catch(e){ avisar('No se pudo leer «'+file.name+'». Qué hacer: guárdalo como Excel (.xlsx) y vuelve a subirlo.'); }
+  };
+  inp.click();
+}
+function subirPinta(nombre, hoja){
+  const L=SUBIR_LISTA||[];
+  const de=function(e){ return L.filter(function(x){ return x.estado===e; }); };
+  const comp=de('completa'), nuevos=de('nuevo'), ya=de('ya'), otra=de('otra'), mal=de('error');
+  const sinCta=nuevos.filter(function(x){ return !x.c; }).length;
+  const rfcs={}; comp.concat(nuevos).forEach(function(x){ if(x.ponRfc) rfcs[x.c.id]=1; });
+  const ETQ={ completa:['ok','Se completa'], nuevo:['ok','Nuevo'], ya:['neutral','Ya estaba'], otra:['warn','En otra cuenta'], error:['bad','No se sube'] };
+  const cuadro=function(n,t,s,warn){ return '<div style="flex:1 1 130px;border:1px solid var(--line,#d9dee7);border-radius:10px;padding:8px 10px'+
+    (warn&&n?';border-color:var(--warn)':'')+'"><b style="font-size:1.15rem">'+n+'</b> <span style="font-weight:600">'+t+'</span>'+
+    '<div style="font-size:.72rem;color:var(--muted)">'+s+'</div></div>'; };
+  let b='<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">'+
+    cuadro(comp.length,'se completan','estaban en «Sin asignar»')+
+    cuadro(nuevos.length,'nuevos',sinCta?sinCta+' sin cuenta':'con su cuenta')+
+    cuadro(ya.length,'ya estaban','no se cambian')+
+    cuadro(otra.length+mal.length,'revisar','en otra cuenta o les falta algo',true)+'</div>';
+  b+='<p class="note">Archivo «'+esc(nombre)+'», hoja «'+esc(hoja)+'». Si el depósito ya está en «Sin asignar», se le pone su cuenta, '+
+     'su folio y su plazo (no se duplica); si no está, se agrega como con «Registrar pago». '+
+     (Object.keys(rfcs).length?Object.keys(rfcs).length+' cuenta(s) sin RFC reciben el suyo. ':'')+
+     'La vigencia de cada cuenta tocada se recalcula con todos sus pagos. Nada se borra.</p>';
+  b+='<div style="overflow-x:auto;max-width:100%"><table class="cq-t cq-mini" id="subir-t"><thead><tr><th>Renglón</th><th>Qué se hace</th><th>Fecha</th><th>Cuenta</th><th>RFC</th>'+
+     '<th class="r">Monto</th><th>Plazo</th><th>Folio</th><th>Nota</th></tr></thead><tbody>';
+  L.forEach(function(x){
+    const e=ETQ[x.estado];
+    b+='<tr><td>'+x.n+'</td><td><span class="chip '+e[0]+'"><span class="dot"></span>'+e[1]+'</span></td>'+
+       '<td>'+(x.fecha?esc(subirDia(x.fecha)):'—')+'</td>'+
+       '<td>'+esc(x.c?x.c.nombre:(x.cuenta||x.cliente||'—'))+'</td><td>'+esc(x.rfc||'—')+'</td>'+
+       '<td class="r">'+(x.monto>0?money(x.monto):'—')+'</td>'+
+       '<td>'+(x.facturita?'Timbres':x.abono?'Abono':(x.dias+' días'))+'</td><td>'+esc(x.folio||'—')+'</td>'+
+       '<td style="min-width:220px">'+esc(x.porque||'')+'</td></tr>';
+  });
+  b+='</tbody></table></div>';
+  const n=comp.length+nuevos.length;
+  abrirModal('Subir pagos desde Excel', 'Revisa lo que se va a guardar antes de confirmar.', b,
+    '<button class="btn" data-cerrar>Cancelar</button>'+
+    (n?'<button class="btn accent" id="subir-ok">Guardar '+n+' pago'+(n===1?'':'s')+'</button>':''), 'Pagos y vigencia');
+  const ok=document.getElementById('subir-ok');
+  if(ok) ok.addEventListener('click', subirGuarda);
+}
+async function subirGuarda(){
+  if(guardando) return;
+  const L=(SUBIR_LISTA||[]).filter(function(x){ return x.estado==='nuevo'||x.estado==='completa'; });
+  if(!L.length) return;
+  guardando=true;
+  const btn=document.getElementById('subir-ok');
+  const lista=pagos.slice(), tocadas={}, conRfc={};
+  let hechos=0, fallo=null;
+  const marca='Subido desde Excel el '+subirDia(HOY);
+  for(let i=0;i<L.length;i++){
+    const x=L[i], c=x.c;
+    if(btn){ btn.disabled=true; btn.textContent='Guardando '+(i+1)+' de '+L.length+'…'; }
+    const datos={
+      clienteId:c?c.id:'', facturaFolio:x.folio, cubreGrupo: c ? cuentasDelGrupo(c).length>1 : false,
+      servicio: x.facturita?'facturita':'membresia', dias:x.dias, abono:!!x.abono,
+      periodo: x.facturita ? periodoMes(x.fecha) : (x.dias>=180 ? 'Anual '+partes(x.fecha).a : periodoMes(x.fecha)),
+      origen:'excel'
+    };
+    if(x.cliente) datos.facturaRazon=x.cliente;
+    if(x.ffac) datos.facturaFecha=x.ffac;
+    let id, ok;
+    if(x.estado==='completa'){
+      id=x.p.id;
+      datos.comentario=[x.p.comentario, x.coment, marca].filter(Boolean).join(' · ');
+      ok=await guardarDoc('pagos/'+id, datos, true);
+      if(ok){ const k=lista.findIndex(function(p){ return p.id===id; }); lista[k]=Object.assign({}, lista[k], datos); }
+    } else {
+      id=nuevoId('pg');
+      Object.assign(datos, { fecha:x.fecha, monto:Math.round(x.monto*100)/100, metodo:x.metodo, ampara:[],
+        comentario:[x.coment, c?'':('RFC '+x.rfc+(x.cliente?' · '+x.cliente:'')), marca].filter(Boolean).join(' · '),
+        comprobanteId:'', comprobanteNombre:'', comprobanteBytes:0, comprobanteTipo:'',
+        facturaArchivoId:'', facturaArchivoNombre:'', facturaArchivoBytes:0, facturaArchivoTipo:'' });
+      ok=await guardarDoc('pagos/'+id, datos, false);
+      if(ok) lista.push(Object.assign({id:id}, datos));
+    }
+    if(!ok){ fallo=x; break; }
+    hechos++;
+    if(c){ tocadas[c.id]=c; if(x.ponRfc && !conRfc[c.id]){
+      if(!await guardarDoc('clientes/'+c.id, { rfc:x.rfc }, true)){ fallo=x; break; }
+      conRfc[c.id]=1; } }
+  }
+  const ids=Object.keys(tocadas);
+  for(let i=0;i<ids.length && !fallo;i++){
+    if(btn) btn.textContent='Recalculando vigencias '+(i+1)+' de '+ids.length+'…';
+    if(await recalcularVigencias(tocadas[ids[i]], lista)===null){ fallo={n:'de las vigencias'}; break; }
+  }
+  guardando=false; SUBIR_LISTA=null; cerrarOverlay();
+  if(fallo) avisar('Se guardaron '+hechos+' de '+L.length+' pagos y se detuvo en el renglón '+fallo.n+'. Qué hacer: vuelve a subir el mismo Excel; lo que ya entró sale como «Ya estaba» y no se repite.');
+  else avisar('Listo: '+hechos+' pago'+(hechos===1?'':'s')+' guardado'+(hechos===1?'':'s')+' y '+ids.length+' vigencia'+(ids.length===1?'':'s')+' recalculada'+(ids.length===1?'':'s')+
+    '. Lo que sigue: revisa la pila «Sin asignar» para ponerle cuenta a los que no la tienen.');
+  render();
+}
+async function subirFormato(b){
+  if(b) b.disabled=true;
+  try{
+    const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Formato para subir pagos'), ws=wb.addWorksheet('PAGOS');
+    const head=['FECHA','RFC','CLIENTE','CUENTA EN EL CRM','MONTO','MÉTODO','FOLIO FACTURA','FECHA FACTURA','PLAZO (DÍAS)','SERVICIO','COMENTARIO'];
+    ws.columns=[12,16,34,30,14,20,14,14,12,14,34].map(function(w){ return {width:w}; });
+    const f0=MK.encabezado(wb, ws, head.length, { titulo:'Quo · Formato para subir pagos', lineas:['FECHA dd/mm/aaaa · PLAZO 365 anual, 30 mensual o ABONO (la segunda parte de un pago en partes) · SERVICIO Membresía o Timbres'] });
+    ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
+    ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
+    await MK.guardar(wb, 'Formato para subir pagos.xlsx');
+  }catch(e){ avisar('No se pudo armar el formato. Qué hacer: vuelve a intentarlo en un momento.'); }
+  finally{ if(b) b.disabled=false; }
+}
+document.addEventListener('click', function(ev){
+  const t=ev.target.closest('[data-subirpagos],[data-subirformato]');
+  if(!t) return;
+  if(t.hasAttribute('data-subirpagos')) subirAbre(); else subirFormato(t);
+});
+
 function render(){
   document.documentElement.style.setProperty('--eyebrow', JSON.stringify(EYEBROW[vista]||'Clientes Quo'));
   if(vista==='cotizaciones' && !COT) vista='cq';
