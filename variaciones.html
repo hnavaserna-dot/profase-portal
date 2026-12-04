@@ -1076,7 +1076,9 @@ const CRIT = await CRIT_P;
 // Revisión nocturna 1-dic-2026: antes de armar (lo más pesado), que los estatus y los comentarios ya vayan en camino; si no,
 // la primera vez en una laptop lenta su bajada esperaba a que terminara de armar (~1.5 s). Lo mismo, en el mismo momento.
 try{ const PO = window.PORTAL; if(PO && typeof PO.colArranco === "function") await PO.colArranco(["var_est", "var_com"], 400); }catch(e){}
+await new Promise(r=>setTimeout(r, 0));   // (4-dic-2026) leer las balanzas y armar, en dos tareas (ver «arranque»)
 const D = construir(BASE, CRIT);
+await new Promise(r=>setTimeout(r, 0));   // (4-dic-2026) un respiro después de armar: lo mismo, en dos tareas (ver «arranque»)
 const VAC_PAG = mesesVacios(BASE);
 const ES_ACR = acreedoraDe(CRIT, BASE);
 const UMB_VISTA = Math.min(CRIT.umbral, CRIT.umbralBaja);
@@ -1177,6 +1179,7 @@ const FILAS = D.filas.map((r,ix)=>{
           busca: norm(cl[0]+" "+cl[1]+" "+cl[2]+" "+SIGLA(cl[2])+" "+(cl[4]||"")+" "+ct[0]+" "+ct[2]+" "+D.rubros[ct[3]])};
 });
 const PORRID = new Map(FILAS.map(f=>[f.rid,f]));
+await new Promise(r=>setTimeout(r, 0));   // (4-dic-2026) los hallazgos y sus listas (clientes, grupos, casos…), en dos tareas
 const tagTxt = t => !t ? "" : t.startsWith("CONTRA CERO") ? "Comparado contra $0" : t.startsWith("MES ANTERIOR SIN BALANZA") ? "Mes anterior sin balanza" : t.startsWith("SALDO CONTRARIO") ? "Saldo contrario a su naturaleza" : t.startsWith("VARIACIÓN DE SALDO") ? "Variación de saldo" : t.startsWith("ROMPE") ? "Rompe patrón nómina" : t.startsWith("BIMESTRAL") ? "Bimestral"
   : t.startsWith("FALTA") ? "Falta bimestre" : t.startsWith("PAGO") ? "Pago distinto a la provisión" : t.startsWith("SIN PAGO") ? "Provisión sin pago" : t.startsWith("REAPARECE") ? "Reaparece" : t.startsWith("ALTA") ? "Alta de cuenta" : t.startsWith("BAJA") ? "Baja de cuenta" : "Marca";
 
@@ -1485,7 +1488,56 @@ const pintarLuego = () => { if(pendiente) return; pendiente = requestAnimationFr
    cambia más de la mitad o el número de renglones, todo de una vez, como antes. Cada renglón es un texto (o, el de cada
    cuenta, {h, base, rev}). Lo que queda en la página es exactamente lo mismo que con innerHTML. marcaSel() y marcaCasilla()
    cambian la tabla a mano: olvidan lo guardado y la siguiente vez se pone todo. */
+/* (4-dic-2026; «Comprobar real»: al abrir se trababa 0.77 a 0.9 s seguidos en la laptop y 1.2 s en la lenta, casi todo acomodar
+   y pintar los ~370 renglones de cuenta con sus ~4,400 meses de un jalón; al aparecer la pantalla, el navegador vuelve a
+   acomodar todo lo que ya está en la tabla.) Solo al abrir (pintarAbriendo), la tabla se pone por partes: primero los 30
+   renglones de arriba, que llenan la pantalla, y los demás de 40 en 40, uno por cuadro, ya que la pantalla está a la vista;
+   así el navegador acomoda y pinta poco a la vez. Lo que queda es exactamente la misma tabla, en
+   el mismo orden. Lo que la lee o la cambia (marcar, seleccionar, ir a un hallazgo, cualquier pintar() que no sea el de
+   abrir) primero la termina de poner (terminaTabla) y sigue como siempre. */
+const PARTES = {ok:false, primeras:30, parte:40};
+function terminaTabla(){ const tb = document.getElementById("tb"); if(tb && tb.__parte) tb.__parte.termina(); }
+function ponPorPartes(tb, filas, desde){
+  const h = x => typeof x === "string" ? x : x.h;
+  if(!desde){ const n = Math.min(filas.length, PARTES.primeras); tb.innerHTML = filas.slice(0, n).map(h).join(""); desde = n; }
+  tb.__filas = filas;
+  if(desde >= filas.length) return;
+  let i = desde, id = 0;
+  const pon = j => { tb.insertAdjacentHTML("beforeend", filas.slice(i, j).map(h).join("")); i = j; };
+  const caja = tb.closest("main > *");
+  const parte = {
+    puestas: () => i,
+    para(){ if(id) cancelAnimationFrame(id); id = 0; if(tb.__parte === parte) tb.__parte = null; },
+    termina(){ parte.para(); if(i < filas.length) pon(filas.length); }
+  };
+  let vista = 0;
+  const sigue = () => {
+    id = 0;
+    // mientras la pantalla espera sin verse (VAR_MUESTRA), no se pone nada; se sigue un cuadro después de que se ve (el
+    // cuadro en que aparece ya acomoda toda la pantalla: no se le suma una parte)
+    if(caja && caja.style.visibility === "hidden") vista = 0;
+    else if(vista++ >= 1) pon(Math.min(filas.length, i + PARTES.parte));
+    if(i < filas.length) id = requestAnimationFrame(sigue); else if(tb.__parte === parte) tb.__parte = null;
+  };
+  tb.__parte = parte;
+  id = requestAnimationFrame(sigue);
+}
+function pintarAbriendo(){ PARTES.ok = true; try{ pintar(); } finally { PARTES.ok = false; } }
 function ponFilas(tb, filas){
+  const p = tb.__parte;
+  if(p){
+    // se estaba poniendo por partes: lo de abajo se deja de poner y se compara contra lo que de verdad está puesto
+    const k = p.puestas(); p.para();
+    tb.__filas = (tb.__filas || []).slice(0, k);
+    if(PARTES.ok && tb.rows.length === k && filas.length > k){
+      ponFilasYa(tb, filas.slice(0, k), false);   // lo de arriba, con el mismo cuidado de siempre
+      ponPorPartes(tb, filas, k);                   // y lo demás, otra vez por partes
+      return;
+    }
+  }
+  ponFilasYa(tb, filas, PARTES.ok);
+}
+function ponFilasYa(tb, filas, partes){
   const h = x => typeof x === "string" ? x : x.h;
   const antes = tb.__filas;
   if(antes && antes.length === filas.length && tb.rows.length === filas.length){
@@ -1535,15 +1587,18 @@ function ponFilas(tb, filas){
       }
     }
   }
+  if(partes && filas.length > PARTES.primeras + PARTES.parte){ ponPorPartes(tb, filas, 0); return; }
   tb.innerHTML = filas.map(h).join("");
   tb.__filas = filas;
 }
 function marcaSel(rid){
+  terminaTabla();
   const tbS = document.getElementById("tb"); if(tbS) tbS.__filas = null;
   document.querySelectorAll("#tb tr.sel").forEach(tr=>tr.classList.remove("sel"));
   if(rid){ const tr = document.querySelector(`#tb tr[data-rid="${CSS.escape(rid)}"]`); if(tr) tr.classList.add("sel"); }
 }
 function marcaCasilla(rid){
+  terminaTabla();
   const tbC = document.getElementById("tb"); if(tbC) tbC.__filas = null;
   S.marcadas.has(rid) ? S.marcadas.delete(rid) : S.marcadas.add(rid);
   const b = document.querySelector(`#tb [data-cb="${CSS.escape(rid)}"]`); if(b) b.classList.toggle("on", S.marcadas.has(rid));
@@ -1636,6 +1691,7 @@ function pintar(){
   let nGrupos = 0;
   if(!vis.length){
     NAV = [];
+    if(tb.__parte) tb.__parte.para();
     tb.__filas = null;
     tb.innerHTML = `<tr><td colspan="${cols.length+2}"><div class="vacio">Ningún hallazgo cumple estos filtros.<br>Baja el porcentaje de referencia o vuelve a incluir cuentas.</div></td></tr>`;
   } else {
@@ -2432,6 +2488,7 @@ function irAMovimientos(rid){
   mostrarVista("mov");
   pintar();
   requestAnimationFrame(()=>{
+    terminaTabla();
     const tr = document.querySelector(`#tb tr[data-rid="${CSS.escape(rid)}"]`);
     (tr || document.getElementById("secMov")).scrollIntoView({block:"center", behavior:"smooth"});
   });
@@ -2473,6 +2530,7 @@ function saltaAMes(rid, desde){
   mostrarVista("mov");
   pintar();
   requestAnimationFrame(()=>{
+    terminaTabla();
     const tr = document.querySelector(`#tb tr[data-rid="${CSS.escape(rid)}"]`);
     (tr || document.getElementById("secMov")).scrollIntoView({block:"center"});
     mSeguimiento(rid, {detalle:true});
@@ -2492,6 +2550,7 @@ function regresaSalto(alInicio){
   mostrarVista(p.vista);
   if(p.vista!=="bit") pintar();
   requestAnimationFrame(()=>{
+    terminaTabla();
     window.scrollTo(0, p.y);
     const ts = document.querySelector("#secMov .tscroll"); if(ts) ts.scrollLeft = p.x;
     const tr = p.rid && p.vista==="mov" ? document.querySelector(`#tb tr[data-rid="${CSS.escape(p.rid)}"]`) : null;
@@ -4410,9 +4469,17 @@ function hayNuevos(){ btnR.hidden = false; pintarLead(" · hay datos nuevos"); }
 /* ---------- arranque ----------
    (22-nov-2026, revisión nocturna) se probó pintar una sola vez, al final, en lugar de la primera pintada escondida: el
    código bajó (0.26 s), pero acomodar y pintar los miles de renglones de un jalón al enseñarla trabó más la pantalla (de 0.9
-   a 1.5 s en la laptop y de 1.3 a 2.0 s en la lenta, «Comprobar real»). Se regresó: la primera pintada adelanta ese trabajo. */
+   a 1.5 s en la laptop y de 1.3 a 2.0 s en la lenta, «Comprobar real»). Se regresó: la primera pintada adelanta ese trabajo.
+   (4-dic-2026, «Comprobar real»: al abrir, 0.77 a 0.9 s trabada en la laptop.) Se midió que esa primera pintada escondida ya
+   no adelanta nada: al aparecer la pantalla (VAR_MUESTRA), el navegador vuelve a acomodar todo lo que ya está en la tabla
+   (en la traza, 5,880 de 5,922 piezas), y la pintada en sí era la traba de código más larga (0.3 a 0.9 s con el procesador
+   frenado). Ahora la tabla se pinta una vez, cuando ya llegó lo capturado, y por partes (ponPorPartes): al aparecer solo hay
+   30 renglones que acomodar. Si lo capturado tarda más de 2.5 s, se pinta antes, escondida, como antes, para que a los 5 s
+   (cuando VAR_MUESTRA la enseña aunque falte algo) ya esté la tabla. Y antes, un respiro: lo que queda de armar y lo que
+   sigue van en tareas separadas. Lo mismo, en el mismo lugar. */
+await new Promise(r=>setTimeout(r, 0));
 pintarLead();
-pintar();
+const PRIMERA = setTimeout(pintarAbriendo, 2500);
 
 /* liga directa a un hallazgo: …/artifact/<id>#<RFC_mes_cuenta> */
 let hashAbierto = false;
@@ -4426,11 +4493,12 @@ function abrirHash(){
 if(window.top===window) document.getElementById("alPortal").hidden = false;   // abierta sola, fuera de la pestaña
 else { const h1 = document.querySelector("main .titlebar h1"); if(h1) h1.hidden = true; }   // en la pestaña el título ya está arriba
 (async ()=>{
-  if(!window.claude){ VAR_MUESTRA(); abrirHash(); return; }
+  await new Promise(r=>setTimeout(r, 0));   // (4-dic-2026) un respiro después de armar (ver «arranque»)
+  if(!window.claude){ clearTimeout(PRIMERA); pintarAbriendo(); VAR_MUESTRA(); abrirHash(); return; }
   userNS = await claude.use("user").catch(()=>null);
   if(userNS){ try{ userId = await userNS.id(); }catch(e){} }
   const db = await claude.use("db").catch(()=>null);
-  if(!db){ VAR_MUESTRA(); abrirHash(); return; }
+  if(!db){ clearTimeout(PRIMERA); pintarAbriendo(); VAR_MUESTRA(); abrirHash(); return; }
   dbNS = db;
   const P = window.PORTAL || {};
   MI_USUARIO = (P.perfil && P.perfil.usuario) || ""; MI_ROL = (P.perfil && P.perfil.rol) || ""; MI_NOMBRE = (P.perfil && P.perfil.nombre) || "";
@@ -4478,7 +4546,10 @@ else { const h1 = document.querySelector("main .titlebar h1"); if(h1) h1.hidden 
     EVENTOS.forEach(e=>{ if(e.por && e.porNombre) NOMBRES[e.por] = e.porNombre; });
     pintarCampana();
   }, ()=>{});
-  pintar(); pintarCampana();
+  // (4-dic-2026) un respiro entre leer lo capturado y la segunda pintada: lo mismo, en dos tareas
+  await new Promise(r=>setTimeout(r, 0));
+  clearTimeout(PRIMERA);
+  pintarAbriendo(); pintarCampana();
   VAR_MUESTRA();
   abrirHash();
   /* (3-dic-2026, noche) «Cuentas» se trababa 0.5 a 0.7 s al abrirla («Comprobar real»: 109 ms de los ~690 eran armar las
