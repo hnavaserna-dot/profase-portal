@@ -311,7 +311,10 @@
       pan.style.paddingBottom = av != null ? Math.ceil(window.innerHeight - av + 8) + 'px' : '';
     }
     function ajusta() {
-      if (abierto && celular()) return ajustaHoja();
+      // celular: si su botón ya no se pinta (se cambió de pantalla con la hoja abierta: «atrás» del navegador o una liga),
+      // la hoja se cierra; si no, se quedaba encima de la pantalla nueva y tapaba sus botones (4-dic-2026: Workflow › Panel
+      // y luego Variaciones › «Bitácora» a 390)
+      if (abierto && celular()) { var bc = raiz.querySelector('.pf-btn'); if (bc && !bc.getClientRects().length) return abre(false); return ajustaHoja(); }
       var pan = raiz.querySelector('.pf-pan'), btn = raiz.querySelector('.pf-btn');
       if (!abierto || !pan || !btn) return;
       if (!seVe(btn)) return abre(false);
@@ -427,10 +430,11 @@
     document.addEventListener('mousedown', fuera);
     document.addEventListener('profase-menu', otro);
     window.addEventListener('resize', tam);
+    window.addEventListener('hashchange', sigue);   // cambio de pantalla: revisa si su botón sigue a la vista (ajusta)
     document.addEventListener('scroll', sigue, { capture: true, passive: true });
     function destruye() {
       document.removeEventListener('mousedown', fuera); document.removeEventListener('profase-menu', otro);
-      window.removeEventListener('resize', tam);
+      window.removeEventListener('resize', tam); window.removeEventListener('hashchange', sigue);
       document.removeEventListener('scroll', sigue, { capture: true, passive: true });
       if (obs) { try { obs.disconnect(); } catch (e) { /* nada */ } }
       if (docAv) { try { docAv.removeEventListener('profase-avisos', sigue); } catch (e) { /* nada */ } }
