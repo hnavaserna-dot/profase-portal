@@ -762,6 +762,7 @@ table.gtab{min-width:900px}
 .rst .v{margin:6px 0 0;font-family:var(--f-num);font-size:22px;font-weight:600;color:var(--ink)}
 .rst .d{margin:2px 0 0;font-size:12px;color:var(--ink-3)}
 .rbars{padding:14px 20px 6px;border-bottom:1px solid var(--line)}
+.rmas{display:flex;justify-content:center;padding:14px 20px;border-top:1px solid var(--line)}
 .rbars .bars{height:120px}
 table.rtab{min-width:1200px}
 .cmp{display:flex;flex-direction:column;gap:3px;width:120px}
@@ -902,6 +903,7 @@ table.rtab{min-width:1200px}
     <div class="rstats" id="rstats"></div>
     <div class="rbars"><div class="bars" id="rbars"></div></div>
     <div class="tscroll"><table class="rtab filas-capa"><thead><tr id="rthr"></tr></thead><tbody id="rtb"></tbody></table></div>
+    <div class="rmas" id="rMas" hidden><button class="btn-2" type="button" id="rMasB"></button></div>
   </section>
 
   <section class="tbox" id="secCta" data-guarda role="tabpanel" aria-labelledby="vCta" hidden>
@@ -1934,6 +1936,12 @@ function pintarGrafica(){
 
 /* ---------- anomalías resueltas ---------- */
 const RS = {filtro:"todas"};
+/* «Resueltas» por partes, como la Bitácora (Héctor Daniel Nava, 3-dic-2026, 21:57: «Sí, así es»): los 400 primeros (los más
+   recientes, el mismo orden de siempre) y abajo «Ver más (N)», que agrega 400 cada vez. Los números de arriba y la gráfica
+   cuentan todas. Con todos sus renglones (~6,300) la pantalla se congelaba ~1 s al abrirla, otro ~1 s al regresar y al abrir
+   una ficha: el navegador acomodaba y recalculaba ~133 mil piezas (medido; docs/eficiencia.md). Al cambiar de año o de filtro
+   vuelve a 400; si solo cambia un estatus o un comentario, se queda con los que ya se estaban viendo. */
+const POR_R = 400;
 const RID_RE = /^(.+?)_(\d{1,2})_(\d{3}\.\d{2}\.\d{2})(_pago)?(?:_(\d{4}))?$/;
 let IDX_R = null;
 const idxR = () => {
@@ -2044,9 +2052,7 @@ function pintarResueltas(){
   const barra = r => { const a = r.antes && r.antes.v!==null ? Math.abs(r.antes.v) : null, b = r.ahora && r.ahora.v!==null ? Math.abs(r.ahora.v) : null;
     if(a===null && b===null) return "—"; const mx = Math.max(a||0, b||0, 0.01);
     return `<span class="cmp" title="Al detectarse ${a===null?"—":pct(r.antes.v)} · hoy ${b===null?"—":pct(r.ahora.v)}"><i class="a" style="width:${a===null?0:Math.max(3,a/mx*100)}%"></i><i class="b" style="width:${b===null?0:Math.max(3,b/mx*100)}%"></i></span>`; };
-  /* 16-nov-2026 (revisión nocturna): «Resueltas» trababa la pantalla 1.2 s al abrirla («Comprobar real»): se pintaban miles de
-     renglones de un jalón. Ahora los primeros 200 salen de una vez y los demás se agregan en pedazos de 400, dejando respirar a
-     la pantalla entre uno y otro; al final, los mismos renglones en el mismo orden (si se vuelve a pintar, lo de antes se para). */
+  /* (16-nov a 26-nov-2026 se agregaban todos en pedazos de 400; desde el 3-dic-2026, por partes con «Ver más»: arriba, POR_R) */
   const tbR = document.getElementById("rtb");
   const filasR = lista.length ? lista.map(r=>`
     <tr data-rid="${esc(r.rid)}"${PORRID.get(r.rid)?"":' style="cursor:default"'}>
@@ -2064,39 +2070,26 @@ function pintarResueltas(){
      pestaña que guarda lo acomodado, data-guarda de js/portal.js, regresar ya no la vuelve a acomodar). Si algo cambió
      (un estatus, un comentario, un filtro, el año), se vuelve a pintar como antes. La misma pantalla: comparado en
      extra/variaciones_resueltas.py. */
-  const llaveR = [subR, statsR, barsR, thrR, filasR.join("\u0002")].join("\u0001");
+  const ctxR = S.anio + "|" + RS.filtro;
+  if(RS.ctx !== ctxR){ RS.ctx = ctxR; RS.ver = POR_R; }
+  const verR = Math.min(RS.ver, filasR.length);
+  const baseR = [subR, statsR, barsR, thrR, filasR.join("\u0002")].join("\u0001"), llaveR = baseR + "\u0001" + verR;
+  pintarResueltas.filas = filasR; pintarResueltas.base = baseR;
   if(GUARDA_R && pintarResueltas.llave === llaveR && tbR.firstElementChild) return;
   pintarResueltas.llave = llaveR;
-  const genR = pintarResueltas.vez = (pintarResueltas.vez || 0) + 1;
+  pintarResueltas.vez = (pintarResueltas.vez || 0) + 1;
   document.getElementById("rsub").textContent = subR;
   document.getElementById("rstats").innerHTML = statsR;
   document.getElementById("rbars").innerHTML = barsR;
   document.getElementById("rthr").innerHTML = thrR;
-  tbR.innerHTML = filasR.slice(0, 200).join("");
-  let iR = 200;
-  /* 21-nov-2026 (revisión nocturna): si alguien abre una ficha mientras todavía se agregan los renglones, los que faltan
-     esperan a que se cierre. «Comprobar real»: la ficha de «Resueltas» se trababa 1.9 s porque cada pedazo nuevo hacía al
-     navegador volver a acomodar y pintar toda la tabla debajo de la ficha (maquetar 1.0 s y pintar 2.4 s en 58 veces). Los
-     mismos renglones, en el mismo orden: solo cuándo se agregan. También esperan un momento después de picar o escribir (la
-     ficha tarda en salir lo que tarda en llegar su plática, y en ese rato seguían entrando pedazos). */
-  // (25-nov-2026, revisión nocturna) checkVisibility: si la ficha tiene caja, sin obligar al navegador a acomodar en ese
-  // momento la tabla a medias entre pedazo y pedazo (getClientRects sí lo obligaba); la misma respuesta
-  const hayVentana = () => [...document.querySelectorAll('[aria-modal="true"]')].some(d=>typeof d.checkVisibility==="function" ? d.checkVisibility() : d.getClientRects().length)
-    || performance.now() - (window.__varToque || -1e9) < 1200;
-  if(!window.__varToqueOye){ window.__varToqueOye = true;
-    ['pointerdown','keydown'].forEach(t=>addEventListener(t, ()=>{ window.__varToque = performance.now(); }, {capture:true, passive:true})); }
-  /* 24-nov-2026 (revisión nocturna): se probó armar los renglones que faltan fuera de la página y meterlos de una sola vez
-     (la tabla se acomodaba una vez y no 17). Con los datos de verdad («Comprobar real») trabó más: 2.2 s seguidos contra
-     1.1 s, porque el navegador guarda lo que ya midió de cada renglón y, en pedazos, solo mide los nuevos; de una vez, mide
-     ~6,500 renglones sin soltar la pantalla. Se regresó a los pedazos de 400: no lo vuelvas a juntar. */
-  /* 26-nov-2026 (revisión nocturna): mientras se agregan los pedazos, <html data-agregando="<hora>">: la burbuja del chat no
-     revisa las ventanas de esta pantalla (cada revisión le pedía al navegador los estilos de los renglones recién puestos:
-     0.7 a 1.0 s de «código» al abrir «Resueltas» en «Comprobar real»). Mientras hay marca no hay ventana abierta: si alguien
-     pica, escribe o abre una ficha, los pedazos esperan (arriba) y la marca se quita, y la burbuja revisa como siempre.
-     Las mismas ventanas, la misma regla de la burbuja (chat_tab.js); si la marca se quedara, a los 3 s ya no cuenta. */
-  const marcaR = si => { const h = document.documentElement; if(si) h.setAttribute("data-agregando", String(Date.now())); else if(h.hasAttribute("data-agregando")) h.removeAttribute("data-agregando"); };
-  const sigueR = () => { if(genR!==pintarResueltas.vez) return; if(iR>=filasR.length){ marcaR(false); return; } if(hayVentana()){ marcaR(false); setTimeout(sigueR, 250); return; } marcaR(true); tbR.insertAdjacentHTML("beforeend", filasR.slice(iR, iR+400).join("")); iR += 400; if(iR>=filasR.length) marcaR(false); setTimeout(sigueR, 0); };
-  if(iR < filasR.length) setTimeout(sigueR, 0); else marcaR(false);
+  tbR.innerHTML = filasR.slice(0, verR).join("");
+  masR();
+}
+// el botón «Ver más (N)» de «Resueltas»: cuántos faltan de los que ya se armaron
+function masR(){
+  const f = pintarResueltas.filas || [], quedan = Math.max(0, f.length - Math.min(RS.ver || POR_R, f.length));
+  const box = document.getElementById("rMas"); box.hidden = !quedan;
+  if(quedan) document.getElementById("rMasB").textContent = `Ver más (${fNum.format(quedan)})`;
 }
 
 /* ---------- vista por cuenta: % de variación de todas las cuentas y empresas en común ----------
@@ -3170,7 +3163,8 @@ if(!/(^|\.)crmprofase\.com\.mx$/.test(location.hostname))
     // (27-nov-2026) para variaciones_por_cuenta.py: la pestaña «Movimientos» (variacionesAnio) contra la forma de antes
     varAnio:(y)=>{ VAR_CACHE.delete(y); return variacionesAnio(y); }, varCtx:()=>({BASE, PORRID, CRIT, ES_ACR, mesesAnio, r2}),
     // (28-nov-2026) para variaciones_resueltas.py: cuántas veces se pintó «Resueltas» y pintarla desde cero
-    vezR:()=>pintarResueltas.vez || 0, pintaR:()=>{ pintarResueltas.llave = null; pintarResueltas(); }};
+    vezR:()=>pintarResueltas.vez || 0, pintaR:()=>{ pintarResueltas.llave = null; pintarResueltas(); },
+    filasR:()=>(pintarResueltas.filas || []).map(t=>{ const m = /data-rid="([^"]*)"/.exec(t); return m ? m[1] : null; })};
 
 /* ---------- Facturas del mes (268; chat de Fernando Cadengo, 4-nov-2026) ----------
    En la ventana de seguimiento, las facturas que forman el movimiento de esa cuenta en ese mes: de «Productos y Servicios»
@@ -4343,6 +4337,13 @@ document.getElementById("gTabla").addEventListener("click", ()=>{ GR.tabla = !GR
 let tGraf = 0; window.addEventListener("resize", ()=>{ clearTimeout(tGraf); tGraf = setTimeout(pintarGrafica, 150); });
 document.getElementById("rFiltro").addEventListener("click", e=>{
   const b=e.target.closest("button[data-v]"); if(!b) return; RS.filtro = b.dataset.v; pintarResueltas();
+});
+document.getElementById("rMasB").addEventListener("click", ()=>{
+  const f = pintarResueltas.filas || [], de = Math.min(RS.ver || POR_R, f.length);
+  RS.ver = de + POR_R;
+  document.getElementById("rtb").insertAdjacentHTML("beforeend", f.slice(de, RS.ver).join(""));
+  pintarResueltas.llave = pintarResueltas.base + "\u0001" + Math.min(RS.ver, f.length);
+  masR();
 });
 document.getElementById("rtb").addEventListener("click", e=>{
   const tr=e.target.closest("tr[data-rid]"); if(tr && PORRID.get(tr.dataset.rid)) mSeguimiento(tr.dataset.rid);
