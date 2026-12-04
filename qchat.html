@@ -637,7 +637,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     var r = await P.sb.functions.invoke('qchat', { body: b });
     var d = r.data;
     if (r.error && !d) { try { d = await r.error.context.json(); } catch (e) { d = null; } }
-    if (!d || d.ok !== true) throw new Error((d && d.error) || 'No se pudo hablar con Quo. Qué hacer: vuelve a intentar en un momento.');
+    // (4-dic-2026) con su código (quo-57014, quo-red…) para que la falla anotada diga qué fue
+    if (!d || d.ok !== true) throw Object.assign(new Error((d && d.error) || 'No se pudo hablar con Quo; es de nuestro lado y ya quedó avisado. Qué hacer: vuelve a intentar en un momento.'), d && d.codigo ? { code: String(d.codigo).slice(0, 20) } : {});
     return d;
   }
   function avisa(t) { $('aviso').textContent = t; $('aviso').hidden = false; clearTimeout(avisa.t); avisa.t = setTimeout(function () { $('aviso').hidden = true; }, 7000); }
@@ -927,6 +928,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     var d;
     // viendo: la conversación que tienes a la vista (así Quo no te avisa al celular de lo que ya estás viendo)
     try { d = await (pre && !DATOS ? pre : qc('lista', { f: f, viendo: ABIERTO && aLaVista() ? ABIERTO : '' })); } catch (e) { pSalas.catch(function () {}); throw e; }
+    cargaBien();
     if (d.sin_cambio && DATOS) {
       DATOS.ahora = d.ahora; DATOS.ahoraLocal = Date.now(); YO = d.agente || YO;
       if (d.tk) cuentaTk(d.tk);
@@ -998,8 +1000,45 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   // y sin esperar a la anterior: cada pregunta a Quo tarda de 0.5 a 1.2 s, así que se juntaban dos o tres a la vez. Ahora
   // pregunta como dice arriba y nunca empieza otra mientras la anterior no termina.
   var VUELTA = 0, TICK_CARGA = false, TICK_DEBE = false;
+  /* Si Quo no contesta (4-dic-2026, Héctor Daniel Nava, 10:54, con la captura de Conversaciones en blanco con «Quo no
+     contestó»: Quo tardó una sola vez y la pantalla ya no lo volvía a intentar). Sin la primera lista, la pantalla dice que lo
+     está volviendo a intentar y lo hace sola (3, 6, 12, 24 y luego cada 30 s) hasta que llega; con la lista ya en pantalla,
+     se queda con la última y solo avisa si fallan 3 vueltas seguidas. Al llegar, el aviso se quita solo. La falla queda
+     anotada para el vigilante (PORTAL.falla, porque el error dice «de nuestro lado»). */
+  var FALLAS_CARGA = 0, REINTENTO_CARGA = 0, AVISO_CARGA = false;
+  function cargaFallo(e) {
+    FALLAS_CARGA++;
+    var t = falla(e);
+    if (!DATOS) {
+      REINTENTO_CARGA = Date.now() + Math.min(30000, 3000 * Math.pow(2, FALLAS_CARGA - 1));
+      AVISO_CARGA = true; clearTimeout(error.t);
+      $('error').textContent = t.replace(/[\s.]*Qué hacer:[\s\S]*$/, '') + '. Lo vuelvo a intentar solo en unos segundos. Qué hacer: espera aquí; no hace falta recargar la página.';
+      $('error').hidden = false;
+    } else if (FALLAS_CARGA === 3) {
+      AVISO_CARGA = true;
+      error(t.replace(/[\s.]*Qué hacer:[\s\S]*$/, '') + '. Lo que ves es lo último que llegó; lo sigo intentando solo. Qué hacer: espera unos segundos; no hace falta recargar la página.');
+    }
+  }
+  function cargaBien() {
+    FALLAS_CARGA = 0;
+    if (AVISO_CARGA) { AVISO_CARGA = false; clearTimeout(error.t); $('error').hidden = true; }
+  }
+  // lo que hace la pantalla al llegar la primera lista (al abrir o cuando llegó después, al reintentar sola)
+  async function trasPrimera() {
+    $('cargando').hidden = true;
+    // quien se dejó «Disponible» en este equipo y no lo está en Quo (la página se recargó): se vuelve a poner
+    try { if (puede() && localStorage.getItem('profase-qch-disp') === '1' && DATOS.yo && !DATOS.yo.disponible) await disponible(true); } catch (e) {}
+  }
   setInterval(function () {
-    if (!YO || !DATOS) return;
+    if (!YO) return;
+    // (4-dic-2026) si la primera lista no llegó (Quo tardó una vez), se vuelve a pedir sola, sin recargar la página
+    if (!DATOS) {
+      if (!TICK_CARGA && FALLAS_CARGA && Date.now() >= REINTENTO_CARGA) {
+        TICK_CARGA = true;
+        carga().then(trasPrimera, cargaFallo).then(function () { TICK_CARGA = false; });
+      }
+      return;
+    }
     VUELTA++;
     var vis = aLaVista(), activo = DATOS.yo && (DATOS.yo.disponible || DATOS.yo.activas > 0);
     var llamando = puede() && conversaciones().some(function (c) { return c.estado === 'atencion' && c.agente === YO.usuario && !c.llamada_entro && (c.llamada === 'pedida' || c.llamada === 'abierta'); });
@@ -1007,7 +1046,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     // si la anterior sigue, esta espera a que termine (no se pierde: sale en el siguiente segundo libre)
     if (TICK_DEBE && !TICK_CARGA) {
       TICK_DEBE = false; TICK_CARGA = true;
-      carga().catch(function () {}).then(function () { TICK_CARGA = false; });
+      carga().catch(cargaFallo).then(function () { TICK_CARGA = false; });
     }
     if (vis && TAB === 'tk' && VUELTA % 30 === 15 && !TKA) cargaTk().catch(function () {});
     // «se fue hace N min» y «se cierra en N min» corren con el reloj aunque no cambie nada
@@ -2364,10 +2403,9 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       YO = { papel: est.papel };
       PAG = window.PROFASE_PAGINAS.crea({ donde: $('pag'), clave: 'qchat.conversaciones', nombre: 'Conversaciones', arriba: $('caja-lista'), cambio: function () { pinta(); } });
       TPAG = window.PROFASE_PAGINAS.crea({ donde: $('tk-pag'), clave: 'qchat.tickets', nombre: 'Tickets', arriba: $('caja-tk'), cambio: function () { pintaTk(); } });
-      await carga(preLista);
-      // quien se dejó «Disponible» en este equipo y no lo está en Quo (la página se recargó): se vuelve a poner
-      try { if (puede() && localStorage.getItem('profase-qch-disp') === '1' && DATOS.yo && !DATOS.yo.disponible) await disponible(true); } catch (e) {}
-      $('cargando').hidden = true;
+      try { await carga(preLista); }
+      catch (e) { $('cargando').hidden = true; if (YO && !DATOS) { cargaFallo(e); return; } throw e; }
+      await trasPrimera();
     } catch (e) { $('cargando').hidden = true; error(falla(e)); }
   }
   arranca();
