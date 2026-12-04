@@ -490,8 +490,8 @@
     });
   }
   async function pdfJS() {
-    await cargaJS('js/lib/jspdf-2.5.1/jspdf.umd.min.js', function () { return !!(window.jspdf && window.jspdf.jsPDF); });
-    await cargaJS('js/lib/jspdf-autotable-3.5.28/jspdf.plugin.autotable.min.js',
+    await cargaJS('js/lib/jspdf-4.2.1/jspdf.umd.min.js', function () { return !!(window.jspdf && window.jspdf.jsPDF); });
+    await cargaJS('js/lib/jspdf-autotable-5.0.9/jspdf.plugin.autotable.min.js',
       function () { return !!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable); });
     return window.jspdf.jsPDF;
   }

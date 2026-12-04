@@ -42,7 +42,7 @@
      PROFASE_VISTA.wordPdf(op) pasa un Word a PDF (op.bytes, op.nombre, op.marca, op.boton) y regresa sus bytes; la descarga
                                la hace js/visor.js (ver «Bajar un Word como PDF», abajo)
    Cómo es (lo mismo que tenía el chat): se ve dentro del portal, sin bajar nada. El Excel se lee en un proceso aparte
-   (Worker) con SheetJS y ExcelJS de copia propia (js/lib/, las mismas versiones de siempre; seguridad, 4-dic-2026), para que un archivo raro no pueda tocar la
+   (Worker) con SheetJS 0.20.3 y ExcelJS 4.4.0 de copia propia (js/lib/; seguridad, 4-dic-2026), para que un archivo raro no pueda tocar la
    página; el XML se lee con el lector del navegador, sin cargar nada de fuera, y su ficha del CFDI y el XML acomodado
    salen de js/cfdi.js (la página lo carga antes); todo lo que se pinta va escapado (esc). No baja, no sube ni guarda
    nada: «Bajar» lo hace la página. Sale con sus colores (claro u oscuro, los de la página que la pidió) en grande, con la
@@ -55,7 +55,7 @@
   var MAX_VISTA = 15 * 1024 * 1024, MAX_OFI = 30 * 1024 * 1024, MAX_FILAS = 1000, MAX_COLS = 60, MAX_TEXTO = 3 * 1024 * 1024;
   function tope(q) { return q === 'word' || q === 'ppt' ? MAX_OFI : MAX_VISTA; }
   // dirección completa: el proceso aparte (Worker) nace de un blob y ahí una dirección relativa no sirve
-  var XLSX_URL = new URL('js/lib/xlsx-0.18.5/xlsx.full.min.js', location.href).href;
+  var XLSX_URL = new URL('js/lib/xlsx-0.20.3/xlsx.full.min.js', location.href).href;
   // lo que tiene su propia vista (las mismas reglas del chat): el PDF (js/visor.js), la foto, el video y el audio
   function esPdf(a) { return /pdf/i.test(a.tipo || '') || /\.pdf$/i.test(a.nombre || ''); }
   function esImagen(a) { return /^image\/(png|jpe?g|gif|webp|bmp|heic|heif|avif)/i.test(a.tipo || '') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(a.nombre || ''); }
@@ -265,8 +265,10 @@
               var c = ws[XLSX.utils.encode_cell({ r: R, c: C })], v = '', t = 's';
               if (c) {
                 if (c.t === 'd' && c.v instanceof Date && !isNaN(c.v)) {
-                  var d = c.v; v = dos(d.getDate()) + '/' + dos(d.getMonth() + 1) + '/' + d.getFullYear();
-                  if (d.getHours() || d.getMinutes()) v += ' ' + dos(d.getHours()) + ':' + dos(d.getMinutes());
+                  // SheetJS 0.20 entrega la fecha de Excel tal cual, en UTC (la 0.18 la corría a la hora local): se lee en UTC
+                  // para que salga el mismo día y la misma hora que en el Excel, en cualquier zona (seguridad, 4-dic-2026)
+                  var d = c.v; v = dos(d.getUTCDate()) + '/' + dos(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear();
+                  if (d.getUTCHours() || d.getUTCMinutes()) v += ' ' + dos(d.getUTCHours()) + ':' + dos(d.getUTCMinutes());
                   t = 'd';
                 } else {
                   v = c.w != null ? c.w : (c.v != null ? String(c.v) : '');
