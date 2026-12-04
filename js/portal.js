@@ -3154,6 +3154,7 @@
           var h = await huella(firmaLarga(filas));
           await duenoCols(uid);
           await almacenCols().pon(uid + '|' + col, { h: h, filas: filas, t: Date.now() });
+          ponMarcaCols(uid);
           fin(true);
         } catch (e) { fin(false); }
       };
@@ -3177,16 +3178,33 @@
     return Promise.race([Promise.all(ps), new Promise(function (r) { setTimeout(r, ms || 400); })])
       .then(function () { return new Promise(function (r) { setTimeout(r, 0); }); });
   };
+  /* (Revisión nocturna 4-dic-2026) Una marca en este navegador de que ya se guardó algo de quien entró. Sin ella (la primera
+     vez en un equipo nuevo, como entra «Comprobar real»), la bajada completa sale al mismo tiempo que se revisa lo guardado
+     (IndexedDB), en lugar de esperar a esa revisión: en la laptop lenta, la bajada de Variaciones salía ~0.65 s después de
+     las demás peticiones. Si sí había algo guardado (por ejemplo, de antes de la marca), se usa lo guardado como siempre y la
+     bajada adelantada no se usa. Con la marca, todo igual que antes. Los mismos renglones. Si el navegador no deja leer la
+     marca, como antes. */
+  function marcaCols(uid) { return 'profase-cols-hay|' + uid; }
+  function hayMarcaCols() {
+    var uid = uidCols(); if (!uid) return true;
+    try { return localStorage.getItem(marcaCols(uid)) === '1'; } catch (e) { return true; }
+  }
+  function ponMarcaCols(uid) { try { if (uid) localStorage.setItem(marcaCols(uid), '1'); } catch (e) {} }
   function colAlDia(col) {
     var e = ESPEJO[col] || (ESPEJO[col] = { filas: null, vuelo: null, lista: null, t: 0, guardado: false });
     if (!ARRANCO[col]) { var ok0; ARRANCO[col] = { p: new Promise(function (r) { ok0 = r; }), ya: false }; ARRANCO[col].ok = ok0; }
     if (e.vuelo) return e.vuelo;
     e.vuelo = (async function () {
-      var g = null;
+      var g = null, adel = null;
       if (!e.filas) {
         if (!e.guardado) {
           e.guardado = true;   // lo guardado solo se usa la primera vez (después ya vive en e.filas)
+          if (guardable(col) && !hayMarcaCols()) {   // (4-dic-2026, arriba) sin marca: la bajada sale ya
+            adel = conCampos(function (c) { return todaLaCol(col, c); }); adel.catch(function () {});
+            arranco(col);
+          }
           g = await guardadaCol(col).catch(function () { return null; });
+          if (g) ponMarcaCols(uidCols());
         }
         if (g) {
           arranco(col);   // lo guardado: ya va la pregunta de su huella
@@ -3196,7 +3214,7 @@
           if (hb && hb === g.h) { e.lista = g.filas; e.t = Date.now(); e.deGuardado = true; return g.filas; }   // nada cambió: no se baja nada
           // si cambió algo (o no se pudo preguntar), abajo: la lista de versiones y solo lo que cambió
         } else {
-          var bajada = conCampos(function (c) { return todaLaCol(col, c); });
+          var bajada = adel || conCampos(function (c) { return todaLaCol(col, c); });
           arranco(col);   // ya va en camino
           var todo = await bajada;
           e.filas = {};
