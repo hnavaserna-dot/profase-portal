@@ -134,7 +134,7 @@ button{font:inherit;color:inherit}
 .num{font-variant-numeric:tabular-nums}
 /* el semáforo */
 .sem{background:var(--surface);border:1px solid var(--line);border-left:8px solid var(--c,var(--ok));border-radius:12px;margin:16px 0;padding:14px 16px;display:grid;gap:10px;min-width:0}
-.sem[data-c="verde"]{--c:var(--ok)}.sem[data-c="amarillo"]{--c:#D9A21B}.sem[data-c="rojo"]{--c:var(--red)}
+.sem[data-c="verde"]{--c:var(--ok)}.sem[data-c="amarillo"]{--c:#D9A21B}.sem[data-c="rojo"]{--c:var(--red)}.sem[data-c="gris"]{--c:var(--muted)}
 .sem-arr{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;min-width:0}
 .sem-l{display:flex;gap:12px;align-items:center;min-width:0}
 .luz{width:22px;height:22px;border-radius:50%;background:var(--c);flex:0 0 auto;box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 22%,transparent)}
@@ -242,6 +242,11 @@ button{font:inherit;color:inherit}
   // si la foto viene de hace más de 90 s se dice, con el punto en rojo.)
   var LEYENDO = 0, INTENTO = 0, SIG = 30000, LEIDO = 0, DESFASE = 0, PARADO = false, TOPE = 20000;
   var CADA = 30000, ROJO_MIN = 270;   // cada 30 s; una corrida en rojo si pasa de 4 h 30 min
+  // (4-dic-2026, 12:07, Héctor Daniel: «Nada avanzó en 3 h 36 min» y una corrida que «lleva 7 h 44 min», sobre la foto de las
+  // 08:31, cuando la migración sí avanzaba y esa corrida había terminado a las 09:34). Una foto de hace más de 2 minutos, o una
+  // lectura que falló, no dicen nada de la migración: el semáforo va en gris con la hora de la foto (sin «Copiar para Claude») y
+  // las corridas se cuentan con la hora de la foto, no con la de ahora.
+  var VIEJA_SEG = 120, PINTADA_VIEJA = null;
   var ACC = { 'pasa-de-quo': 'Pasar de Quo (Gold)', 'qf-trae-quo': 'Facturita: traer del Quo de hoy (App)', 'vpn-dos-llaves': 'Prueba de los carriles',
               'vpn-estado': 'VPN: cómo va' };
   var MODO = { 'cuenta-lista': 'lista de cuentas', 'cuenta-pasa': 'una cuenta', 'reintenta': 'reintenta lo que faltó', 'pedido': 'un pedido',
@@ -253,6 +258,9 @@ button{font:inherit;color:inherit}
   function hms(s) { if (!s) return '—'; var d = new Date(s); return isNaN(d) ? '—' : d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); }
   function hm(s) { if (!s) return ''; try { return window.PROFASE_HORA ? PROFASE_HORA.hora(s) : hms(s).slice(0, 5); } catch (e) { return ''; } }
   function dura(min) { min = Math.max(0, Math.round(min)); var h = Math.floor(min / 60), m = min % 60; return h ? h + ' h ' + m + ' min' : m + ' min'; }
+  // cuántos segundos tiene la foto (con el reloj de la base: DESFASE es lo que ya traía al leerla) y si ya es vieja
+  function edadFoto() { return LEIDO ? (DESFASE + (Date.now() - LEIDO)) / 1000 : null; }
+  function fotoVieja() { var e = edadFoto(); return MAL || (e != null && e > VIEJA_SEG); }
   function minDesde(s, ahora) { var d = Date.parse(s); return isNaN(d) ? null : (ahora - d) / 60000; }
   function falla(e) { return window.PORTAL && PORTAL.falla ? PORTAL.falla(e, 'leer la migración') : 'No se pudo leer la migración. Qué hacer: espera la siguiente lectura (30 s).'; }
   function accion(a) { return String(a || '').split(', ').map(function (x) { return ACC[x] || x; }).join(', '); }
@@ -271,6 +279,11 @@ button{font:inherit;color:inherit}
     var r = d.resumen || {}, car = r.carriles || [], gh = (d.github && d.github.corridas) || [];
     var goldCar = car.filter(function (c) { return c.para === 'gold'; }), goldOn = goldCar.filter(function (c) { return c.activo; });
     var corr = d.corridas || [];
+    // gris: la foto es vieja o la última lectura falló; nada de «Nada avanzó» ni de rojo con números de otra hora
+    if (fotoVieja()) {
+      return { c: 'gris', t: 'La foto es de las ' + hm(d.hora), d: (MAL ? 'La última lectura no contestó y la' : 'La')
+               + ' base está tardando en armar una nueva. Los números de abajo son de esa hora; se pone al día sola.' };
+    }
     // rojo: todos los carriles de Gold apagados
     if (r.llaves === 'dos' && goldCar.length && !goldOn.length) {
       return { c: 'rojo', t: 'Se detuvo Gold', d: 'Los carriles de Gold (llaves 2, 3 y 4) están todos apagados.',
@@ -377,7 +390,8 @@ button{font:inherit;color:inherit}
   }
   function pinta() {
     var d = DATOS; if (!d) return;
-    var ahora = Date.now(), s = semaforo(d, ahora);
+    var ahora = Date.now(), s = semaforo(d, ahora), vieja = PINTADA_VIEJA = fotoVieja();
+    var ref = vieja ? Date.parse(d.hora) : ahora;   // una foto vieja: lo que llevaba cada corrida a la hora de la foto
     $('sem').setAttribute('data-c', s.c); $('sem-t').textContent = s.t; $('sem-d').textContent = s.d;
     $('hacer').hidden = !s.q;
     if (s.q) { $('hacer-t').textContent = s.q; $('pega').textContent = textoClaude(s, d); }
@@ -392,11 +406,12 @@ button{font:inherit;color:inherit}
     $('n-corr').textContent = corr.length ? n(corr.length) + (corr.length === 1 ? ' corrida' : ' corridas') : '';
     $('corr-vacia').hidden = !!corr.length;
     $('corr').innerHTML = corr.map(function (c) {
-      var m = minDesde(inicio(c, gh), ahora), rojo = m != null && m > ROJO_MIN;
+      var m = isNaN(ref) ? null : minDesde(inicio(c, gh), ref), rojo = m != null && m > ROJO_MIN;
       var que = [c.modo ? (MODO[c.modo] || c.modo) : '', c.cuentas ? n(c.cuentas) + ' cuentas' : '', c.grupos ? n(c.grupos) + ' grupos' : '',
                  c.prioridad >= 9 && c.modo !== 'completa' ? 'historia' : ''].filter(Boolean).join(' · ');
       return '<li' + (rojo ? ' class="rojo"' : '') + '><div class="renglon"><span class="t">' + esc(accion(c.accion)) + '</span>'
-        + '<span class="lleva">' + (m == null ? '' : 'lleva ' + esc(dura(m))) + (rojo ? ' ⚠' : '') + '</span></div>'
+        + '<span class="lleva">' + (m == null ? '' : vieja ? esc('a las ' + hm(d.hora) + ' llevaba ' + dura(m)) : 'lleva ' + esc(dura(m)))
+        + (rojo ? ' ⚠' : '') + '</span></div>'
         + '<div class="mut">' + esc([c.run_id ? 'corrida ' + c.run_id : (c.estado === 'mandada' ? 'mandada, esperando a GitHub' : ''),
                                      c.llave ? 'llave ' + c.llave : (c.carril === 'app' ? 'carril App' : 'carril Gold'),
                                      'fila ' + (c.filas || []).map(function (x) { return '#' + x; }).join(', '), que].filter(Boolean).join(' · ')) + '</div></li>';
@@ -417,10 +432,11 @@ button{font:inherit;color:inherit}
     try { var fe = window.frameElement; if (fe && !fe.offsetParent && fe.getClientRects().length === 0) return false; } catch (e) {}
     return true;
   }
-  // «Al día»: la hora de la foto; si viene de hace más de 90 s (contado con el reloj de la base), cuánto y el punto en rojo
+  // «Al día»: la hora de la foto; si viene de hace más de 2 min (contado con el reloj de la base), cuánto y el punto en rojo
   function pintaAldia() {
     var d = DATOS; if (!d) return;
-    var edad = LEIDO ? (DESFASE + (Date.now() - LEIDO)) / 1000 : null, vieja = edad != null && edad > 90;
+    var edad = edadFoto(), vieja = edad != null && edad > VIEJA_SEG;
+    if (PINTADA_VIEJA !== null && fotoVieja() !== PINTADA_VIEJA) { pinta(); return; }   // pinta() vuelve a llamar aquí
     $('aldia').textContent = hms(d.hora) + (vieja ? ' · hace ' + dura(edad / 60) : '');
     $('punto').classList.toggle('mal', MAL || vieja);
     $('aldia-c').title = MAL ? 'La última lectura falló: se vuelve a intentar sola'
