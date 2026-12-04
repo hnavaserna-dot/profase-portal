@@ -14,6 +14,9 @@
 if (window.PROFASE_VARCALC) return;
 
 async function desempaca(doc){
+  /* (4-dic-2026) Variaciones ya la arma la base al momento y la deja sin comprimir, {"json": …}
+     (profase-datos portal/sql/663_variaciones_al_instante.sql); la de antes, comprimida, se sigue leyendo igual. */
+  if(doc && doc.json && typeof doc.json==="object") return doc.json;
   if(!doc || !doc.b64) return null;
   if(typeof DecompressionStream==="undefined") throw new Error("este navegador no puede abrir los datos; actualízalo");
   /* Revisión nocturna del 17-nov-2026: los bytes con un ciclo simple (como las demás pantallas); antes
