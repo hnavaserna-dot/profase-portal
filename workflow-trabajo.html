@@ -270,6 +270,10 @@ tr.fila:hover td{background:var(--navy-soft)}
 @media (max-width:600px){.velo-cto{padding:0;align-items:stretch}.cto{border-radius:0;width:100%;max-height:none;height:100%}.cto-campos{grid-template-columns:minmax(0,1fr)}.cto input[type=text],.cto input[type=email],.cto input[type=tel]{font-size:16px}}
 .env-chk{display:flex;gap:8px;align-items:center;font-size:13.5px}
 .env-chk input{width:18px;height:18px}
+.env-docs{margin-top:8px;display:grid;gap:6px}
+.env-chk.env-doc{align-items:flex-start;font-size:13.5px;line-height:1.4;cursor:pointer}
+.env-chk.env-doc input{flex:0 0 18px;margin-top:1px}
+.env-chk.env-doc>span{min-width:0;overflow-wrap:anywhere}
 .btn.peligro{color:var(--red);border-color:var(--red-soft)}
 .form label.radio{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;color:inherit;margin:6px 0 0}
 .form label.radio input{margin-top:3px;flex:none}
@@ -2607,12 +2611,42 @@ tr.fila:hover td{background:var(--navy-soft)}
         + esc(m.fija ? 'corrígelo antes en Clientes › Base de clientes (o pídeselo a quien edita la Base de clientes); si se manda así, va a volver a rebotar.' : m.hacer + '.') + '</div>';
     }).join('');
   }
-  function envItem(x, conBoton) {
+  function envItem(x, conBoton, elige) {
+    var D = x.docs || [], O = x.omitidos || [];
     return '<li><div class="t">' + esc(x.rs) + '</div><div class="d">' + esc(x.actividad) + ' · ' + esc(mesTxt(x.periodo)) + (x.complementaria ? ' · <span class="tag az">Complementaria</span>' : '') + '</div>'
       + (x.error ? '<div class="d mal">' + esc(x.error) + '</div>'
         + (conBoton && sinContacto(x) && !CONSULTA ? '<div class="cto-b"><button class="btn" type="button" data-cto="' + x.wfra + '">Capturar el contacto</button></div>' : '')
-        : '<div class="d para">Para: ' + esc((x.para || []).join(', ')) + ' · ' + (x.docs || []).length + ' documento' + ((x.docs || []).length === 1 ? '' : 's') + ': ' + esc((x.docs || []).map(function (d) { return d.nombre; }).join(', ')) + '</div>' + envRebota(x))
+        : '<div class="d para">Para: ' + esc((x.para || []).join(', ')) + ' · ' + D.length + ' documento' + (D.length === 1 ? '' : 's')
+          + (elige ? '' : ': ' + esc(D.map(function (d) { return d.nombre; }).join(', '))
+            + (O.length ? ' · <span class="rfc">' + O.length + ' no va' + (O.length === 1 ? '' : 'n') + ' (más viejo' + (O.length === 1 ? '' : 's') + ' o quitado' + (O.length === 1 ? '' : 's') + '; se escoge en su pestaña Envío)</span>' : ''))
+          + '</div>' + envRebota(x))
+      + (elige && x.elegir && D.length + O.length ? envCasillas(x) : '')
       + '</li>';
+  }
+  // 647 (3-dic-2026, lo pidió Eli): en la pestaña Envío se palomea qué documentos van; en la opinión de cumplimiento ya vienen
+  // palomeados la constancia y la opinión más nuevas (lo decide la base: env_preparar y env_doc_elige)
+  function envCasillas(x) {
+    var L = (x.docs || []).map(function (d) { return { d: d, va: true }; }).concat((x.omitidos || []).map(function (d) { return { d: d, va: false }; }));
+    L.sort(function (p, q) { return String(q.d.fecha || '').localeCompare(String(p.d.fecha || '')) || q.d.id - p.d.id; });
+    return '<div class="env-docs"><div class="d">Qué documentos se mandan' + (x.actividad_id === 19 ? ' (ya vienen palomeadas la constancia y la opinión más nuevas)' : '') + ':</div>'
+      + L.map(function (e) {
+        var nota = e.va ? '' : e.d.motivo === 'quitado' ? 'se quitó' : 'hay uno más nuevo';
+        return '<label class="env-chk env-doc"><input type="checkbox" data-envdoc="' + e.d.id + '"' + (e.va ? ' checked' : '') + (CONSULTA ? ' disabled' : '') + '>'
+          + '<span>' + esc(e.d.nombre) + '<span class="rfc"> · ' + (e.d.fecha ? esc(fechaHora(e.d.fecha)) : '') + (nota ? ' · ' + nota : '') + '</span></span></label>';
+      }).join('') + '</div>';
+  }
+  async function envElige(cb) {
+    var a = POR_ID[ABIERTA]; if (!a) return;
+    var va = cb.checked; cb.disabled = true;
+    try {
+      var r = await P.sb.rpc('env_doc_elige', { p_doc: +cb.getAttribute('data-envdoc'), p_manda: va });
+      if (r.error) throw r.error;
+      if (ABIERTA !== a.id) return;
+      await envUno(true);
+    } catch (e) {
+      cb.checked = !va; cb.disabled = false;
+      if ($('env-uno-res')) $('env-uno-res').insertAdjacentHTML('afterbegin', '<div class="msg mal">' + esc(falla(e)) + '</div>');
+    }
   }
   function envResumen(res) {
     var bien = res.filter(function (x) { return x.estado === 'enviado' || x.estado === 'prueba'; }), mal = res.filter(function (x) { return x.estado !== 'enviado' && x.estado !== 'prueba'; });
@@ -2665,17 +2699,17 @@ tr.fila:hover td{background:var(--navy-soft)}
       if ($('env-uno-res')) $('env-uno-res').innerHTML = '<div class="msg mal">' + esc(falla(e)) + '</div>';
     }
   }
-  async function envUno() {
+  async function envUno(quieto) {
     var a = POR_ID[ABIERTA]; if (!a) return;
-    var box = $('env-uno-res'); box.innerHTML = '<div class="vacio">Revisando qué se mandaría…</div>';
+    var box = $('env-uno-res'); if (quieto !== true || !box.innerHTML) box.innerHTML = '<div class="vacio">Revisando qué se mandaría…</div>';
     try {
       var it = (await envPrepara([a.id]))[0];
       if (!it) { box.innerHTML = '<div class="vacio">No se encontró la actividad.</div>'; return; }
       await envMarcas([it]);
       var listo = !it.error && envPuedeMandar();
-      box.innerHTML = '<ul class="lista env-l">' + envItem(it, true) + '</ul>'
+      box.innerHTML = '<ul class="lista env-l">' + envItem(it, true, true) + '</ul>'
         + (listo ? '<div class="subir"><label class="env-chk"><input type="checkbox" id="env-uno-junto" checked> En un solo correo</label><button class="btn acento" type="button" id="env-uno-manda">Mandar</button></div>' : '');
-      if (sinContacto(it) && !CONSULTA) abreContacto(a.id, envUno);
+      if (sinContacto(it) && !CONSULTA && quieto !== true) abreContacto(a.id, envUno);   // 647: al palomear no se vuelve a abrir
     } catch (e) { box.innerHTML = '<div class="msg mal">' + esc(falla(e)) + '</div>'; }
   }
   async function envUnoManda(btn) {
@@ -3277,6 +3311,7 @@ tr.fila:hover td{background:var(--navy-soft)}
   $('x-lista').onclick = function () { excel(this); };
   document.addEventListener('change', function (ev) {
     if (ev.target.id === 'fe-arch') { if (ev.target.files && ev.target.files.length) sube(ev.target.files); return; }
+    if (ev.target.hasAttribute && ev.target.hasAttribute('data-envdoc')) { envElige(ev.target); return; }
     if (ev.target.hasAttribute && ev.target.hasAttribute('data-gp')) { var x = G_PARES[+ev.target.getAttribute('data-gp')]; if (x) { x.sel = ev.target.checked; gCuenta(); } return; }
     if (ev.target.hasAttribute && ev.target.hasAttribute('data-at')) { AT.sel[+ev.target.getAttribute('data-at')] = ev.target.checked; atPinta(); return; }
     if (ev.target.name === 'at-ver') { AT.ver = ev.target.value; atPinta(); return; }
