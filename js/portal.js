@@ -2958,7 +2958,26 @@
      quedaba después del renglón 1,000 (por id) se guardaba bien, pero al ponerse al día la página dejaba de verlo y
      regresaba a «Sin revisión». Mismo orden por id que docs_firmas() (85_docs_firmas.sql), para que la firma coincida. */
   var TANDA_COL = 1000, TANDAS_JUNTAS = 4;
+  /* (3-dic-2026, noche) Las grandes de un solo pedido: docs_toda(col) (648_docs_toda_variaciones.sql) da la colección completa
+     con los mismos renglones, en el mismo orden por id y con los mismos campos (id, version, updated_at, txt) que de 1,000 en
+     1,000. «Comprobar real»: la primera vez en la laptop lenta eran 34 pedidos a la vez (~1.5 s cada uno) y cada tanda hacía
+     a la base revisar con las reglas de quién ve qué todos los renglones que saltaba; la base saca cada colección completa en
+     42 a 90 ms. Corre con la sesión de quien entra (las mismas reglas de siempre). Si la función no está o algo falla, sigue
+     de 1,000 en 1,000 como antes. null: todavía no se sabe; false: la base no la tiene (no se vuelve a preguntar). */
+  var TODA_UNA = null;
   async function todaLaCol(col, campos) {
+    if (GUARDA_COLS[col] && campos === CAMPOS_TXT && TODA_UNA !== false) {
+      try {
+        var r1 = await sb.rpc('docs_toda', { p_col: col });
+        if (!r1.error && Array.isArray(r1.data)) {
+          TODA_UNA = true;
+          try { localStorage.setItem('profase-coln:' + col, String(r1.data.length)); } catch (e) {}
+          return r1.data;
+        }
+        var c1 = r1.error && (r1.error.code || '');
+        if (c1 === 'PGRST202' || c1 === '42883' || r1.status === 404) TODA_UNA = false;
+      } catch (e) {}
+    }
     function tanda(de) {
       return sb.from('docs').select(campos).eq('col', col).order('id').range(de, de + TANDA_COL - 1)
         .then(function (t) { if (t.error) throw error(t.error); return t.data || []; });
