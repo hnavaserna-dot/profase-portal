@@ -529,8 +529,23 @@ details.hist>summary{width:auto}
   function contactoNombre(c) { return c ? ((c.nombre || '') + ' ' + (c.apellido || '')).trim() || 'Sin nombre' : 'Contacto'; }
 
   /* ---------- carga ---------- */
+  /* Revisión nocturna 4-dic-2026: los precios pasan de mil renglones (la base da mil por vez) y su segunda página salía hasta
+     que llegaba la primera (en «Comprobar real», ~0.4 s más en la laptop). Ahora sus dos primeras páginas salen a la vez y se
+     juntan en el mismo orden; si hay más, sigue como antes. Los mismos renglones, en el mismo orden. */
+  var DOS_A_LA_VEZ = { precios: true };
   async function todo(t) {
     var out = [], d = 0, N = 1000;
+    if (DOS_A_LA_VEZ[t]) {
+      var pide = function (a) { return P.sb.from('cli_' + t).select('*').order('id').range(a, a + N - 1); };
+      var r2 = await Promise.all([pide(0), pide(N)]);
+      if (r2[0].error) throw r2[0].error;
+      out = r2[0].data || [];
+      if (!r2[0].data || r2[0].data.length < N) return out;
+      if (r2[1].error) throw r2[1].error;
+      out = out.concat(r2[1].data || []);
+      if (!r2[1].data || r2[1].data.length < N) return out;
+      d = 2 * N;
+    }
     for (;;) {
       var r = await P.sb.from('cli_' + t).select('*').order('id').range(d, d + N - 1);
       if (r.error) throw r.error;
@@ -566,6 +581,13 @@ details.hist>summary{width:auto}
     try {
       var p = await P.listo; if (!p) return;
       CONSULTA = !!P.consulta; DIR = p.rol === 'director';
+      /* Revisión nocturna 4-dic-2026: las tablas, los correos que rebotaron (crr_ficha) y las devoluciones por capturar
+         (cli_dev_faltan) salen al mismo tiempo que cli_estado (antes, las tablas hasta que contestaba y las otras dos hasta
+         que llegaban todas: ~0.3 s más). Son las mismas (todas solo leen; la base decide quién ve qué igual) y se usan en el
+         mismo orden; si no ve la base de clientes, no se usan. */
+      var RP = Promise.all(TABLAS.map(todo)); RP.catch(function () {});
+      PRE_REB = rpc('crr_ficha'); PRE_REB.catch(function () {});
+      PRE_DEV = rpc('cli_dev_faltan'); PRE_DEV.catch(function () {});
       EST = await rpc('cli_estado');
       if (!EST || !EST.ve) { $('cargando').hidden = true; error('La base de clientes la ven la dirección, los gerentes, quien edita la ficha y a quien Héctor Daniel Nava se la abrió.'); return; }
       SRV = EST.servicios !== false;
@@ -573,7 +595,7 @@ details.hist>summary{width:auto}
       CIAS = {}; (EST.companias || []).forEach(function (c) { CIAS[c.id] = c; });
       $('practica').hidden = EST.modo !== 'practica';
       $('nuevo-w').hidden = !edita();
-      var R = await Promise.all(TABLAS.map(todo));
+      var R = await RP;
       TABLAS.forEach(function (t, i) { T[t] = R[i]; });
       indices();
       await Promise.all([devFaltan(), rebotes()]);
@@ -1079,9 +1101,10 @@ details.hist>summary{width:auto}
   /* Los correos que rebotaron (503, crr_ficha: solo a quien ve la Base de clientes y nunca lo de la otra compañía a quien no
      la ve): la pila, el filtro, la marca de la empresa y, en cada contacto, cuál de sus correos rebotó y qué hacer. */
   var REBF = null, REBC = {};
+  var PRE_REB = null, PRE_DEV = null;   // lo adelantado al abrir (carga(), 4-dic-2026): solo la primera vez
   async function rebotes() {
-    var r = null;
-    try { r = await rpc('crr_ficha'); } catch (e) { r = null; }
+    var r = null, pr = PRE_REB; PRE_REB = null;
+    try { r = await (pr || rpc('crr_ficha')); } catch (e) { r = null; }
     REBF = r && Array.isArray(r.ids) && r.ids.length ? new Set(r.ids.map(Number)) : null; REBC = {};
     ((r && r.marcas) || []).forEach(function (m) { REBC[m.contacto_id + '|' + m.cual] = m; });
     var op = document.querySelector('#f-marca option[value="rebote"]'); if (op) op.hidden = !REBF;
@@ -1094,8 +1117,8 @@ details.hist>summary{width:auto}
   }
   function fechaLarga(d) { try { return PROFASE_HORA.fechaHora(d); } catch (e) { return String(d || '').slice(0, 16).replace('T', ' '); } }
   async function devFaltan() {
-    var r = null;
-    try { r = await rpc('cli_dev_faltan'); } catch (e) { r = null; }
+    var r = null, pr = PRE_DEV; PRE_DEV = null;
+    try { r = await (pr || rpc('cli_dev_faltan')); } catch (e) { r = null; }
     DEVF = r && Array.isArray(r.ids) ? new Set(r.ids.map(Number)) : null; DEVED = !!(r && r.edita);
     var op = document.querySelector('#f-marca option[value="devcond"]'); if (op) op.hidden = !DEVF;
     if (!DEVF && $('f-marca').value === 'devcond') $('f-marca').value = '';
