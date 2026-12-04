@@ -4729,12 +4729,18 @@ const CQ_PILAS=[
   {k:'porvencer', t:'Vencen en 30 días',      d:'Avisarles y cobrar antes de que venza (también lo de Gold).', tono:'ambar', toca:true},
   {k:'sinpago',   t:'Sin comprobante',        d:'Sin pago registrado o un pago sin su comprobante.', tono:'naranja', toca:true},
   {k:'prospecto', t:'Prospectos y cotizaciones', d:'Solicitudes de la página de venta y cotizaciones sin respuesta.', tono:'azul'},
-  {k:'enlinea',   t:'Compraron en línea',     d:'Su plan está en www.quosistemas.com: se registraron solos o vienen de la Facturita de antes.', tono:'violeta'},
+  /* (4-dic-2026; Héctor Daniel Nava, 16:15, con el correo «Pagó en línea» y la pila de 168: «ya me confundí; revisa ambos y
+     corrígelo»): «Compraron en línea» contaba a todas las cuentas con su plan en www.quosistemas.com, hubieran pagado o no (en
+     prueba, traídas de la Facturita de antes sin pagar nada aquí). Ahora son dos: «Pagaron en línea», solo las que pagaron de
+     verdad (adonde manda el correo «Pagó en línea», el pago más nuevo primero), y «Su plan está en línea», todas, con cuántas
+     se registraron solas y cuántas vienen de la Facturita de antes (cqPinta lo dice con su número). */
+  {k:'pagaron',   t:'Pagaron en línea',       d:'Pagaron de verdad en www.quosistemas.com (tarjeta o transferencia). Aquí llega cada correo «Pagó en línea», el más nuevo primero.', tono:'verde'},
+  {k:'enlinea',   t:'Su plan está en línea',  d:'Todas las cuentas con su plan en www.quosistemas.com, hayan pagado o no: se registraron solas o vienen de la Facturita de antes.', tono:'violeta'},
   {k:'sinligar',  t:'Sin ligar',              d:'La membresía sin su cuenta de Quo o la cuenta de Quo sin su membresía.', tono:'gris'},
   {k:'activo',    t:'Al corriente',           d:'Con su membresía vigente.', tono:'verde'}];
 const CQ_EST={vencido:'Vencido', porvencer:'Por vencer', activo:'Al corriente', sinfecha:'Sin fecha de pago', pausa:'En pausa', baja:'Baja',
   gratis:'Gratis', sinmem:'Sin membresía', solicitud:'Solicitud nueva', cotizacion:'Cotización abierta',
-  lprueba:'En prueba (en línea)', lactiva:'Pagando en línea', lgracia:'Su pago no pasó', ldetenida:'Detenida por falta de pago',
+  lprueba:'En prueba (en línea)', lactiva:'Vigente (en línea)', lgracia:'Su pago no pasó', ldetenida:'Detenida por falta de pago',
   lvencida:'Prueba vencida sin pagar', lterminada:'Su plan en línea terminó'};
 /* lo de Quo Gold (lo que tenía comprado cada cuenta maestra; 28_gold_maestras.sql de Quo, lo trae «Pasar de Quo»): para tenerlo
    en el radar y cobrarle después. Lo mismo que enseñaba Contabilita › Administración › Cuentas maestras, que se pasó aquí. */
@@ -4754,7 +4760,7 @@ const COT_ABIERTA=['Enviada','En seguimiento'];
 /* La compra en línea (22-nov-2026; Héctor Daniel Nava, 17:21: «Clientes Quo en el CRM»): de las cuentas que se registraron
    solas en www.quosistemas.com, la base de Quo manda su suscripción de cada sistema y sus pagos en línea (qs_susc_canal de
    52_qs_stripe.sql; nunca su tarjeta). Se cobra con Stripe y no lleva membresía aquí: solo se ve. */
-const CL_EST={prueba:['En prueba','neutral'], prueba_vencida:['Prueba vencida sin pagar','warn'], activa:['Pagando en línea','ok'],
+const CL_EST={prueba:['En prueba','neutral'], prueba_vencida:['Prueba vencida sin pagar','warn'], activa:['Vigente','ok'],
   gracia:['Su pago no pasó','bad'], suspendida:['Detenida por falta de pago','bad'], terminada:['Su plan terminó','warn']};
 const CL_ORDEN=['suspendida','gracia','prueba_vencida','terminada','prueba','activa'];
 const CL_KEST={prueba:'lprueba', prueba_vencida:'lvencida', activa:'lactiva', gracia:'lgracia', suspendida:'ldetenida', terminada:'lterminada'};
@@ -4769,6 +4775,15 @@ function clPorVencer(a){ return clSus(a).some(function(s){ const e=clEstado(s), 
 function clDetenida(a){ return clSus(a).some(function(s){ return s.detenida; }); }
 function clPrueba(a){ return clSus(a).some(function(s){ return s.modo==='prueba'; }) || ((a&&a.pagos_linea)||[]).some(function(p){ return p.prueba; }); }
 function clUltPago(a){ return ((a&&a.pagos_linea)||[]).find(function(p){ return p.estado==='pagado'; })||null; }
+// el último pago de verdad (sin los de prueba de Stripe): el que manda el correo «Pagó en línea» (4-dic-2026)
+function clPagoReal(a){ return ((a&&a.pagos_linea)||[]).find(function(p){ return p.estado==='pagado' && !p.prueba; })||null; }
+/* «Pagando en línea» solo cuando de verdad se cobra sola con su tarjeta (cobro automático); una traída de la Facturita de
+   antes con sus timbres o un paquete de un solo pago está «Vigente» (4-dic-2026: antes todas decían «Pagando en línea») */
+function clEstTxt(a, e, s){
+  if(e!=='activa') return CL_EST[e][0];
+  const l=s?[s]:clSus(a).filter(function(x){ return clEstado(x)==='activa'; });
+  return l.some(function(x){ return x.cobro_auto; })?'Pagando en línea':'Vigente';
+}
 function clPeriodo(s){ return {mensual:'mensual', anual:'anual', paquete:'paquete de timbres'}[s.periodo]||''; }
 
 function cqNorm(s){ return String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim(); }
@@ -4849,7 +4864,8 @@ function cqFilas(){
     if(ab.length) p.push('prospecto');
     if(vivo && !l.a && CQ.d) p.push('sinligar');
     if(e.clave==='activo') p.push('activo');
-    filas.push({k:'m:'+c.id, tipo:'membresia', c:c, a:l.a, como:l.como, est:e.clave, e:e, ps:ps, cots:cots, ab:ab, p:p,
+    const upr=l.a?clPagoReal(l.a):null; if(upr) p.push('pagaron');
+    filas.push({k:'m:'+c.id, tipo:'membresia', c:c, a:l.a, como:l.como, est:e.clave, e:e, ps:ps, cots:cots, ab:ab, p:p, upr:upr,
       nombre:c.nombre||'', grupo:c.grupo||'', cartera:c.tipo==='interno'?'interno':'externo'});
   });
   cqCuentas().forEach(function(a){
@@ -4859,9 +4875,10 @@ function cqFilas(){
       if(['suspendida','gracia','prueba_vencida','terminada'].indexOf(pe)>=0) p.push('vencido');
       else if(clPorVencer(a)) p.push('porvencer');
       if(pe==='activa') p.push('activo');
+      const upr=clPagoReal(a); if(upr) p.push('pagaron');
       const ds=clSus(a).map(clDias).filter(function(x){ return x!=null; });
       filas.push({k:'a:'+a.id, tipo:'cuenta', linea:true, a:a, g:null, ge:null, est:CL_KEST[pe], pe:pe, p:p, cots:[], ab:[], nombre:a.nombre||'',
-        grupo:a.area||'', cartera:'externo', gdias:ds.length?Math.min.apply(null, ds):null, upl:clUltPago(a)});
+        grupo:a.area||'', cartera:'externo', gdias:ds.length?Math.min.apply(null, ds):null, upl:clUltPago(a), upr:upr});
       return;
     }
     const g=gqUno(a), ge=gqEstado(g), p=['sinligar'];
@@ -4910,6 +4927,7 @@ function cqVisibles(filas){
     if(q.length){ const t=cqTexto(r); if(!q.every(function(w){ return t.indexOf(w)>=0; })) return false; }
     return true;
   }).sort(function(a, b){
+    if(CQ.pila==='pagaron'){ const fa=String((a.upr&&a.upr.fecha)||''), fb=String((b.upr&&b.upr.fecha)||''); if(fa!==fb) return fb.localeCompare(fa); }
     const o=function(r){ return r.p.indexOf('vencido')>=0?0 : r.p.indexOf('porvencer')>=0?1 : r.p.indexOf('sinpago')>=0?2 : r.p.indexOf('prospecto')>=0?3 : r.p.indexOf('sinligar')>=0?4 : 5; };
     return o(a)-o(b) || ((a.e&&a.e.dias!=null?a.e.dias:a.gdias!=null?a.gdias:1e6)-(b.e&&b.e.dias!=null?b.e.dias:b.gdias!=null?b.gdias:1e6)) || cqNorm(a.nombre).localeCompare(cqNorm(b.nombre));
   });
@@ -4999,8 +5017,10 @@ function cqPinta(){
     titulo:'Tu trabajo · clientes de Quo',
     meta:clientes.length+' membresías'+(CQ.d?' · '+cqCuentas().filter(function(a){ return !a.propia; }).length+' cuentas en Quo · al '+window.PROFASE_HORA.hora(new Date(CQ.hora)):CQ.cargando?' · todavía trayendo lo de Quo…':''),
     pilas:CQ_PILAS.map(function(p){
-      return { k:p.k, t:p.t, d:p.d, tono:p.tono, n:filas.filter(function(r){ return r.p.indexOf(p.k)>=0; }).length,
+      const x={ k:p.k, t:p.t, d:p.d, tono:p.tono, n:filas.filter(function(r){ return r.p.indexOf(p.k)>=0; }).length,
         on:CQ.pila===p.k, tag:(toca&&p.toca)?'Te toca':'' };
+      if(p.k==='enlinea') cqEnLineaTxt(x, filas);
+      return x;
     }),
     alPicar:function(k){ CQ.pila=CQ.pila===k?'':k; if(CQ.pg) CQ.pg.inicio(); cqPinta(); },
     boton:{ t:'Empezar a revisar', n:cqRevisar(filas).length, alPicar:function(){ const l=cqRevisar(filas); CQ.rev=l.map(function(r){ return r.k; }); if(l.length) cqFicha(l[0].k); } }
@@ -5008,6 +5028,20 @@ function cqPinta(){
   CQ_LISTA=cqVisibles(filas);
   if(CQ.fx){ try{ CQ.fx.pinta(); }catch(e){} }
   cqPintaTabla();
+}
+/* «Su plan está en línea» (4-dic-2026): cuántas se registraron solas, cuántas vienen de la Facturita de antes (u otro lado) y,
+   de todas, cuántas ya pagaron de verdad; con su barrita para que se vea de un vistazo que no todas son compras */
+function cqEnLineaTxt(x, filas){
+  const l=filas.filter(function(r){ return r.linea; });
+  let reg=0, tra=0, otra=0, pag=0;
+  l.forEach(function(r){ const o=cqOrigenes(r.a);
+    if(o.indexOf('registro')>=0) reg++; else if(o.indexOf('traida')>=0) tra++; else otra++;
+    if(r.upr) pag++; });
+  if(!l.length) return;
+  x.d=reg+(reg===1?' se registró sola':' se registraron solas')+' y '+tra+(tra===1?' viene':' vienen')+' de la Facturita de antes'
+    +(otra?' ('+otra+' de otro lado)':'')+'. De todas, '+pag+(pag===1?' ya pagó':' ya pagaron')+' en línea; las demás todavía no pagan aquí.';
+  x.title='Su plan vive en www.quosistemas.com. No todas compraron: las que pagaron de verdad están en «Pagaron en línea».';
+  x.mini=[{v:pag, tono:'verde'}, {v:l.length-pag, tono:'violeta'}];
 }
 function cqRevisar(filas){
   const l=cqVisibles(filas);
@@ -5101,8 +5135,8 @@ function cqVence(r){
   return '—';
 }
 function cqEstado(r){
-  if(r.e && r.c) return chipEstado(r.c);
-  if(r.linea){ const e=CL_EST[r.pe]; return cqChip(e[0], e[1])+(clDetenida(r.a)?' '+cqChip('Solo entra a «Mi suscripción»','bad'):'')+(clPrueba(r.a)?' '+cqChip('Cobros de prueba','neutral'):''); }
+  if(r.e && r.c) return chipEstado(r.c)+(r.upr?' '+cqChip('Pagó en línea','ok'):'');
+  if(r.linea){ const e=CL_EST[r.pe]; return cqChip(clEstTxt(r.a, r.pe), e[1])+(r.upr?' '+cqChip('Pagó en línea','ok'):'')+(clDetenida(r.a)?' '+cqChip('Solo entra a «Mi suscripción»','bad'):'')+(clPrueba(r.a)?' '+cqChip('Cobros de prueba','neutral'):''); }
   if(r.tipo==='cuenta' && r.ge){ const e=GQ_EST[r.ge]; return cqChip(e[0], e[1])+(r.ge==='gratis'?'':' '+cqChip('Sin membresía','warn'))+(r.g&&r.g.falla?' '+cqChip('Le faltó algo de Gold','warn'):''); }
   return cqChip(CQ_EST[r.est]||'', r.est==='sinmem'?'warn':'neutral');
 }
@@ -5260,7 +5294,7 @@ function cqTabLinea(r){
   let h='<h4 class="cq-h">Su suscripción en cada sistema</h4><div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>Sistema</th><th>Plan</th><th>Cómo está</th><th>Desde</th><th>Hasta</th><th>Cobro</th></tr></thead><tbody>'
     +sus.map(function(s){ const e=CL_EST[clEstado(s)], f=clFecha(s), per=clPeriodo(s);
       return '<tr><td><b>'+esc(clSisTxt(s.sistema))+'</b></td><td>'+esc(s.plan_txt||s.plan)+(per?'<div class="cq-mu">'+esc(per)+'</div>':'')+'</td>'
-        +'<td>'+cqChip(e[0], e[1])+(s.detenida?'<div class="cq-mu">Solo entra a «Mi suscripción»</div>':'')+(s.por_confirmar?'<div class="cq-mu">Todavía no confirma su correo</div>':'')+'</td>'
+        +'<td>'+cqChip(clEstTxt(r.a, clEstado(s), s), e[1])+(s.detenida?'<div class="cq-mu">Solo entra a «Mi suscripción»</div>':'')+(s.por_confirmar?'<div class="cq-mu">Todavía no confirma su correo</div>':'')+'</td>'
         +'<td>'+esc(cqFecha(s.prueba_desde||s.creada))+'</td><td>'+(f?esc(cqFecha(f)):'—')+'</td>'
         +'<td>'+(s.cobro_auto?'Automático, con su tarjeta':s.periodo==='paquete'?'Un solo pago':s.plan==='prueba'?'Sin cobro (prueba)':'—')+(s.modo==='prueba'?'<div class="cq-mu">de prueba</div>':'')+'</td></tr>'; }).join('')
     +'</tbody></table></div>';
@@ -5764,7 +5798,7 @@ function cqComoSeLee(){
   abrirModal('Cómo se lee esta pantalla', 'Clientes Quo junta en un solo lugar a cada cliente de los sistemas Quo.',
     '<p><b>Las pilas</b> dicen qué atender hoy: vencidos, los que vencen en 30 días, pagos sin comprobante, prospectos'+(COT?' y cotizaciones sin respuesta':'')+', lo que falta ligar y los que están al corriente. Pica una para ver solo esos; otra vez, para quitarlo.</p>'
     +'<p><b>Cada renglón</b> es una membresía (lo que se le cobra), una cuenta de Quo que todavía no tiene membresía, una cuenta que se registró sola y paga en línea, '+(COT?'una cotización sin cliente o ':'')+'una solicitud de la página de venta.</p>'
-    +'<p><b>Compraron en línea</b> son los que se registraron solos en www.quosistemas.com: su prueba de 30 días, su plan de cada sistema y sus pagos con tarjeta (los cobra Stripe; aquí solo se ven). Si su pago no pasa, tienen 5 días de gracia y luego solo entran a «Mi suscripción», sin que se borre nada.</p>'
+    +'<p><b>Pagaron en línea</b> son las cuentas que ya pagaron de verdad en www.quosistemas.com (tarjeta o transferencia, con Stripe): ahí llega cada correo «Pagó en línea», con el pago más nuevo hasta arriba. <b>Su plan está en línea</b> son todas las que tienen su plan allá, hayan pagado o no: las que se registraron solas (con su prueba de 30 días) y las que vienen de la Facturita de antes. Sus pagos con tarjeta los cobra Stripe; aquí solo se ven. Si su pago no pasa, tienen 5 días de gracia y luego solo entran a «Mi suscripción», sin que se borre nada.</p>'
     +(cqDescPapel()?'<p><b>Más ▾ › Descuentos</b>: los códigos como BUENFIN y los precios especiales para una cuenta. Los crean Héctor Daniel Nava y Fernando Cadengo, cada uno dice quién lo autorizó y, si a un cobro le tocan dos, cuenta solo el mayor.</p>':'')
     +'<p><b>La ficha</b> trae arriba «Qué falta» y abajo sus pestañas: la membresía y sus pagos, sus usuarios de Contabilita, Facturita y Nominita (y los que tenía en Quo Gold), su cuenta con sus RFC, '+(COT?'sus cotizaciones, ':'')+'lo que tenía comprado en Gold y la bitácora de su cuenta.</p>'
     +'<p><b>La membresía se liga con su cuenta de Quo</b> sola, por su RFC o por el correo de la plataforma; si no la encuentra, se escoge a mano en la pestaña «Usuarios».</p>'
@@ -5795,7 +5829,7 @@ async function cqExcel(b){
           r.a?CQ_SIS.filter(function(s){ return r.a[s[0]]; }).map(function(s){ return s[1]; }).join(', '):'',
           r.c?servicioTexto(r.c):r.linea?ls.map(function(x){ return clSisTxt(x.sistema)+': '+(x.plan_txt||x.plan); }).join('; '):'',
           r.c?(r.c.vigenciaHasta||''):lf, pg?(pg.f?cqDiaTxt(pg.f)+(pg.de?' · '+pg.de:''):pg.txt+(pg.nota?' · '+pg.nota:'')):'', pg&&pg.f&&pg.m!=null?pg.m:null,
-          r.a?(r.a.usuarios||[]).length:'', r.c?estadoVigencia(r.c).texto:r.linea?CL_EST[r.pe][0]:(CQ_EST[r.est]||'')]; }),
+          r.a?(r.a.usuarios||[]).length:'', r.c?estadoVigencia(r.c).texto:r.linea?clEstTxt(r.a, r.pe):(CQ_EST[r.est]||'')]; }),
       [36,18,12,22,26,24,14,24,14,10,18], [9]);
     const us=[];
     L.forEach(function(r){ if(r.a && r.tipo!=='solicitud') (r.a.usuarios||[]).forEach(function(u){
@@ -5817,7 +5851,7 @@ async function cqExcel(b){
     const cl=[], pl=[], PEST={pagado:'Pagado', pendiente:'Pendiente', fallido:'No pasó', reembolsado:'Reembolsado'};
     L.forEach(function(r){ if(!r.a || r.tipo==='solicitud') return;
       clSus(r.a).forEach(function(x){ const f=clFecha(x);
-        cl.push([r.nombre, clSisTxt(x.sistema), x.plan_txt||x.plan, clPeriodo(x), CL_EST[clEstado(x)][0], String(x.prueba_desde||x.creada||'').slice(0,10),
+        cl.push([r.nombre, clSisTxt(x.sistema), x.plan_txt||x.plan, clPeriodo(x), clEstTxt(r.a, clEstado(x), x), String(x.prueba_desde||x.creada||'').slice(0,10),
           f?String(f).slice(0,10):'', x.cobro_auto?'Automático':x.periodo==='paquete'?'Un solo pago':'', x.modo==='prueba'?'Sí':'']); });
       (r.a.pagos_linea||[]).forEach(function(g){
         pl.push([r.nombre, String(g.fecha||'').slice(0,10), clSisTxt(g.sistema), g.concepto||'', Number(g.subtotal||0), Number(g.descuento||0), Number(g.iva||0),
