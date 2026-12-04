@@ -134,6 +134,8 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline
 .msg.bad{background:var(--red-soft)}
 .msg.warn{background:var(--amber-soft)}
 .msg:empty{display:none}
+.robot{display:flex;justify-content:center;min-height:0}
+.robot[hidden]{display:none}
 footer{margin-top:36px;text-align:center;color:var(--muted);font-size:12px}
 footer b{color:var(--accent);font-weight:600}
 @media (min-width:860px){
@@ -174,6 +176,13 @@ footer b{color:var(--accent);font-weight:600}
       <button class="go" type="submit" id="al-go">Crear mi acceso</button>
       <button class="liga" type="button" id="tab-in">Ya tengo contraseña: entrar</button>
     </form>
+    <form id="f-nf" hidden novalidate aria-labelledby="t-nf">
+      <h1 id="t-nf">¿No fuiste tú?</h1>
+      <p class="hint">Te llegó un correo porque alguien entró al CRM con tu usuario desde un equipo nuevo. Si no fuiste tú, pica el botón: se cierra tu sesión en todos los equipos y te ayudamos a poner una contraseña nueva. Nadie de PROFASE te va a pedir tu contraseña.</p>
+      <div class="msg" id="nf-msg" role="status"></div>
+      <button class="go" type="submit" id="nf-go">No fui yo: cambiar mi contraseña</button>
+      <button class="liga" type="button" id="nf-x">Sí fui yo: ir a entrar</button>
+    </form>
     <footer>PROFASE · <b>San Pedro Garza García</b></footer>
   </section>
 </main>
@@ -208,7 +217,7 @@ footer b{color:var(--accent);font-weight:600}
   if(/[?&]e=perfil/.test(location.search))aviso('in-msg','Tu usuario todavía no tiene un perfil en el portal; es de nuestro lado, no tuyo. Qué hacer: pídele a la dirección o al gerente administrativo que revise tu usuario y vuelve a entrar.','warn');
   if(/[?&]e=inactivo/.test(location.search))aviso('in-msg','Tu sesión se cerró porque pasó una hora sin usar el portal. Qué hacer: vuelve a entrar con tu usuario y tu contraseña.','warn');
   if(/[?&]e=cerrada/.test(location.search))aviso('in-msg','Se cerró tu sesión en este equipo. Qué hacer: vuelve a entrar con tu usuario y tu contraseña; si no la cerraste tú y te vuelve a pasar, coméntaselo a tu gerente.','warn');
-  sb.auth.getSession().then(function(r){var s=r.data.session;if(s)entrar(s.user.id);else borraBorradores()});
+  if(!/^#nf-/.test(location.hash||''))sb.auth.getSession().then(function(r){var s=r.data.session;if(s)entrar(s.user.id);else borraBorradores()});
 /* Los borradores del chat (lo que dejaste escrito en una conversación; Fernando Cadengo, 3-nov-2026: «que se borre al
    cerrar sesión») viven solo en este navegador. Al llegar a la entrada sin sesión (Salir, cierre por inactividad o sesión
    cerrada) se borran todos; si la sesión sigue viva, la entrada te regresa al portal y se quedan. */
@@ -216,21 +225,84 @@ function borraBorradores(){try{for(var i=localStorage.length-1;i>=0;i--){var k=l
   // «Ver después» de los recorridos (js/recorrido.js): al entrar otra vez, vuelven a salir
   try{sessionStorage.removeItem('profase-rc-despues')}catch(e){/* sin almacenamiento */}}
 
+  /* Entrada segura (669_entrada_segura.sql, Héctor Daniel Nava, 4-dic-2026: «Entrada del CRM como Quo»). Primero le pregunta a
+     la base (crm_entra): revisa la contraseña, cuenta las equivocadas y, a las 5 en 15 minutos, bloquea ese usuario 15 minutos;
+     durante un ataque masivo pide la casilla contra robots (Turnstile de Cloudflare, invisible) y con el número al azar de este
+     navegador (localStorage «profase-equipo»; a la base solo le llega su huella, nunca la dirección de internet) avisa a su
+     correo si es un equipo nuevo. Si la base todavía no la tiene o no contesta, entra como antes. */
+  var MAL='Usuario o contraseña incorrectos. Qué hacer: revísalos (las mayúsculas cuentan) y vuelve a intentar; si todavía no tienes contraseña o se te olvidó, pídele un código a la dirección o al gerente administrativo y créala en «¿Primera vez u olvidaste tu contraseña?».';
+  function BLOQ(min){return 'Por seguridad, este usuario quedó bloqueado '+(min>1?min+' minutos':'un minuto')+' por varias contraseñas equivocadas. Qué hacer: espera y vuelve a intentar, o pídele al gerente administrativo o a la dirección un código para crear una contraseña nueva (con él se desbloquea al momento) o que te desbloqueen en Usuarios.'}
+  function equipo(){try{var e=localStorage.getItem('profase-equipo');if(!/^[a-f0-9]{32}$/.test(e||'')){var a=new Uint8Array(16);crypto.getRandomValues(a);e=Array.prototype.map.call(a,function(x){return('0'+x.toString(16)).slice(-2)}).join('');localStorage.setItem('profase-equipo',e)}return e}catch(_){return null}}
+  var CAS={llave:null,id:null,token:null,espera:null};
+  function casillaLista(t){var f=CAS.espera;CAS.espera=null;if(f)f(t||null)}
+  function casilla(llave){return new Promise(function(listo){
+    casillaLista(null);CAS.token=null;CAS.espera=listo;
+    var caja=$('in-robot');if(!caja){caja=document.createElement('div');caja.id='in-robot';caja.className='robot';$('in-msg').parentNode.insertBefore(caja,$('in-msg'))}
+    caja.hidden=false;
+    function pinta(){try{if(CAS.id!==null&&CAS.llave===llave){window.turnstile.reset(CAS.id);return}CAS.llave=llave;
+      CAS.id=window.turnstile.render(caja,{sitekey:llave,language:'es',action:'entrar',callback:function(t){CAS.token=t;casillaLista(t)},'expired-callback':function(){CAS.token=null},'error-callback':function(){casillaLista(null)}})}catch(e){casillaLista(null)}}
+    if(window.turnstile)pinta();
+    else{window.profaseCasilla=pinta;if(!$('pf-turnstile')){var sc=document.createElement('script');sc.id='pf-turnstile';sc.async=true;sc.defer=true;sc.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=profaseCasilla';sc.onerror=function(){casillaLista(null)};document.head.appendChild(sc)}}
+    setTimeout(function(){if(CAS.espera===listo)casillaLista(CAS.token)},45000);   // nunca se queda colgada
+  })}
+  async function entraSeguro(u,pw){
+    var tok=null;
+    for(var vez=0;vez<2;vez++){
+      var k=null;try{k=await sb.rpc('crm_entra',{p_usuario:u,p_clave:pw,p_casilla:tok,p_equipo:equipo()})}catch(e){k={error:e}}
+      if(!k||k.error||!k.data)return{viejo:true};   // la base todavía no la tiene o no contestó: como antes
+      var d=k.data;
+      if(d.motivo==='casilla'&&d.sitio&&vez===0){aviso('in-msg','Un momento: confirmamos que no eres un robot…');tok=await casilla(d.sitio);if(tok)continue;return{motivo:'robot'}}
+      return d;
+    }
+    return{motivo:'robot'};
+  }
   $('f-in').addEventListener('submit',async function(e){
     e.preventDefault();
     var u=P.usuarioLimpio($('in-u').value),pw=$('in-p').value;
     if(!u||!pw){aviso('in-msg','Falta tu usuario o tu contraseña. Qué hacer: escríbelos arriba y pica «Entrar».','warn');return}
     var b=$('in-go');b.disabled=true;b.textContent='Entrando…';aviso('in-msg','');
+    var x=await entraSeguro(u,pw);
+    if(!(x.ok||x.viejo)){
+      b.disabled=false;b.textContent='Entrar';
+      if(x.motivo==='bloqueo'||x.motivo==='bloqueado')aviso('in-msg',BLOQ(x.minutos||15),'bad');
+      else if(x.motivo==='robot')aviso('in-msg','No pudimos confirmar que no eres un robot. Qué hacer: vuelve a picar «Entrar»; si sigue igual, espera unos minutos y vuelve a intentar.','warn');
+      else aviso('in-msg',MAL,'bad');
+      return;
+    }
     var r=await sb.auth.signInWithPassword({email:P.correoDe(u),password:pw});
     if(r.error||!r.data.session){
       b.disabled=false;b.textContent='Entrar';
       var m=r.error&&r.error.message||'';
-      if(/invalid login|credentials/i.test(m)){try{sb.rpc('registrar_fallo',{usuario:u}).then(function(){},function(){})}catch(_){}}
-      aviso('in-msg',/invalid login|credentials/i.test(m)?'Usuario o contraseña incorrectos. Qué hacer: revísalos (las mayúsculas cuentan) y vuelve a intentar; si todavía no tienes contraseña o se te olvidó, pídele un código a la dirección o al gerente administrativo y créala en «¿Primera vez u olvidaste tu contraseña?».':/banned/i.test(m)?'Tu usuario ya no tiene acceso al portal. Qué hacer: si crees que es un error, pídele a la dirección o al gerente administrativo que lo revise.':/fetch|network/i.test(m)?'Sin conexión. Qué hacer: revisa tu internet y vuelve a intentar.':'No se pudo entrar; es de nuestro lado, no tuyo. Qué hacer: vuelve a intentar en un momento; si sigue igual, revisa tu internet.','bad');
+      if(/invalid login|credentials/i.test(m)&&(x.viejo||x.apagado)){try{sb.rpc('registrar_fallo',{usuario:u}).then(function(){},function(){})}catch(_){}}
+      aviso('in-msg',/invalid login|credentials/i.test(m)?MAL:/banned/i.test(m)?'Tu usuario ya no tiene acceso al portal. Qué hacer: si crees que es un error, pídele a la dirección o al gerente administrativo que lo revise.':/fetch|network/i.test(m)?'Sin conexión. Qué hacer: revisa tu internet y vuelve a intentar.':/database|granting/i.test(m)?BLOQ(15):'No se pudo entrar; es de nuestro lado, no tuyo. Qué hacer: vuelve a intentar en un momento; si sigue igual, revisa tu internet.','bad');
       return;
     }
     if(!(await entrar(r.data.session.user.id,true))){b.disabled=false;b.textContent='Entrar';aviso('in-msg','Tu usuario todavía no tiene un perfil en el portal; es de nuestro lado, no tuyo. Qué hacer: pídele a la dirección o al gerente administrativo que revise tu usuario y vuelve a entrar.','warn')}
   });
+
+  /* «No fui yo» (la liga del correo de equipo nuevo: crmprofase.com.mx/#nf-…; ent_no_fui_yo de 669): cierra su sesión en todos
+     los equipos y su contraseña deja de servir (a la dirección solo le cierra las sesiones); a Daniel y a Fernando Cadengo les
+     llega el aviso para darle un código nuevo. La liga sirve una sola vez y 7 días. */
+  var NF=(/^#nf-([a-z0-9]{20,40})$/.exec(location.hash||'')||[])[1]||null;
+  if(NF){
+    $('f-in').hidden=true;$('f-alta').hidden=true;$('f-nf').hidden=false;
+    $('nf-x').onclick=function(){try{history.replaceState(null,'',location.pathname+location.search)}catch(_){}$('f-nf').hidden=true;tab('in')};
+    $('f-nf').addEventListener('submit',async function(e){
+      e.preventDefault();
+      var b=$('nf-go');
+      if(b.dataset.ya)return;
+      if(!b.dataset.seguro){b.dataset.seguro='1';b.textContent='Sí, no fui yo: cerrar todo';aviso('nf-msg','¿Seguro? Se cierra tu sesión en todos los equipos (también en este) y, si no eres de la dirección, tu contraseña deja de servir hasta que el gerente administrativo o la dirección te den un código nuevo.','warn');return}
+      b.disabled=true;b.textContent='Cerrando…';
+      var r=null;try{r=await sb.rpc('ent_no_fui_yo',{p_liga:NF})}catch(err){r={error:err}}
+      var d=r&&r.data;
+      if(!d||r.error){b.disabled=false;b.textContent='No fui yo: cambiar mi contraseña';delete b.dataset.seguro;aviso('nf-msg','No se pudo; es de nuestro lado, no tuyo. Qué hacer: vuelve a intentar en un momento o avísale al gerente administrativo.','bad');return}
+      if(!d.ok){b.disabled=false;b.textContent='No fui yo: cambiar mi contraseña';delete b.dataset.seguro;aviso('nf-msg','Esta liga ya venció o no es válida (sirven 7 días). Qué hacer: si no fuiste tú, avísale hoy al gerente administrativo para que te dé un código nuevo.','bad');return}
+      b.dataset.ya='1';b.hidden=true;try{await sb.auth.signOut()}catch(_){}
+      try{history.replaceState(null,'',location.pathname+location.search)}catch(_){}
+      aviso('nf-msg',d.direccion?'Listo: cerramos tu sesión en todos los equipos. Qué hacer: entra con tu contraseña y cámbiala en «Contraseña» (arriba, junto a tu nombre).':'Listo: cerramos tu sesión en todos los equipos y tu contraseña ya no sirve. Qué hacer: El gerente administrativo ya recibió el aviso; con el código que te dé, crea tu contraseña nueva en «¿Primera vez u olvidaste tu contraseña?».','');
+      $('nf-x').textContent='Ir a entrar';
+    });
+  }
 
   $('f-alta').addEventListener('submit',async function(e){
     e.preventDefault();

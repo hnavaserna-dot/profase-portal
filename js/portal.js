@@ -3536,6 +3536,13 @@
     + '.pu-perfil .pu-pp{color:var(--muted);font-size:13.5px;margin-top:-6px}'
     + '.pu-fila{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}'
     + '.pu-ayuda{font-size:12px;color:var(--muted);margin:0}'
+    + '.pf-ent{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px}'
+    + '.pf-ent h3{font-size:15px;margin:0}'
+    + '.pf-el{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:min(34vh,260px);overflow:auto;-webkit-overflow-scrolling:touch}'
+    + '.pf-el li{border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.35}'
+    + '.pf-el li.mal{border-left:4px solid var(--red)}'
+    + '.pf-el .pf-eq{color:var(--muted);font-size:12px}'
+    + '.pf-ent .btn{justify-self:start;white-space:normal;text-align:left}'
     + '.pu .btn.pu-ac,.ov .btn.pu-ac{background:var(--accent);border-color:var(--accent);color:#14233F}'
     + '.pu-rec{position:relative;width:260px;height:260px;max-width:100%;margin:0 auto;border-radius:12px;overflow:hidden;background:#000;touch-action:none;cursor:grab}'
     + '.pu-rec canvas{display:block;width:100%;height:100%}'
@@ -3709,6 +3716,11 @@
       + '<div class="pu-pn">' + esc(p.nombre) + '</div><div class="pu-pp">' + esc(puestoDe(p)) + '</div>'
       + '<div class="pu-fila"><button class="btn pu-ac" type="button" id="pu-cambia">Cambiar foto</button><button class="btn" type="button" id="pu-quita" hidden>Quitar foto</button></div>'
       + '<p class="pu-ayuda">JPG, PNG o foto del celular. Todo el equipo ve tu foto; solo tú la cambias.</p></div>'
+      + '<section class="pf-ent" aria-labelledby="pf-eh"><h3 id="pf-eh">Tus entradas</h3>'
+      + '<p class="pu-ayuda">Las últimas 20 veces que alguien entró o intentó entrar con tu usuario, y desde qué equipo. Si algo no fuiste tú, cambia tu contraseña y cierra tus sesiones en otros equipos.</p>'
+      + '<ul class="pf-el" id="pf-el"></ul>'
+      + '<button class="btn" type="button" id="pf-cierra">Cerrar mis sesiones en otros equipos</button>'
+      + '<div class="dmsg" id="pf-msg3"></div></section>'
       + '<div class="dmsg" id="pf-msg"></div>'
       + '<div class="dacts"><button class="btn" type="button" id="pf-x">Cerrar</button></div></div>'
       + '<div id="pf-rec" hidden><h2>Acomoda tu foto</h2><p class="sub">Arrastra la foto para centrarla y usa la barra para acercar o alejar.</p>'
@@ -3788,7 +3800,41 @@
       if (r.error) { falla('pf-msg', r.error); return; }
       FOTO.url = null; pintaFoto(p); msg('pf-msg', 'Listo: se quitó tu foto; se ven tus iniciales.', 'ok');
     };
-    var abre = function () { cerrar(); ov.hidden = false; $('pu-cambia').focus(); };
+    /* «Tus entradas» y «Cerrar mis sesiones en otros equipos» (669_entrada_segura.sql, Héctor Daniel Nava, 4-dic-2026): solo las
+       suyas (ent_mis_entradas), sin la dirección de internet. Las otras sesiones se cierran solas en menos de un minuto (mi_sesion_viva). */
+    var ENT = { entrada: 'Entró', fallo: 'Contraseña equivocada', bloqueo: 'Se bloqueó 15 minutos (varias contraseñas equivocadas)',
+      bloqueado: 'Intento estando bloqueado', robot: 'La casilla contra robots no pasó', equipo_nuevo: 'Entró desde un equipo nuevo (te avisamos por correo)',
+      libre: 'Contraseña nueva: se quitó el bloqueo', desbloqueo: 'Te desbloquearon', clave: 'Cambió su contraseña', cerrada: 'Se cerraron sesiones',
+      nofui: '«No fui yo»: se cerraron tus sesiones' };
+    var MALOS = { fallo: 1, bloqueo: 1, bloqueado: 1, robot: 1, nofui: 1 };
+    async function entradas() {
+      var ul = $('pf-el'); ul.innerHTML = '<li>Cargando…</li>';
+      var r = null; try { r = await sb.rpc('ent_mis_entradas'); } catch (e) { r = { error: e }; }
+      if (!r || r.error || !Array.isArray(r.data)) { ul.innerHTML = '<li>Todavía no se pueden ver aquí; vuelve a abrir tu perfil en un rato.</li>'; return; }
+      if (!r.data.length) { ul.innerHTML = '<li>Todavía no hay entradas anotadas.</li>'; return; }
+      var fh = window.PROFASE_HORA && PROFASE_HORA.fechaHora ? PROFASE_HORA.fechaHora : function (t) { return new Date(t).toLocaleString('es-MX'); };
+      ul.innerHTML = r.data.map(function (x) {
+        return '<li' + (MALOS[x.evento] ? ' class="mal"' : '') + '><b>' + esc(ENT[x.evento] || x.evento) + '</b> · ' + esc(fh(x.at))
+          + '<div class="pf-eq">' + esc(x.equipo || '') + (x.detalle ? ' · ' + esc(x.detalle) : '') + '</div></li>';
+      }).join('');
+    }
+    $('pf-cierra').onclick = async function () {
+      var b = $('pf-cierra');
+      if (!b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = 'Sí, cerrar en los otros equipos'; msg('pf-msg3', 'Se cierra tu sesión en todos los demás equipos; en este te quedas. ¿Seguro?', 'warn'); return; }
+      b.disabled = true; b.textContent = 'Cerrando…';
+      var r = null; try { r = await sb.rpc('ent_cierra_otras'); } catch (e) { r = { error: e }; }
+      b.disabled = false; delete b.dataset.seguro; b.textContent = 'Cerrar mis sesiones en otros equipos';
+      if (!r || r.error) {
+        var t = r && r.error ? (r.error.message || '') : '';
+        msg('pf-msg3', /solo consulta/i.test(t) ? 'Tu usuario es de solo consulta: este botón no está abierto para ti. Qué hacer: si lo necesitas, pídeselo a la dirección.'
+          : /equipo/i.test(t) ? 'No se pudo saber cuál es este equipo; no se cerró nada. Qué hacer: sal y vuelve a entrar, y pícale otra vez.' : 'No se pudo; es de nuestro lado, no tuyo. Qué hacer: vuelve a intentar en un momento.', 'warn');
+        return;
+      }
+      var n = +r.data || 0;
+      msg('pf-msg3', n ? 'Listo: se cerró tu sesión en ' + n + (n === 1 ? ' equipo' : ' equipos') + '; en menos de un minuto le pide entrar otra vez.' : 'No tenías sesiones abiertas en otros equipos.', 'ok');
+      entradas();
+    };
+    var abre = function () { cerrar(); ov.hidden = false; $('pu-cambia').focus(); msg('pf-msg3'); entradas(); };
     // desde la ventana «Pon tu foto de perfil»: abre Perfil y, en el mismo clic, el selector de la foto
     abre.elegir = function () { abre(); $('pf-file').click(); };
     abre.abierto = function () { return !ov.hidden; };
