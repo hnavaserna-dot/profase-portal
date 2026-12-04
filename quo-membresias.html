@@ -961,6 +961,25 @@ tr.total-row td{border-top:1px solid var(--line);font-weight:700;color:var(--ink
 #cqu-tb tr,#cqs-tb tr{cursor:pointer}
 #cqu-tb tr:focus-visible,#cqs-tb tr:focus-visible{outline:2px solid var(--naranja);outline-offset:-2px}
 #cqu-tb td b,#cqs-tb td b{color:var(--ink)}
+/* Prospectos (4-dic-2026) */
+#cqp-root{min-width:0}
+#cqp-pilas,#cqp-barra{margin-bottom:16px}
+#cqp-tb tr{cursor:pointer}
+#cqp-tb tr:focus-visible{outline:2px solid var(--naranja);outline-offset:-2px}
+#cqp-tb td b{color:var(--ink)}
+.cqp-emb{display:flex;flex-wrap:wrap;align-items:center;gap:8px 6px;min-width:0;padding:1rem 1.25rem 0}
+.cqp-emb .cqp-paso{display:inline-flex;flex-direction:column;gap:2px;padding:6px 10px;border:1px solid var(--line);border-radius:.6rem;background:var(--surface);min-width:0}
+.cqp-emb .cqp-paso b{font-size:.95rem;color:var(--ink)}
+.cqp-emb .cqp-paso span{color:var(--tenue);font-size:.62rem}
+.cqp-emb .cqp-fl{color:var(--tenue)}
+.cqp-de{margin:0;padding:10px 1.25rem 1rem}
+.segv .cqp-hist{list-style:none;margin:0;padding:0}
+.segv .cqp-hist li{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.segv .cqp-hist li:first-child{border-top:0}
+.segv .cqp-hist time{flex:0 0 auto;min-width:8rem;color:var(--tenue);font-size:.62rem}
+.segv .cqp-hist li > div{min-width:0;flex:1 1 auto}
+.segv .cqp-sol + .cqp-sol{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+@media (max-width:520px){.segv .cqp-hist li{flex-direction:column;gap:2px}.segv .cqp-hist time{min-width:0}}
 .cqa-fila{display:flex;align-items:flex-start;gap:8px;padding:6px 2px;font-size:.68rem;line-height:1.45;color:var(--ink);cursor:pointer}
 .cqa-fila input{margin-top:2px;flex:0 0 auto}
 /* ---------- Cobros por confirmar (575, 29-nov-2026): lo que paga cada cuenta que vino de Gold ---------- */
@@ -1588,6 +1607,7 @@ function sinAdmin(){ return puedeAdmin===false; }
    arriba, y Panel, Padrón y grupos y Cotizaciones desde «Más ▾» de Clientes Quo (salen arriba mientras se ven). */
 const MODULOS=[
   {id:'cq',       label:'Clientes Quo'},
+  {id:'cqp',      label:'Prospectos'},   // una ficha por persona con su etapa (4-dic-2026): los mismos que ven las solicitudes
   {id:'cqg',      label:'Cobros por confirmar'},
   {id:'cqk',      label:'Tipos de cuenta'},   // externo, interno con cuenta o interno sin cuenta (Fernando Cadengo, 3-dic-2026): solo la dirección
   {id:'cqt',      label:'Para timbrar'},   // los RFC traídos de la Facturita de antes que todavía no pueden timbrar (3-dic-2026): solo la dirección   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
@@ -5839,7 +5859,8 @@ async function cqExcel(b){
    la función «quo-clientes» y la base de Quo lo revisa otra vez. El código de acceso nunca pasa por el CRM: el de un usuario
    nuevo y el código nuevo le llegan a su correo; aquí solo se dice si se mandó.
    ========================================================= */
-const CQA={ g:null, gErr:'', gProm:null, s:null, sErr:'', sProm:null,
+const CQA={ g:null, gErr:'', gProm:null, s:null, sErr:'', sProm:null, p:null, pErr:'', pProm:null, pSegui:false,
+  pl:{q:'', f:{etapa:[], sis:[], de:[], temp:[]}, pila:'', fx:null, pg:null, rev:false},
   u:{q:'', f:{cta:[], sis:[]}, pila:'', fx:null, pg:null, rev:null}, sl:{q:'', f:{asunto:[], sis:[], tipo:[]}, pila:'', fx:null, pg:null, rev:false} };
 const CQA_T={
   qc:[['admin','Administra su cuenta','Ve todo lo de su cuenta y a sus usuarios'],['contador','Contador','Trabaja los RFC de su cuenta: catálogos, clasificación y pólizas'],
@@ -5964,8 +5985,9 @@ async function cqaRecarga(){
   const l=[cqCarga()];
   if(CQA.g || vista==='cqu') l.push(cqaGente(true).catch(function(){}));
   if(CQA.s || vista==='cqs') l.push(cqaSolicitudes(true).catch(function(){}));
+  if(CQA.p || vista==='cqp') l.push(cqProspectos(true).catch(function(){}));
   await Promise.all(l);
-  if(vista==='cqu') cqaUPinta(); else if(vista==='cqs') cqaSPinta();
+  if(vista==='cqu') cqaUPinta(); else if(vista==='cqs') cqaSPinta(); else if(vista==='cqp') cqpPinta();
 }
 
 /* Las ventanas de lo que se hace: el mismo acomodo de «Darle acceso»; al cerrar regresa a donde estaba (volver) */
@@ -6562,7 +6584,7 @@ function cqaSBarra(){
       cambio:function(){ if(CQA.sl.pg) CQA.sl.pg.inicio(); cqaSPinta(); }, limpiar:function(){ CQA.sl.f={asunto:[], sis:[], tipo:[]}; },
       resultados:function(){ return 'VER '+cqaSVis().length+' SOLICITUDES'; } },
     botones:[xl],
-    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); }), mk('Usuarios de todas las cuentas', function(){ vista='cqu'; render(); window.scrollTo(0,0); })],
+    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); }), mk('Prospectos', function(){ vista='cqp'; render(); window.scrollTo(0,0); }), mk('Usuarios de todas las cuentas', function(){ vista='cqu'; render(); window.scrollTo(0,0); })],
          [mk('Volver a traer lo de Quo', function(){ cqaRecarga(); }), mk('Cómo se lee esta pantalla', cqaSComo)]] });
   CQA.sl.fx=CQA.sl.ui && CQA.sl.ui.f;
   try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
@@ -6677,6 +6699,243 @@ async function cqaSExcel(b){
   }catch(e){ avisar(cqaFalla(e, 'armar el Excel')); }
   b.disabled=false;
 }
+
+/* ---------- la vista «Prospectos» (Héctor Daniel Nava, 4-dic-2026, 14:50 y 15:36: «crea un sub menú llamado prospectos…»;
+   «sí así es»; «siempre contesta tu todo de forma automática»). Una ficha por persona con lo que pidió, qué se le contestó solo,
+   si se inscribió, cómo va su prueba y si compró. La etapa, la temperatura, «Para una persona» y «Lo que sigue solo» los calcula
+   la base de Quo (qs_prospectos de 99_qs_prospectos.sql de quocontabilita-crm), por el canal (pros_lista de «quo-clientes»):
+   aquí solo se pintan. La ven los mismos que ven las solicitudes; solo lee y nunca da un acceso (eso sigue en la ficha de la
+   cuenta y en «Solicitudes de la página»). ---------- */
+const CQP_ETAPA={llego:['Llegó','neutral'], contestada:['Contestada','neutral'], inscrito:['Se inscribió','warn'], probando:['Probando','warn'],
+  compro:['Compró','ok'], se_acabo:['Se le acabó la prueba','bad'], cliente:['Ya era cliente','neutral']};
+const CQP_TEMP={caliente:['Caliente','ok'], tibio:['Tibio','warn'], frio:['Frío','neutral']};
+const CQP_DE={solicitud:'Su solicitud («Escríbenos»)', correo:'El correo de su solicitud', directo:'Directo a la página', facebook:'Facebook',
+  google:'Google', instagram:'Instagram', linkedin:'LinkedIn', whatsapp:'WhatsApp'};
+const CQP_PS=[
+  {k:'persona', t:'Para una persona', d:'Lo que el sistema no resuelve solo: dar un acceso o lo de timbres a la medida.', tono:'rojo', toca:true, f:function(p){ return !!p.persona; }},
+  {k:'llego', t:'Llegaron', d:'Se contestan solas en un minuto.', tono:'gris', f:function(p){ return p.etapa==='llego'; }},
+  {k:'contestada', t:'Contestadas', d:'Ya se les contestó; sus recordatorios salen solos.', tono:'azul', f:function(p){ return p.etapa==='contestada'; }},
+  {k:'inscrito', t:'Se inscribieron', d:'Ya tienen su usuario.', tono:'azul', f:function(p){ return p.etapa==='inscrito'; }},
+  {k:'probando', t:'Probando', d:'En su prueba gratis; sus correos salen solos.', tono:'ambar', f:function(p){ return p.etapa==='probando'; }},
+  {k:'compro', t:'Compraron', d:'Ya pagan.', tono:'verde', f:function(p){ return p.etapa==='compro'; }},
+  {k:'se_acabo', t:'Se les acabó la prueba', d:'No pagaron; les sale un correo para regresar.', tono:'gris', f:function(p){ return p.etapa==='se_acabo'; }},
+  {k:'cliente', t:'Ya eran clientes', d:'Escribieron siendo clientes de Quo; no cuentan en el embudo.', tono:'gris', f:function(p){ return p.etapa==='cliente'; }}];
+function cqpDe(k){ return CQP_DE[k]||(k?String(k).charAt(0).toUpperCase()+String(k).slice(1):'—'); }
+function cqpSis(p){ return (p.sistemas||[]).map(function(k){ return CQA_SSIS[k]||k; }).join(', '); }
+function cqpComo(p){
+  const pr=p.prueba;
+  if(p.etapa==='probando' && pr) return 'Día '+pr.dia+' de su prueba · '+pr.lleva+' de '+pr.total+' pasos · le quedan '+pr.quedan+(pr.quedan===1?' día':' días');
+  if(p.etapa==='se_acabo' && p.acabo) return 'Su prueba de '+(CQA_SSIS[p.acabo.sistema]||p.acabo.sistema)+' terminó el '+cqFecha(p.acabo.hasta);
+  if(p.etapa==='compro') return p.pagos&&p.pagos.primero?'Pagó por primera vez el '+cqFecha(p.pagos.primero):'Ya paga su plan';
+  if(p.etapa==='inscrito') return 'Ya tiene su usuario';
+  if(p.etapa==='cliente') return 'Ya era cliente'+(p.cuenta?' · '+p.cuenta:'');
+  const s=(p.solicitudes||[]).slice(-1)[0];
+  if(p.etapa==='contestada') return s&&s.resp_en?'Se le contestó el '+cqFecha(s.resp_en):'Ya se le contestó';
+  return 'Llegó el '+cqFecha(p.primero);
+}
+function cqpSigue(p){ return (p.sigue_en?cqFecha(p.sigue_en)+' · ':'')+(p.sigue||''); }
+function cqProspectos(forzar){
+  if(CQA.p && !forzar) return Promise.resolve(CQA.p);
+  if(CQA.pProm && !forzar) return CQA.pProm;
+  const pr=CQA.pProm=cqaPide({accion:'pros_lista'}).then(function(d){
+      const l=d.filas||[];
+      l.forEach(function(p){ p.sistemas=p.sistemas||[]; p.solicitudes=p.solicitudes||[]; p.historia=p.historia||[];
+        p.busca=cqNorm([p.nombre, p.correo, p.telefono, p.empresa, p.cuenta, cqpSis(p), (CQP_ETAPA[p.etapa]||[''])[0], (CQP_TEMP[p.temperatura]||[''])[0], cqpDe(p.llego_de), p.sigue, p.persona].join(' ')); });
+      CQA.p=l; CQA.pSegui=!!d.segui; CQA.pErr=''; return l; })
+    .catch(function(e){ CQA.pErr=cqaFalla(e, 'traer los prospectos'); throw e; })
+    .finally(function(){ if(CQA.pProm===pr) CQA.pProm=null; });
+  return pr;
+}
+function cqpBase(){ const l=CQA.p||[], q=cqNorm(CQA.pl.q).split(/\s+/).filter(Boolean), f=CQA.pl.f;
+  return l.filter(function(p){
+    if(q.length && !q.every(function(w){ return p.busca.indexOf(w)>=0; })) return false;
+    if(f.etapa.length && f.etapa.indexOf(p.etapa)<0) return false;
+    if(f.sis.length && !f.sis.some(function(k){ return k==='—'?!p.sistemas.length:p.sistemas.indexOf(k)>=0; })) return false;
+    if(f.de.length && f.de.indexOf(p.llego_de||'—')<0) return false;
+    if(f.temp.length && f.temp.indexOf(p.temperatura||'—')<0) return false;
+    return true; }); }
+function cqpVis(){ const b=cqpBase(), pl=CQP_PS.find(function(z){ return z.k===CQA.pl.pila; }); return pl?b.filter(pl.f):b; }
+let CQP_LISTA=[];
+function cqpVista(v){
+  if(!v.querySelector('#cqp-root')){
+    if(CQA.pl.fx){ try{ CQA.pl.fx.destruye(); }catch(e){} CQA.pl.fx=null; }
+    v.innerHTML='<div id="cqp-root"><div id="cqp-barra"></div><div id="cqp-aviso" class="cq-aviso" role="status" hidden></div><div id="cqp-pilas"></div>'
+      +'<section class="card cq-card" id="cqp-embudo" hidden><div class="card-head"><h2>El embudo</h2><span id="cqp-emb-n" class="hint"></span></div>'
+      +'<div class="cqp-emb" id="cqp-emb"></div><p class="cq-mu cqp-de" id="cqp-de"></p></section>'
+      +'<section class="card cq-card" id="cqp-card"><div class="card-head"><h2 id="cqp-tit">Prospectos</h2><span id="cqp-n" class="hint"></span></div>'
+      +'<div class="tablescroll"><table class="cq-t" id="cqp-t"><thead><tr><th>Quién</th><th>Etapa</th><th>Le interesa</th><th>Cómo va</th><th>Lo que sigue solo</th><th>Último movimiento</th></tr></thead>'
+      +'<tbody id="cqp-tb"></tbody></table></div><nav class="pgn" id="cqp-pg"></nav></section></div>';
+    cqpBarra();
+  }
+  if(!CQ.d && !CQ.cargando) cqCarga();
+  if(!CQA.p && !CQA.pProm && CQ.d && cqAdmin()) cqProspectos().then(function(){ if(vista==='cqp') cqpPinta(); }, function(){ if(vista==='cqp') cqpPinta(); });
+  cqpPinta();
+}
+function cqpBarra(){
+  const xl=document.createElement('button'); xl.type='button'; xl.className='btn'; xl.setAttribute('data-excel',''); xl.textContent='Excel';
+  xl.onclick=function(){ cqpExcel(xl); };
+  const mk=function(t, fn){ const b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=t; b.onclick=fn; return b; };
+  const cuenta=function(fn){ return (CQA.p||[]).filter(fn).length; };
+  CQA.pl.ui=window.PROFASE_PILAS.barra(document.getElementById('cqp-barra'), {
+    caja:true,
+    buscar:{ id:'cqp-q', placeholder:'Nombre, correo, empresa o sistema', alEscribir:function(q){ CQA.pl.q=q; if(CQA.pl.pg) CQA.pl.pg.inicio(); cqpPinta(); } },
+    filtros:{ grupos:[{ t:'PROSPECTOS', campos:[
+        { k:'etapa', t:'ETAPA', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQP_ETAPA).map(function(k){ return {v:k, t:CQP_ETAPA[k][0].toUpperCase(), n:cuenta(function(p){ return p.etapa===k; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQA.pl.f.etapa; }, pon:function(v){ CQA.pl.f.etapa=v; } },
+        { k:'sis', t:'LE INTERESA', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQA_SSIS).concat(['—']).map(function(k){ return {v:k, t:(k==='—'?'No dijo':CQA_SSIS[k]).toUpperCase(),
+            n:cuenta(function(p){ return k==='—'?!p.sistemas.length:p.sistemas.indexOf(k)>=0; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQA.pl.f.sis; }, pon:function(v){ CQA.pl.f.sis=v; } },
+        { k:'de', t:'DE DÓNDE LLEGÓ', tipo:'varios', lista:true, opciones:function(){ const ks=[]; (CQA.p||[]).forEach(function(p){ const k=p.llego_de||'—'; if(ks.indexOf(k)<0) ks.push(k); });
+            return ks.map(function(k){ return {v:k, t:(k==='—'?'Sin dato':cqpDe(k)).toUpperCase(), n:cuenta(function(p){ return (p.llego_de||'—')===k; })}; }); },
+          valor:function(){ return CQA.pl.f.de; }, pon:function(v){ CQA.pl.f.de=v; } },
+        { k:'temp', t:'TEMPERATURA', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQP_TEMP).map(function(k){ return {v:k, t:CQP_TEMP[k][0].toUpperCase(), n:cuenta(function(p){ return p.temperatura===k; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQA.pl.f.temp; }, pon:function(v){ CQA.pl.f.temp=v; } }]}],
+      cambio:function(){ if(CQA.pl.pg) CQA.pl.pg.inicio(); cqpPinta(); }, limpiar:function(){ CQA.pl.f={etapa:[], sis:[], de:[], temp:[]}; },
+      resultados:function(){ return 'VER '+cqpVis().length+' PROSPECTOS'; } },
+    botones:[xl],
+    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); }), mk('Solicitudes de la página', function(){ vista='cqs'; render(); window.scrollTo(0,0); })],
+         [mk('Volver a traer lo de Quo', function(){ cqaRecarga(); }), mk('Cómo se lee esta pantalla', cqpComoSeLee)]] });
+  CQA.pl.fx=CQA.pl.ui && CQA.pl.ui.f;
+  try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
+  CQA.pl.pg=window.PROFASE_PAGINAS.crea({ donde:document.getElementById('cqp-pg'), clave:'clientes-quo-prospectos', nombre:'Prospectos',
+    arriba:document.getElementById('cqp-card'), cambio:cqpTabla });
+  const tb=document.getElementById('cqp-tb');
+  tb.addEventListener('click', function(ev){ const tr=ev.target.closest('tr[data-p]'); if(tr){ CQA.pl.rev=false; cqpFicha(tr.getAttribute('data-p')); } });
+  tb.addEventListener('keydown', function(ev){ if(ev.key!=='Enter' && ev.key!==' ') return; const tr=ev.target.closest('tr[data-p]'); if(tr){ ev.preventDefault(); CQA.pl.rev=false; cqpFicha(tr.getAttribute('data-p')); } });
+}
+// el embudo: cuántos llegaron a cada etapa (o más allá) y qué % pasó desde la de antes; y de dónde llegaron
+function cqpEmbudo(b){
+  const card=document.getElementById('cqp-embudo'); if(!card) return;
+  const L=b.filter(function(p){ return p.etapa!=='cliente'; });
+  card.hidden=!(CQA.p && L.length);
+  if(card.hidden) return;
+  const ord={llego:0, contestada:1, inscrito:2, probando:3, se_acabo:3, compro:4};
+  const n=function(k){ return L.filter(function(p){ return (ord[p.etapa]||0)>=k; }).length; };
+  const pasos=[['Llegaron', L.length], ['Contestados', n(1)], ['Se inscribieron', n(2)], ['Probaron', n(3)], ['Compraron', n(4)]];
+  document.getElementById('cqp-emb').innerHTML=pasos.map(function(x, i){
+    const ant=i?pasos[i-1][1]:0, pct=i&&ant?Math.round(100*x[1]/ant)+' %':'';
+    return (i?'<span class="cqp-fl" aria-hidden="true">→</span>':'')+'<span class="cqp-paso"><b>'+esc(x[1])+'</b><span>'+esc(x[0])+(pct?' · '+esc(pct):'')+'</span></span>';
+  }).join('');
+  document.getElementById('cqp-emb-n').textContent=L.length?Math.round(100*n(4)/L.length)+' % de los que llegaron ya compró':'';
+  const de={}; L.forEach(function(p){ const k=cqpDe(p.llego_de); de[k]=(de[k]||0)+1; });
+  document.getElementById('cqp-de').textContent='De dónde llegaron: '+Object.keys(de).sort(function(a, c){ return de[c]-de[a]; }).map(function(k){ return k+' '+de[k]; }).join(' · ')+'.'
+    +(CQA.pSegui?'':' El seguimiento solo (recordatorios y correo para regresar) está apagado.');
+}
+function cqpPinta(){
+  const root=document.getElementById('cqp-root'); if(!root) return;
+  const av=document.getElementById('cqp-aviso'), ad=cqAdmin(), err=CQ.err||CQA.pErr;
+  if(CQ.d && !ad){ av.hidden=false; av.className='cq-aviso mal'; av.textContent='Tu usuario no ve los prospectos. Qué hacer: pídeselo a la dirección.'; root.querySelector('#cqp-card').hidden=true; return; }
+  if(err && !CQA.p){ av.hidden=false; av.className='cq-aviso mal'; av.innerHTML=esc(err)+' <button type="button" class="btn sm" id="cqp-otra">Volver a intentar</button>';
+    document.getElementById('cqp-otra').onclick=function(){ CQA.pErr=''; cqaRecarga(); }; }
+  else if(!CQA.p){ av.hidden=false; av.className='cq-aviso'; av.textContent='Trayendo los prospectos…'; }
+  else av.hidden=true;
+  const b=cqpBase(), per=cqpVis().filter(function(p){ return p.persona; });
+  window.PROFASE_PILAS.pinta(document.getElementById('cqp-pilas'), {
+    titulo:'Tu trabajo · prospectos', meta:CQA.p?CQA.p.length+(CQA.p.length===1?' persona':' personas')+' en total':'',
+    pilas:CQA.p && CQA.p.length?CQP_PS.map(function(z){ const n=b.filter(z.f).length; return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:n, on:CQA.pl.pila===z.k, tag:z.toca&&n?'Te toca':''}; }):[],
+    alPicar:function(k){ CQA.pl.pila=CQA.pl.pila===k?'':k; if(CQA.pl.pg) CQA.pl.pg.inicio(); cqpPinta(); },
+    boton:per.length?{ t:'Empezar a revisar', n:per.length, alPicar:function(){ CQA.pl.rev=true; cqpFicha(per[0].k); } }:null });
+  cqpEmbudo(b);
+  const pl=CQP_PS.find(function(z){ return z.k===CQA.pl.pila; });
+  document.getElementById('cqp-tit').textContent=pl?pl.t:'Prospectos';
+  CQP_LISTA=cqpVis();
+  if(CQA.pl.fx){ try{ CQA.pl.fx.pinta(); }catch(e){} }
+  cqpTabla();
+}
+function cqpTabla(){
+  const tb=document.getElementById('cqp-tb'); if(!tb) return;
+  const L=CQP_LISTA, pag=CQA.pl.pg?CQA.pl.pg.corta(L):L;
+  document.getElementById('cqp-n').textContent=CQA.p?L.length+' de '+CQA.p.length:'';
+  if(!CQA.p){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(CQA.pErr?esc(CQA.pErr):'Trayendo los prospectos…')+'</td></tr>'; return; }
+  if(!L.length){ tb.innerHTML='<tr><td colspan="6" class="cq-vacio">'+(CQA.p.length?'Ninguno con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.'
+    :'Todavía no hay prospectos. Aquí salen solos quienes escriban en «Escríbenos» de www.quosistemas.com o se registren para probar; se les contesta y se les da seguimiento sin que nadie haga nada.')+'</td></tr>'; return; }
+  tb.innerHTML=pag.map(function(p){
+    const e=CQP_ETAPA[p.etapa]||[p.etapa,'neutral'], t=CQP_TEMP[p.temperatura];
+    return '<tr data-p="'+esc(p.k)+'" tabindex="0" title="Abrir su ficha"><td><b>'+esc(p.nombre)+'</b><div class="cq-mu">'+esc(p.correo)+(p.empresa?' · '+esc(p.empresa):'')+'</div></td>'
+      +'<td>'+cqChip(e[0], e[1])+(t?' '+cqChip(t[0], t[1]):'')+(p.persona?'<div class="cq-mu">Le toca a una persona</div>':'')+'</td>'
+      +'<td>'+esc(cqpSis(p)||'—')+'</td><td>'+esc(cqpComo(p))+'</td><td>'+esc(cqpSigue(p))+'</td><td>'+esc(cqCuando(p.ultimo_mov))+'</td></tr>';
+  }).join('');
+}
+let CQPV=null;
+async function cqpFicha(k){
+  if(!CQA.p){ try{ await cqProspectos(); }catch(e){ avisar(CQA.pErr||cqaFalla(e, 'traer los prospectos')); return; } }
+  const p=(CQA.p||[]).find(function(x){ return x.k===k; }); if(!p){ avisar('Ese prospecto ya no está. Qué hacer: vuelve a traer lo de Quo.'); return; }
+  if(CQPV){ const o=CQPV; CQPV=null; try{ o.cerrar(); }catch(e){} }
+  if(CQV){ const o=CQV; CQV=null; try{ o.cerrar(); }catch(e){} }
+  const e=CQP_ETAPA[p.etapa]||[p.etapa,'neutral'], t=CQP_TEMP[p.temperatura], tel=String(p.telefono||'').replace(/[^\d+]/g, '');
+  const ids=(CQA.pl.rev?CQP_LISTA.filter(function(x){ return x.persona; }):CQP_LISTA).map(function(x){ return x.k; }), pos=ids.indexOf(p.k);
+  const x=function(tt, v){ return '<span>'+tt+' <b>'+v+'</b></span>'; };
+  const resumen='<div class="cq-rs">'+cqChip(e[0], e[1])+(t?' '+cqChip(t[0], t[1]):'')+'</div><div class="r2">'
+    +x('Correo', '<a href="mailto:'+esc(p.correo)+'">'+esc(p.correo)+'</a>')+(p.telefono?x('Teléfono', '<a href="tel:'+esc(tel)+'">'+esc(p.telefono)+'</a>'):'')
+    +(p.empresa?x('Despacho o empresa', esc(p.empresa)):'')+x('Llegó de', esc(cqpDe(p.llego_de)))+x('Primer contacto', esc(cqCuando(p.primero)))+'</div>';
+  const falta=[p.persona?['va', 'Le toca a una persona: '+p.persona.replace(/^Le toca a una persona:\s*/, '')+' Qué hacer: ábrela en «Solicitudes de la página» (abajo, «Abrir su solicitud»).']
+    :[p.etapa==='compro'||p.etapa==='cliente'?'si':'va', cqpSigue(p)]];
+  const hist=p.historia.length?'<ol class="cqp-hist">'+p.historia.map(function(h){
+      return '<li><time>'+esc(cqCuando(h.cuando))+'</time><div><b>'+esc(h.que)+'</b>'+(h.detalle?'<div class="cq-mu">'+esc(h.detalle)+'</div>':'')+'</div></li>'; }).join('')+'</ol>'
+    :'<p class="cq-mu">Todavía no hay movimientos.</p>';
+  const sols=p.solicitudes.length?p.solicitudes.map(function(s){
+      const a=CQA_ASUNTO[s.asunto]||[s.asunto,''];
+      return '<div class="cqp-sol"><div class="r2">'+x('Llegó', esc(cqCuando(s.creado)))+x('Qué pidió', esc(a[0]))+((s.sistemas||[]).length?x('Le interesa', esc((s.sistemas||[]).map(function(k){ return CQA_SSIS[k]||k; }).join(', '))):'')+'</div>'
+        +(s.mensaje?'<p class="cq-msj">'+esc(s.mensaje)+'</p>':'<p class="cq-mu">No escribió mensaje.</p>')
+        +(s.nota?'<p class="cq-mu">Qué se le contestó: '+esc(s.nota)+'</p>':'')+'</div>';
+    }).join(''):'<p class="cq-mu">Se registró solo en la página, sin escribir en «Escríbenos».</p>';
+  const pr=p.prueba, ac=p.acabo;
+  const prueba=pr?'<div class="r2">'+x('Sistema', esc(CQA_SSIS[pr.sistema]||pr.sistema))+x('Desde', esc(cqFecha(pr.desde)))+x('Hasta', esc(cqFecha(pr.hasta)))
+      +x('Día', esc(pr.dia))+x('Pasos', esc(pr.lleva+' de '+pr.total))+'</div>'+(pr.siguiente?'<p class="cq-mu">Su siguiente paso: '+esc(pr.siguiente)+'</p>':'')
+    :ac?'<p class="cq-mu">Su prueba de '+esc(CQA_SSIS[ac.sistema]||ac.sistema)+' terminó el '+esc(cqFecha(ac.hasta))+'. Su cuenta quedó solo para ver.</p>'
+    :p.etapa==='compro'?'<p class="cq-mu">Ya paga: lo ves en Clientes Quo'+(p.cuenta?' («'+esc(p.cuenta)+'»)':'')+'.</p>'
+    :'<p class="cq-mu">Todavía no empieza su prueba.</p>';
+  const sid=(p.solicitudes.filter(function(s){ return s.estado==='nueva'; }).slice(-1)[0]||p.solicitudes.slice(-1)[0]||{}).id;
+  const acc='<div class="cq-acc"><a class="btn sm" href="mailto:'+esc(p.correo)+'?subject='+encodeURIComponent('Sistemas Quo')+'">Escribirle</a>'
+    +(sid?'<button type="button" class="btn sm'+(p.persona?' accent':'')+'" data-cqp-sol="'+esc(sid)+'">Abrir su solicitud</button>':'')+'</div>'
+    +'<p class="cq-mu">Son datos personales de quien escribió o se registró: los cuida el aviso de privacidad de www.quosistemas.com. Solo los ve la dirección; nunca se copian a otro lado. Desde aquí no se da ningún acceso.</p>';
+  const v=CQPV=window.PROFASE_SEG.abre({ ancho:true, sinPlatica:true, kick:'Clientes Quo · Prospectos', titulo:p.nombre||'Sin nombre',
+    nav: pos>=0 && ids.length>1 ? { pos:pos+1, total:ids.length, donde:CQA.pl.rev?'de «Para una persona»':'en tu lista', ant:pos>0, sig:pos<ids.length-1, ir:function(dir){ const n=ids[pos+(dir<0?-1:1)]; if(n!=null) cqpFicha(n); } } : null,
+    resumen:resumen, bajoResumen:window.PROFASE_SEG.falta('Lo que sigue solo', falta),
+    pestanas:[{id:'hist', t:'Su historia', html:hist+acc}, {id:'sol', t:'Lo que pidió', html:sols}, {id:'pr', t:'Su prueba', html:prueba}], pestana:'hist',
+    acciones:null, pieTexto:'Solo consulta', alCerrar:function(){ if(CQPV===v) CQPV=null; } });
+  v.scrim.addEventListener('click', function(ev){
+    const b=ev.target.closest('[data-cqp-sol]'); if(!b) return;
+    const id=Number(b.getAttribute('data-cqp-sol'));
+    if(CQPV===v){ CQPV=null; v.cerrar(); }
+    CQA.sl.rev=false; vista='cqs'; render(); cqaSFicha(id);
+  });
+}
+function cqpComoSeLee(){
+  abrirModal('Cómo se lee esta pantalla', 'Cada persona que escribió en «Escríbenos» de www.quosistemas.com o se registró para probar, con cómo va.',
+    '<p><b>La etapa</b> la calcula la base sola, nadie la captura: llegó, contestada, se inscribió, probando, compró o se le acabó la prueba. «Ya era cliente» es quien escribió siendo cliente de Quo: no cuenta en el embudo.</p>'
+    +'<p><b>La temperatura</b>: caliente (probando y avanzando o entró en los últimos dos días), tibia (reciente) o fría (no avanza, lleva más de una semana sin moverse o se le acabó la prueba).</p>'
+    +'<p><b>Lo que sigue solo</b>: qué correo le toca y qué día. Se le contesta en un minuto; si no se inscribe, le sale un recordatorio a los 2 días y el último a los 7; en su prueba, sus correos de siempre; si se le acaba sin pagar, uno para que regrese a los 7 días. Si contesta un correo, le llega a la dirección.</p>'
+    +'<p><b>Para una persona</b>: lo que el sistema no resuelve solo (dar un acceso, que es seguridad, o lo de timbres a la medida). Se atiende en «Solicitudes de la página»; desde aquí no se da ningún acceso.</p>'
+    +'<p><b>Sus datos</b> son datos personales: solo los ve la dirección y nunca se copian a otro lado.</p>',
+    '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
+}
+async function cqpExcel(b){
+  const L=window.PROFASE_ORDEN&&PROFASE_ORDEN.lista?PROFASE_ORDEN.lista(document.getElementById('cqp-t'), CQP_LISTA):CQP_LISTA;
+  b.disabled=true;
+  try{
+    const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Prospectos de Sistemas Quo'), ws=wb.addWorksheet('Prospectos');
+    const head=['Primer contacto','Último movimiento','Nombre','Correo','Teléfono','Despacho o empresa','Le interesa','Etapa','Temperatura','Llegó de','Cómo va','Lo que sigue solo','Para una persona'];
+    ws.columns=[18,18,28,30,16,28,28,20,12,24,40,44,40].map(function(w){ return {width:w}; });
+    const f0=MK.encabezado(wb, ws, head.length, { titulo:'Prospectos de Sistemas Quo', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+(L.length===1?' persona':' personas')] });
+    ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
+    L.forEach(function(p, i){ ws.getRow(f0+1+i).values=[cqCuando(p.primero), cqCuando(p.ultimo_mov), p.nombre, p.correo, p.telefono||'', p.empresa||'', cqpSis(p),
+      (CQP_ETAPA[p.etapa]||[p.etapa])[0], (CQP_TEMP[p.temperatura]||[''])[0], cqpDe(p.llego_de), cqpComo(p), cqpSigue(p), p.persona||'']; });
+    if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
+    ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
+    ws.__pdf={ sin:['Primer contacto','Teléfono','Llegó de','Para una persona'] };
+    await MK.guardar(wb, 'Prospectos de Sistemas Quo.xlsx');
+  }catch(e){ avisar(cqaFalla(e, 'armar el Excel')); }
+  b.disabled=false;
+}
+// desde el aviso de «Nuevos cambios» y el recorrido (quo_tab.js): abre «Prospectos»
+window.__cqpAbre=function(pila){
+  if(!cqAdmin() && CQ.d) return false;
+  CQA.pl.pila=CQP_PS.some(function(z){ return z.k===pila; })?pila:'';
+  if(CQA.pl.pg) CQA.pl.pg.inicio();
+  if(vista!=='cqp'){ vista='cqp'; render(); window.scrollTo(0,0); } else cqpPinta();
+  return true;
+};
 
 // al llegar lo de Quo: los botones de «Más ▾» que dependen de quién eres y, si se está viendo, la gente o las solicitudes
 /* =========================================================
@@ -7664,6 +7923,7 @@ function cqaTrasCarga(){
   [['cq-mas-cqu', !ad], ['cq-mas-cqs', !ad], ['cq-mas-cta', ad!=='hace']].forEach(function(x){ const b=document.getElementById(x[0]); if(b) b.hidden=x[1]; });
   if(vista==='cqu'){ if(ad && !CQA.g && !CQA.gProm) cqaGente().then(cqaUPinta, cqaUPinta); cqaUPinta(); }
   if(vista==='cqs'){ if(ad && !CQA.s && !CQA.sProm) cqaSolicitudes().then(cqaSPinta, cqaSPinta); cqaSPinta(); }
+  if(vista==='cqp'){ if(ad && !CQA.p && !CQA.pProm) cqProspectos().then(cqpPinta, cqpPinta); cqpPinta(); }
   // «Cobros por confirmar»: su pestaña sale cuando la base dice quién la ve (y si ya se estaba viendo, se pinta)
   pintaNav();
   if(vista==='cqg') cqgPinta();
@@ -7674,7 +7934,7 @@ function cqaTrasCarga(){
 // las pestañas de arriba (una sola versión; «Cobros por confirmar» sale cuando la base dice quién la ve, al traer lo de Quo)
 function pintaNav(){
   const n=document.getElementById('nav'); if(!n) return;
-  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(m.id!=='cqt'||cqAdmin())&&(m.id!=='cqk'||cqAdmin())&&(!m.mas||vista===m.id)).map(m=>
+  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(m.id!=='cqt'||cqAdmin())&&(m.id!=='cqk'||cqAdmin())&&(m.id!=='cqp'||cqAdmin())&&(!m.mas||vista===m.id)).map(m=>
     '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
 }
 /* =========================================================
@@ -7948,6 +8208,7 @@ function render(){
   if(conexion==='sin-db'){ v.innerHTML=vistaSinDb(); return; }
   if(vista!=='cqu' && CQA.u.fx){ try{ CQA.u.fx.destruye(); }catch(e){} CQA.u.fx=null; }
   if(vista!=='cqs' && CQA.sl.fx){ try{ CQA.sl.fx.destruye(); }catch(e){} CQA.sl.fx=null; }
+  if(vista!=='cqp' && CQA.pl.fx){ try{ CQA.pl.fx.destruye(); }catch(e){} CQA.pl.fx=null; }
   if(vista!=='cqg' && CQG.fx){ try{ CQG.fx.destruye(); }catch(e){} CQG.fx=null; }
   if(vista!=='cqt' && CQT.fx){ try{ CQT.fx.destruye(); }catch(e){} CQT.fx=null; }
   if(vista!=='cqk' && CQK.fx){ try{ CQK.fx.destruye(); }catch(e){} CQK.fx=null; }
@@ -7958,6 +8219,7 @@ function render(){
   if(vista==='cqk'){ cqkVista(v); return; }
   if(vista==='cqu'){ cqaUVista(v); return; }
   if(vista==='cqs'){ cqaSVista(v); return; }
+  if(vista==='cqp'){ cqpVista(v); return; }
   v.innerHTML = vista==='panel'?vistaPanel()
              : vista==='clientes'?vistaClientes()
              : vista==='pagos'?vistaPagos()
