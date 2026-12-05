@@ -1353,11 +1353,11 @@ async function cargaCartera(avance,pre){
   return {meta,filas:f,extra:{cli,cp,dic,mp:META.mp,est:META.est,tipo:META.tipo,parte},rango,kFirma};
 }
 /* los UUID de un cliente (o de todos) se bajan la primera vez que hacen falta; van en u|RFC (y q|RFC para p|RFC) */
-async function cargaUuids(rfcs){
+async function cargaUuids(rfcs,par){
   const ids=[];
   rfcs.forEach(r=>{ if(!UUID_OK.has(r)) ['k|','p|'].forEach(t=>{ if(RANGO[t+r]) ids.push(t+r); }); });
   if(!ids.length) return false;
-  const objs=await traeUuids(ids,id=>K_FIRMA[id]);
+  const objs=await traeUuids(ids,id=>K_FIRMA[id],par);
   let viejo=false; const listos=new Set();
   for(const id of ids){
     const u=objs[id], [a,b]=RANGO[id];
@@ -1375,7 +1375,7 @@ async function cargaUuids(rfcs){
   return true;
 }
 /* los folios fiscales (u|RFC o q|RFC) de esos documentos: lo ya traído al abrir, lo guardado y lo que falte (la pieza común) */
-const traeUuids=(ids,firmaDe)=>CD.traeUuids(SB,ids,firmaDe,id=>K_N[id]);
+const traeUuids=(ids,firmaDe,par)=>CD.traeUuids(SB,ids,firmaDe,id=>K_N[id],par);
 let TODOS_UUID=null;
 const pareceUuid=q=>/^[0-9a-f-]{6,}$/i.test(q)&&/[a-f]/i.test(q)&&/\d/.test(q)&&q.length>=8;
 function aplica(meta,filas,extra){
@@ -3810,9 +3810,38 @@ function revisadasDe(rfc){
   REVISADAS.set(rfc,new Set([...SEG.rev.values()].filter(r=>r.uuid&&r.estatus&&r.estatus!=='sin_respuesta').map(r=>segK(r.uuid,r.parte))));
 }
 const VACIO=new Set();
-const sinRevLista=r=>r.dias!=null&&r.dias>365&&!!r.uuid&&r.mod!==TER&&!!REVISADAS&&!(REVISADAS.get(rfcDe(r))||VACIO).has(segK(r.uuid,r.parte));
+/* «Más de 1 año sin revisión» cuenta lo mismo siempre (Héctor Daniel Nava, 5-dic-2026: «Sí, así es», a contar todas las
+   empresas que ve quien entró). Antes contaba solo los documentos cuyos folios fiscales ya se habían bajado (los de las
+   empresas con marcas, aplicaciones o canceladas, más las que se iban abriendo), así que subía al abrir empresas y bajaba al
+   llegar datos nuevos (con datos inventados: 15 de 2 empresas; el bueno, 180 de 39). Ahora, la primera vez que la pila hace
+   falta con estos renglones, se bajan de fondo (2 a la vez) los folios de las empresas que tienen documentos de más de un
+   año; lo que ya estaba en este navegador o en esta visita con la misma firma no se vuelve a bajar. Mientras tanto la pila
+   dice «…» y no suma nada a medias; si la base no contesta, se intenta una vez más y, si tampoco, la pila no sale (mejor nada
+   que una cuenta mal). Las reglas no cambian: más de 365 días, con folio, sin terceros y sin revisar. */
+let SINREV_DE=null, SINREV_OK=false, SINREV_ERR=false, SINREV_OTRA=false;
+const sinRevListo=()=>SINREV_OK&&SINREV_DE===ROWS;
+const sinRevFalla=()=>SINREV_ERR&&SINREV_DE===ROWS;
+function sinRevPrepara(){
+  if(SINREV_DE===ROWS) return;
+  const de=ROWS; SINREV_DE=de; SINREV_OK=false; SINREV_ERR=false; SINREV_OTRA=false;
+  const rs=new Set(); for(const r of de) if(r.dias!=null&&r.dias>365&&r.mod!==TER&&D.cli[r.cli]) rs.add(D.cli[r.cli][2]);
+  const rfcs=[...rs];
+  const vuelta=async()=>{
+    const faltan=rfcs.filter(r=>!UUID_OK.has(r));
+    if(faltan.length){ try{ await cargaUuids(faltan,2); }catch(e){} }
+    if(SINREV_DE!==de) return;   // llegaron datos nuevos: la cuenta empieza otra vez con los renglones nuevos
+    if(rfcs.some(r=>!UUID_OK.has(r))){
+      if(!SINREV_OTRA){ SINREV_OTRA=true; setTimeout(()=>{ if(SINREV_DE===de) vuelta(); },20000); return; }
+      SINREV_ERR=true;
+    } else SINREV_OK=true;
+    if(S.vista==='res'&&document.getElementById('ov').hidden) render();
+  };
+  setTimeout(vuelta,0);
+}
+const sinRevLista=r=>r.dias!=null&&r.dias>365&&!!r.uuid&&r.mod!==TER&&!!REVISADAS&&sinRevListo()&&!(REVISADAS.get(rfcDe(r))||VACIO).has(segK(r.uuid,r.parte));
 function pendLista(lst){
   if(!REVISADAS&&!REV_ERR) cargaRevisadas();
+  sinRevPrepara();
   const emp=new Map(), tot={can:0,apl:0,sinrev:0,mayor:0}, vistas=new Set(), av={n:0,limpias:0};
   const suma=(ci,k,n)=>{ n=n||1; let o=emp.get(ci); if(!o){ o={can:0,apl:0,sinrev:0,mayor:0,tot:0}; emp.set(ci,o); } o[k]+=n; o.tot+=n; tot[k]+=n; };
   // una sola pasada por los documentos: pasa() sin el estatus del reporte y, para lo demás, solo lo que le falta de pasa()
@@ -3830,12 +3859,12 @@ function pendLista(lst){
   }
   // «Canceladas» (311): lo que sigue en el Tablero QUO de cada empresa que pasa los filtros de arriba (con cualquier saldo)
   if(CAN.ok) vistas.forEach(ci=>{ const x=canRes(D.cli[ci][2]); if(!x) return; av.n+=x.n; av.limpias+=x.limpias; if(x.pend) suma(ci,'can',x.pend); });
-  return {emp,tot,av,listo:!!REVISADAS||REV_ERR};
+  return {emp,tot,av,listo:(!!REVISADAS&&sinRevListo())||REV_ERR||sinRevFalla()};
 }
 function pintaPend(host){
   if(!window.PROFASE_PILAS||!PEND) return;
   const pap=ESTC.ok&&yoApruebo()?ESTC.marcas.filter(m=>m.estado==='por_aprobar').length:0;
-  const pilas=PEND_DEF.filter(x=>(x.k!=='sinrev'||!REV_ERR)&&(x.k!=='can'||CAN.ok)).map(x=>({k:x.k,t:x.t,on:S.pend===x.k,tono:x.tono,
+  const pilas=PEND_DEF.filter(x=>(x.k!=='sinrev'||!(REV_ERR||sinRevFalla()))&&(x.k!=='can'||CAN.ok)).map(x=>({k:x.k,t:x.t,on:S.pend===x.k,tono:x.tono,
     d:x.k==='can'&&PEND.av.n?canPct(PEND.av)+' % limpias · '+x.d:x.d,
     n:PEND.tot[x.k],txt:x.k==='sinrev'&&!PEND.listo?'…':null,title:x.k==='sinrev'&&!PEND.listo?'Contando lo que ya se revisó…':''}));
   if(pap) pilas.push({k:'pap',t:'Por aprobar',d:'lo que pidieron sacar del reporte',tono:'gris',n:pap});
