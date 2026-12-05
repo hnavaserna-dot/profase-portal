@@ -27,39 +27,73 @@
     return o;
   }
 
+  /* (5-dic-2026) el paquete corto que arma la base (qd_car_texto, 681): {"v":1,"n","cli","cp","dic","z":[…]} → el mismo objeto de
+     siempre, con «c» por columnas. Cada columna viene tal cual ([…]), repetida ({"r":[valor, cuántas veces, …]}) o en diferencias
+     ({"x":"f"} fechas AAAA-MM-DD como días desde 1970; {"x":"q"} números de Quo como texto; con «r» o con «p»). Lo que sale es
+     igual, valor por valor, al paquete sin comprimir (prueba_cartera_corta.mjs). */
+  function abreZ(o){
+    if (!o || typeof o !== 'object' || !Array.isArray(o.z)) return o;
+    var n = o.n, z = o.z, c = new Array(z.length), dia = {};
+    for (var i = 0; i < z.length; i++){
+      var e = z[i], v, a, j;
+      if (Array.isArray(e)){ c[i] = e; continue; }
+      if (e.r){ v = []; var r = e.r; for (j = 0; j < r.length; j += 2){ var x = r[j], k = r[j + 1]; for (var m = 0; m < k; m++) v.push(x); } }
+      else v = e.p || [];
+      if (e.x === 'f' || e.x === 'q'){
+        var s = 0, q = e.x === 'q'; a = new Array(v.length);
+        for (j = 0; j < v.length; j++){
+          s += v[j];
+          a[j] = q ? String(s) : (dia[s] || (dia[s] = new Date(s * 864e5).toISOString().slice(0, 10)));
+        }
+      } else a = v;
+      c[i] = a;
+    }
+    return { c: c, n: n, cp: o.cp, cli: o.cli, dic: o.dic };
+  }
+
   async function desb64Aqui(b64){
     var r = await fetch('data:application/octet-stream;base64,' + b64);
     var s = r.body.pipeThrough(new DecompressionStream('gzip'));
     return JSON.parse(await new Response(s).text());
   }
-  /* el trabajador aparte, que nace la primera vez que hace falta (si el navegador no deja, aquí mismo, como antes) */
-  var desb64 = (function(){
+  async function desTxtAqui(t){ return abreZ(JSON.parse(t)); }
+  /* el trabajador aparte, que nace la primera vez que hace falta (si el navegador no deja, aquí mismo, como antes). Abre lo
+     comprimido de Python ({b}) y, desde el 5-dic-2026, el texto corto que arma la base ({t}: leerlo y volverlo columnas fuera
+     de la pantalla; antes, con «json», la pantalla leía decenas de MB y se trababa ~0.3 s) */
+  var aparte = (function(){
     var w = null, listo = false, n = 0, esp = new Map();
+    var aqui = function(m){ return m.t != null ? desTxtAqui(m.t) : desb64Aqui(m.b); };
     function arma(){
       listo = true;
       try {
-        var cod = "onmessage=async function(e){var i=e.data.i,b=e.data.b;try{"
-          + "var r=await fetch('data:application/octet-stream;base64,'+b);"
-          + "var s=r.body.pipeThrough(new DecompressionStream('gzip'));"
-          + "postMessage({i:i,o:JSON.parse(await new Response(s).text())});}"
+        var cod = abreZ.toString() + ";onmessage=async function(e){var i=e.data.i;try{var o;"
+          + "if(typeof e.data.t==='string')o=abreZ(JSON.parse(e.data.t));"
+          + "else{var r=await fetch('data:application/octet-stream;base64,'+e.data.b);"
+          + "var s=r.body.pipeThrough(new DecompressionStream('gzip'));o=JSON.parse(await new Response(s).text());}"
+          + "postMessage({i:i,o:o});}"
           + "catch(x){postMessage({i:i,err:String(x&&x.message||x)});}};";
         w = new Worker(URL.createObjectURL(new Blob([cod], { type: 'text/javascript' })));
         w.onmessage = function(e){ var x = esp.get(e.data.i); if (!x) return; esp.delete(e.data.i); e.data.err ? x[1](new Error(e.data.err)) : x[0](e.data.o); };
-        w.onerror = function(){ var w0 = w; w = null; esp.forEach(function(x){ desb64Aqui(x[2]).then(x[0], x[1]); }); esp.clear(); try { w0.terminate(); } catch (e) {} };
+        w.onerror = function(){ var w0 = w; w = null; esp.forEach(function(x){ aqui(x[2]).then(x[0], x[1]); }); esp.clear(); try { w0.terminate(); } catch (e) {} };
       } catch (e) { w = null; }
     }
-    return function(b){
+    return function(m){
       if (!listo) arma();
-      if (!w) return desb64Aqui(b);
+      if (!w) return aqui(m);
       return new Promise(function(res, rej){
-        var i = ++n; esp.set(i, [res, rej, b]);
-        try { w.postMessage({ i: i, b: b }); } catch (e) { esp.delete(i); desb64Aqui(b).then(res, rej); }
+        var i = ++n; esp.set(i, [res, rej, m]);
+        try { w.postMessage({ i: i, b: m.b, t: m.t }); } catch (e) { esp.delete(i); aqui(m).then(res, rej); }
       });
     };
   })();
-  /* (677, 4-dic-2026) el paquete de un cliente: comprimido («b64», el que arma Python) o sin comprimir («json», el que arma la base
-     al momento, cliente por cliente); los dos dan lo mismo */
-  function desDoc(d){ return d && d.json !== undefined ? Promise.resolve(d.json) : desb64(d && d.b64); }
+  function desb64(b){ return aparte({ b: b }); }
+  function desTxt(t){ return aparte({ t: t }); }
+  /* (677, 4-dic-2026) el paquete de un cliente: comprimido («b64», el que arma Python), sin comprimir («json», el que armó la base
+     del 4 al 5-dic-2026) o, desde el 5-dic-2026, el texto corto que arma la base («t», qd_car_texto de 681); los tres dan lo mismo */
+  function desDoc(d){
+    if (d && typeof d.t === 'string') return desTxt(d.t);
+    return d && d.json !== undefined ? Promise.resolve(d.json) : desb64(d && d.b64);
+  }
 
   /* lo ya bajado, en este navegador: llave «k|RFC#firma» (o «u|RFC#firma»), por persona (si entra otra, se borra) */
   var BD = 'portal-cartera-2';
@@ -274,7 +308,7 @@
   }
 
   window.PROFASE_CARTERA = {
-    deColumnas: deColumnas, desb64: desb64, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
+    deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
     viva: viva, rfcsQueUsan: rfcsQueUsan, pideTodo: pideTodo, toca: toca, precarga: precarga
