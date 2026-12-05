@@ -114,6 +114,11 @@
        «Control de membresías»; la misma clave (quo-membresias) y la misma página, que ahora abre en cada cliente de los
        sistemas Quo con su membresía, su cuenta, sus usuarios y lo de Gold. Va primero. */
     { k: 'quo', t: 'QUO', d: 'Los sistemas Quo: sus clientes, cotizaciones, su soporte (Q Chat) y el vigía fiscal.', subs: [
+      // Prospectos (4-dic-2026, Héctor Daniel Nava, 17:49: «Sacarlo de ese submenú para que sea más fácil… Primero tu IA y luego
+      // una persona»; 17:51: «Si así es dale»): la bandeja de lo que la asistente no pudo contestar sola, con dueño, semáforo en
+      // horas hábiles y avisos. La trabajan la dirección, Fernando Cadengo y quien atiende Q Chat; Héctor Nava Ramos solo ve
+      // (quo_pros_yo(), portal/sql/674_quo_prospectos_atiende.sql; bloque qpros_tab.js). Va primero: es lo que hay que atender.
+      { k: 'quo-prospectos', v: 'qpros', t: 'Prospectos', d: 'Las solicitudes de la página que la asistente no pudo contestar sola: a quién le toca, cuánto llevan y «La tomo yo».' },
       { k: 'quo-membresias', v: 'quo', q: 'mem', t: 'Clientes Quo', d: 'Cada cliente de los sistemas Quo: su membresía y sus pagos, su cuenta, sus usuarios y lo de Gold.' },
       { k: 'quo-cotizador', v: 'quo', q: 'cot', t: 'Cotizador QUO', d: 'Cotizaciones de los sistemas Quo: Contabilita, Facturita y Nominita, juntos en una sola.' },
       { k: 'qchat', v: 'qch', p: 'conv', t: 'Conversaciones', d: 'Q Chat: la fila, lo que contesta la asistente y lo que atiende el equipo, por chat o llamada.' },
