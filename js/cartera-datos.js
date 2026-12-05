@@ -57,6 +57,9 @@
       });
     };
   })();
+  /* (677, 4-dic-2026) el paquete de un cliente: comprimido («b64», el que arma Python) o sin comprimir («json», el que arma la base
+     al momento, cliente por cliente); los dos dan lo mismo */
+  function desDoc(d){ return d && d.json !== undefined ? Promise.resolve(d.json) : desb64(d && d.b64); }
 
   /* lo ya bajado, en este navegador: llave «k|RFC#firma» (o «u|RFC#firma»), por persona (si entra otra, se borra) */
   var BD = 'portal-cartera-2';
@@ -199,7 +202,7 @@
         await Promise.all(lote.map(async function(u){
           var id = deU(u), d = docs[u];
           if (!d || d.firma !== firmaDe(id)) return;
-          objs[id] = await desb64(d.b64);
+          objs[id] = await desDoc(d);
           guardaLuego(u, d.firma, objs[id]);
         }));
       });
@@ -254,7 +257,7 @@
       for (var i = 0; i < lote.length; i++){
         var id = lote[i], d = docs[id];
         if (!d || d.firma !== fs[id]) continue;
-        await cache.pon(id, d.firma, await desb64(d.b64));
+        await cache.pon(id, d.firma, await desDoc(d));
         bajadas++;
         await new Promise(function(r){ setTimeout(r, 0); });
       }
@@ -271,7 +274,7 @@
   }
 
   window.PROFASE_CARTERA = {
-    deColumnas: deColumnas, desb64: desb64, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
+    deColumnas: deColumnas, desb64: desb64, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
     viva: viva, rfcsQueUsan: rfcsQueUsan, pideTodo: pideTodo, toca: toca, precarga: precarga
