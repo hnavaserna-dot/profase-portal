@@ -281,6 +281,19 @@ tr.click:hover td{background:var(--navy-soft)}
 .cuenta{margin:10px 0 0;font-size:13px;font-weight:600;color:var(--ink)}
 .cuenta.mut{font-weight:400;color:var(--muted)}
 .cuenta.mal{color:var(--red)}
+.conta-h{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px;margin:16px 0 0}
+.conta-h h2{font-size:18px;font-weight:700}
+.conta-h .sub{color:var(--muted);font-size:12.5px}
+.de{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.de.contabilita,.de.instante{background:var(--ok-soft);color:var(--ok)}
+.de.aparte{background:var(--amber-soft);color:var(--amber)}
+.de.gold,.de.github{background:var(--navy-soft);color:var(--ink)}
+.conta-f{margin:0;padding:0;list-style:none}
+.conta-f li{padding:10px 14px;border-top:1px solid var(--line);font-size:13.5px}
+.conta-f li:first-child{border-top:0}
+.conta-f li b{display:block}
+.conta-f li.grave b{color:var(--red)}
+.conta-f li .s{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
 @media (max-width:700px){
   .mapa th.cli,.mapa td.cli{min-width:140px;max-width:170px}
   .semaforo{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -292,7 +305,7 @@ tr.click:hover td{background:var(--navy-soft)}
     <div style="min-width:0">
       <div class="eti">Reportes</div>
       <h1>Carga de Quo</h1>
-      <p>Lo que se trae de Quo Contabilita, cliente por cliente y mes por mes: cuándo se trajo, si cuadra y qué hay que atender. Se trae directo de Quo: cada 10 minutos lo de los clientes que se están moviendo, cada hora todos (de lunes a sábado, de 8:00 a 20:00) y cada noche; al abrir un cliente, en 1 o 2 minutos. De aquí salen Depuración de CxC / CxP y Variaciones / Movimientos.</p>
+      <p>Lo que llega de Quo Contabilita al CRM: cuándo llegó lo último, cuántos clientes ya están en Contabilita, de qué reporte ya sale y qué falla. Llega solo, en cuanto cambia algo en Contabilita (ya sin la VPN de Gold). Abajo queda lo de la carga de Gold, como historia. De aquí salen Depuración de CxC / CxP y Variaciones / Movimientos.</p>
     </div>
   </div>
   <div class="acts"><button class="btn" type="button" id="b-oc">Mis clientes ocultos</button><button class="btn acento" type="button" id="b-pide" hidden>Traer de Quo ahora</button></div>
@@ -304,6 +317,8 @@ tr.click:hover td{background:var(--navy-soft)}
   <div class="nota bien" id="aviso" hidden role="status"></div>
   <div class="cargando" id="cargando">Cargando…</div>
   <div id="oc-nota" hidden></div>
+  <!-- «De Contabilita» (4-dic-2026, pieza 4 de «sin Gold»; 678): lo que llega de Quo Contabilita, solo conteos (qc_contabilita()) -->
+  <section id="conta" aria-label="De Contabilita" hidden></section>
 
   <section id="todo" hidden>
     <!-- «Tus clientes en Quo» (5-nov-2026, Héctor Daniel: «quiero optimizar esos reportes para encontrar cosas fáciles y también
@@ -502,6 +517,40 @@ tr.click:hover td{background:var(--navy-soft)}
     });
   }
   async function cargaRes() { RES = await rpc('qc_resumen'); pintaRes(); pintaPilas(); }
+  /* «De Contabilita» (678): cuándo llegó lo último, los clientes, de dónde sale cada reporte, contra Gold y las fallas */
+  var DE_TXT = { contabilita: 'De Contabilita', instante: 'Al instante', aparte: 'Llega aparte (todavía de Gold)', gold: 'De Gold', github: 'Cada rato (GitHub)' };
+  function pintaConta(d) {
+    var box = $('conta');
+    if (!d || !d.ve || !d.lectura) { box.hidden = true; return; }
+    var L = d.lectura, C = d.clientes || {}, F = d.fallas || [];
+    var kpi = function (cl, l, v, s) { return '<div class="kpi ' + cl + '"><div class="l">' + esc(l) + '</div><div class="v">' + esc(v) + '</div><div class="s">' + s + '</div></div>'; };
+    var h = '<div class="conta-h"><h2>De Contabilita</h2><span class="sub">' + (d.armado ? 'Visto a las ' + esc(cuando(d.armado)) : '') + '</span></div>'
+      + '<div class="semaforo">'
+      + kpi(L.fallas > 0 ? (L.fallas >= 3 ? 'mal' : 'ojo') : 'ok', 'Lo último que llegó', L.contestada ? cuando(L.contestada) : '—',
+            (L.fallas > 0 ? 'Falló ' + esc(L.fallas) + (L.fallas === 1 ? ' vez' : ' veces seguidas') + '; se vuelve a intentar sola.' : 'Pregunta a Contabilita cada 10 a 20 segundos.')
+            + (L.cambio ? ' Último cambio: ' + esc(cuando(L.cambio)) + '.' : ''))
+      + kpi((C.sin_con_gold || 0) > 0 ? 'ojo' : 'ok', 'Clientes en Contabilita', esc(C.contabilita || 0) + ' de ' + esc(C.crm || 0),
+            esc(C.sin || 0) + ' sin copia en Contabilita: ' + esc(C.sin_con_gold || 0) + ' con Gold de este año (se quedan con la copia de Gold hasta que pasen) y '
+            + esc(C.sin_nunca_gold || 0) + ' que no llevan su contabilidad en Quo.')
+      + kpi(F.length ? (F.some(function (f) { return f.grave; }) ? 'mal' : 'ojo') : 'ok', 'Fallas', F.length ? esc(F.length) : 'Ninguna',
+            F.length ? 'Abajo, cada una con su porqué y qué hacer.' : 'Todo llega bien.')
+      + '</div>';
+    h += '<div class="card" style="margin-top:16px"><header><div><h2>De cada reporte</h2><div class="sub">De dónde sale hoy y cómo se compara con lo que traía Gold (solo conteos).</div></div></header>'
+      + '<div class="tabla"><table class="resp"><thead><tr><th>Reporte</th><th>De dónde sale</th><th>Contra Gold</th></tr></thead><tbody>'
+      + (d.reportes || []).map(function (r) {
+          return '<tr><td class="w" data-l="Reporte"><b>' + esc(r.t) + '</b>' + (r.d ? '<div class="sub">' + esc(r.d) + '</div>' : '') + '</td>'
+            + '<td data-l="De dónde sale"><span class="de ' + esc(r.de) + '">' + esc(DE_TXT[r.de] || r.de) + '</span></td>'
+            + '<td data-l="Contra Gold">' + esc(r.gold || '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+    if (F.length) {
+      h += '<div class="card"><header><div><h2>Fallas</h2><div class="sub">Lo que no llegó bien, con su porqué y qué hacer.</div></div></header><ul class="conta-f">'
+        + F.map(function (f) { return '<li class="' + (f.grave ? 'grave' : '') + '"><b>' + esc(f.t) + '</b><div class="s">Por qué: ' + esc(f.d) + '</div><div class="s">Qué hacer: ' + esc(f.que) + '</div></li>'; }).join('')
+        + '</ul></div>';
+    }
+    box.innerHTML = h;
+    box.hidden = false;
+  }
+  async function cargaConta() { try { pintaConta(await rpc('qc_contabilita')); } catch (e) { /* la sección se queda como estaba; lo demás sigue */ } }
 
   /* ---------- historial ---------- */
   /* las de cada hora en las que nada cambió no llenan el historial (se ven con la casilla) */
@@ -1000,6 +1049,7 @@ tr.click:hover td{background:var(--navy-soft)}
   /* ---------- se pone al día solo mientras algo va en camino (y solo si la pantalla se ve) ---------- */
   // (22-nov-2026: escondida, su marco se queda fuera de la página con data-escondida: PORTAL.marcoSeVe lo dice)
   function seVe() { try { var f = window.frameElement; if (document.hidden) return false; if (!f) return true; return window.PORTAL && window.PORTAL.marcoSeVe ? window.PORTAL.marcoSeVe(f) : !!f.offsetParent; } catch (e) { return !document.hidden; } }
+  setInterval(function () { if (seVe() && !$('conta').hidden) cargaConta(); }, 60000);
   setInterval(function () {
     if (!RES || !seVe()) return;
     var dq = RES.directo || {};
@@ -1019,7 +1069,8 @@ tr.click:hover td{background:var(--navy-soft)}
       CONSULTA = !!YO.consulta || !!P.consulta;
       PIDE = CONSULTA ? null : YO.pide;
       $('consulta').hidden = !CONSULTA;
-      $('b-pide').hidden = !PIDE;
+      $('b-pide').hidden = true;   // (678) ya no hay «Traer de Quo ahora»: lo de Contabilita llega solo
+      cargaConta();
       var ms = meses(), h = hoyMes();
       var opc = function (pre) { return ms.slice().reverse().map(function (m) { return '<option value="' + m + '">' + pre + esc(mesTxt(m)) + '</option>'; }).join(''); };
       $('f-desde').innerHTML = opc('Desde '); $('f-hasta').innerHTML = opc('Hasta ');
