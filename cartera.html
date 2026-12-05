@@ -1385,6 +1385,21 @@ function aplica(meta,filas,extra){
 let CARGADA=null;
 /* (12-nov-2026) el «Excel de hallazgos» (js/hallazgos.js) espera a que la cartera termine de cargar (o a saber que no hay) */
 let carListo=null; const CAR_LISTA=new Promise(r=>{ carListo=r; });
+/* ¿La cartera de quien entró sigue igual? (5-dic-2026) Las firmas de todas sus empresas (k|, y p| de la dirección) iguales a las
+   que ya están armadas y la ficha general igual salvo la hora. Regresa la ficha nueva, o null si algo cambió o no se pudo saber. */
+async function mismaCartera(){
+  try{
+    const [m,fk,fp]=await Promise.all([SB.from('docs').select('data').eq('col','cartera').eq('id','meta').maybeSingle(),
+      CD.firmas(SB,'k'), YO&&YO.rol==='director'?CD.firmas(SB,'p'):Promise.resolve({f:{},n:{}})]);
+    if(m.error||!m.data||!m.data.data) return null;
+    Object.assign(K_N,fk.n,fp.n);
+    const fs=Object.assign({},fk.f,fp.f), a=Object.keys(fs), b=Object.keys(K_FIRMA);
+    if(!a.length||a.length!==b.length||a.some(id=>K_FIRMA[id]!==fs[id])) return null;
+    const sinHora=o=>{ const c=Object.assign({},o); ['refreshedAt','generado','hora','fuente'].forEach(k=>delete c[k]); return JSON.stringify(c); };
+    if(sinHora(m.data.data)!==sinHora(META)) return null;
+    return m.data.data;
+  }catch(e){ return null; }
+}
 async function arranca(recarga){
   ARMANDO=true;
   try{ return await arrancaYa(recarga); }finally{ ARMANDO=false; guardaYa(); }
@@ -1402,11 +1417,38 @@ async function arrancaYa(recarga){
     const ids=[]; CD.rfcsQueUsan(qm,qa,qs).forEach(r=>['k|','p|'].forEach(t=>{ if(fs[t+r]) ids.push(t+r); }));
     try{ await traeUuids(ids,id=>fs[id]); }catch(e){}
   };
+  // entre paso y paso se le deja respirar al navegador (todo ya llegó: sin esto, todo el armado era un solo bloque largo)
+  const respira=()=>new Promise(res=>setTimeout(res,0));
+  /* Revisión nocturna 5-dic-2026: desde 677 la base vuelve a armar al momento el cliente que cambió y pone la hora nueva en
+     cartera/meta, así que esto corre muy seguido (al regresar a la pantalla casi siempre: «Comprobar real», 2.1 s con 1.1 s
+     trabada). Si ninguna de las empresas que ve quien entró cambió (las mismas firmas; lo demás de la ficha general igual), sus
+     renglones serían idénticos: no se vuelven a leer de lo guardado ni a armar; solo se toma la hora nueva y se pone al día lo
+     demás como siempre (marcas, aplicaciones, lo de Centauro y las canceladas, la tabla y el aviso). Si algo no coincide o no
+     se pudo preguntar, se arma todo como antes. */
+  if(recarga&&CARGADA&&META){
+    const nm=await mismaCartera();
+    if(nm){
+      META=nm;
+      const id=META.refreshedAt+'|'+Object.keys(K_FIRMA).sort().map(i=>K_FIRMA[i]).join(',');
+      const hoy={generado:META.generado,hora:META.hora,fuente:META.fuente,refreshedAt:META.refreshedAt,id};
+      Object.assign(M,hoy); Object.assign(D,hoy); CARGADA=id; TODOS_UUID=null;
+      document.getElementById('m-corte').textContent=fmtD(M.generado)+' · '+M.hora;
+      await respira(); await cargaMarcas(pre.marcas); aplicaMarcas();
+      await respira(); await cargaApl(pre.apl);
+      await cargaSat(pre.sat);
+      await cargaCan(pre.can); await respira();
+      await aplCalienta();
+      render();
+      precargaApl();
+      avisaArriba('Llegaron datos nuevos de la cartera ('+fmtD(M.generado)+' '+M.hora+').');
+      if(ABRE_PEND!=null){ const x=ABRE_PEND; ABRE_PEND=null; setTimeout(()=>abreDesdeAviso(x),60); }
+      carListo(true);
+      return;
+    }
+  }
   const r=await cargaCartera(avance,pre);
   if(!r){ v.innerHTML='<div class="empty">Todavía no hay datos de la cartera. Llegan con la próxima actualización del portal.</div>'; carListo(false); return; }
   if(recarga&&CARGADA===r.meta.id) return;
-  // entre paso y paso se le deja respirar al navegador (todo ya llegó: sin esto, todo el armado era un solo bloque largo)
-  const respira=()=>new Promise(res=>setTimeout(res,0));
   // los renglones se arman por partes, sin tocar lo que ya está en pantalla; luego todo se cambia de una vez (13-nov-2026)
   const filas=await armaFilas(r.meta,r.filas,r.extra);
   const abierto=S.cliente!=null?D.cli[S.cliente][2]:null;
