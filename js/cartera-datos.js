@@ -31,9 +31,10 @@
      siempre, con «c» por columnas. Cada columna viene tal cual ([…]), repetida ({"r":[valor, cuántas veces, …]}) o en diferencias
      ({"x":"f"} fechas AAAA-MM-DD como días desde 1970; {"x":"q"} números de Quo como texto; con «r» o con «p»). Lo que sale es
      igual, valor por valor, al paquete sin comprimir (prueba_cartera_corta.mjs). */
-  function abreZ(o){
+  function abreZ(o, dia){
     if (!o || typeof o !== 'object' || !Array.isArray(o.z)) return o;
-    var n = o.n, z = o.z, c = new Array(z.length), dia = {};
+    var n = o.n, z = o.z, c = new Array(z.length);
+    dia = dia || {};
     for (var i = 0; i < z.length; i++){
       var e = z[i], v, a, j;
       if (Array.isArray(e)){ c[i] = e; continue; }
@@ -50,13 +51,44 @@
     }
     return { c: c, n: n, cp: o.cp, cli: o.cli, dic: o.dic };
   }
+  /* (6-dic-2026) las fechas ya abiertas, compartidas por todas las empresas (un solo texto por día: la pantalla las compara y
+     las agrupa sin volver a leer cada letra) */
+  var DIA = {};
+
+  /* (6-dic-2026) los folios (u|RFC) en su forma corta (qd_car_utexto, 686): {"u":1,"n","k":[tipo, cuántos, …],"b","o":[…]} → la
+     misma lista de siempre, valor por valor. Tipos: 0 UUID en mayúsculas (sus 16 bytes, seguidos, en «b», base64), 1 vacío,
+     2 UUID en minúsculas (igual, en «b»), 3 tal cual (el siguiente de «o»), 4 igual al anterior. Corre en el trabajador aparte. */
+  function abreU(o){
+    if (!o || typeof o !== 'object' || o.u !== 1 || !Array.isArray(o.k)) return o;
+    var H = abreU.H, h, x;
+    if (!H){ H = abreU.H = [[], []]; for (h = 0; h < 256; h++){ x = (h < 16 ? '0' : '') + h.toString(16); H[0][h] = x.toUpperCase(); H[1][h] = x; } }
+    var b = atob(o.b || ''), raw = o.o || [], k = o.k, out = new Array(o.n || 0), i = 0, p = 0, r = 0, j, m, t, c, T;
+    for (j = 0; j < k.length; j += 2){
+      t = k[j]; c = k[j + 1];
+      for (m = 0; m < c; m++, i++){
+        if (t === 0 || t === 2){
+          T = H[t >> 1];
+          out[i] = T[b.charCodeAt(p)] + T[b.charCodeAt(p + 1)] + T[b.charCodeAt(p + 2)] + T[b.charCodeAt(p + 3)] + '-'
+            + T[b.charCodeAt(p + 4)] + T[b.charCodeAt(p + 5)] + '-' + T[b.charCodeAt(p + 6)] + T[b.charCodeAt(p + 7)] + '-'
+            + T[b.charCodeAt(p + 8)] + T[b.charCodeAt(p + 9)] + '-' + T[b.charCodeAt(p + 10)] + T[b.charCodeAt(p + 11)]
+            + T[b.charCodeAt(p + 12)] + T[b.charCodeAt(p + 13)] + T[b.charCodeAt(p + 14)] + T[b.charCodeAt(p + 15)];
+          p += 16;
+        } else if (t === 1) out[i] = '';
+        else if (t === 3) out[i] = raw[r++];
+        else out[i] = out[i - 1];
+      }
+    }
+    return out;
+  }
+  /* un texto corto de la base: los folios (abreU) o el paquete «k» (abreZ) */
+  function abreT(o){ return o && o.u === 1 ? abreU(o) : abreZ(o, DIA); }
 
   async function desb64Aqui(b64){
     var r = await fetch('data:application/octet-stream;base64,' + b64);
     var s = r.body.pipeThrough(new DecompressionStream('gzip'));
     return JSON.parse(await new Response(s).text());
   }
-  async function desTxtAqui(t){ return abreZ(JSON.parse(t)); }
+  async function desTxtAqui(t){ return abreT(JSON.parse(t)); }
   /* el trabajador aparte, que nace la primera vez que hace falta (si el navegador no deja, aquí mismo, como antes). Abre lo
      comprimido de Python ({b}) y, desde el 5-dic-2026, el texto corto que arma la base ({t}: leerlo y volverlo columnas fuera
      de la pantalla; antes, con «json», la pantalla leía decenas de MB y se trababa ~0.3 s) */
@@ -66,14 +98,24 @@
     function arma(){
       listo = true;
       try {
-        var cod = abreZ.toString() + ";onmessage=async function(e){var i=e.data.i;try{var o;"
-          + "if(typeof e.data.t==='string')o=abreZ(JSON.parse(e.data.t));"
+        /* (6-dic-2026) el texto corto: el trabajador lo lee y abre los folios (abreU); el paquete «k» lo regresa tal como viene
+           ({z}: columnas repetidas y en diferencias, pocas piezas) y aquí abreZ lo vuelve columnas con un solo texto por fecha
+           (DIA). Antes regresaba las columnas abiertas: pasarlas de un lado al otro, pieza por pieza, eran ~0.2 s de pantalla
+           y mucha basura (Comprobar real, 6-dic-2026). Lo que sale es el mismo objeto. */
+        var cod = abreU.toString() + ";onmessage=async function(e){var i=e.data.i;try{var o;"
+          + "if(typeof e.data.t==='string'){o=JSON.parse(e.data.t);o=o&&o.u===1?{a:abreU(o)}:{z:o};}"
           + "else{var r=await fetch('data:application/octet-stream;base64,'+e.data.b);"
-          + "var s=r.body.pipeThrough(new DecompressionStream('gzip'));o=JSON.parse(await new Response(s).text());}"
+          + "var s=r.body.pipeThrough(new DecompressionStream('gzip'));o={a:JSON.parse(await new Response(s).text())};}"
           + "postMessage({i:i,o:o});}"
           + "catch(x){postMessage({i:i,err:String(x&&x.message||x)});}};";
         w = new Worker(URL.createObjectURL(new Blob([cod], { type: 'text/javascript' })));
-        w.onmessage = function(e){ var x = esp.get(e.data.i); if (!x) return; esp.delete(e.data.i); e.data.err ? x[1](new Error(e.data.err)) : x[0](e.data.o); };
+        w.onmessage = function(e){
+          var x = esp.get(e.data.i); if (!x) return; esp.delete(e.data.i);
+          if (e.data.err) return x[1](new Error(e.data.err));
+          var o = e.data.o, v;
+          try { v = o && o.z !== undefined ? abreZ(o.z, DIA) : o && o.a; } catch (er) { return x[1](er); }
+          x[0](v);
+        };
         w.onerror = function(){ var w0 = w; w = null; esp.forEach(function(x){ aqui(x[2]).then(x[0], x[1]); }); esp.clear(); try { w0.terminate(); } catch (e) {} };
       } catch (e) { w = null; }
     }
@@ -89,7 +131,8 @@
   function desb64(b){ return aparte({ b: b }); }
   function desTxt(t){ return aparte({ t: t }); }
   /* (677, 4-dic-2026) el paquete de un cliente: comprimido («b64», el que arma Python), sin comprimir («json», el que armó la base
-     del 4 al 5-dic-2026) o, desde el 5-dic-2026, el texto corto que arma la base («t», qd_car_texto de 681); los tres dan lo mismo */
+     del 4 al 5-dic-2026) o, desde el 5-dic-2026, el texto corto que arma la base («t», qd_car_texto de 681); los tres dan lo mismo; desde el 6-dic-2026 los folios
+     (u|RFC) también pueden venir en «t» (qd_car_utexto de 686) */
   function desDoc(d){
     if (d && typeof d.t === 'string') return desTxt(d.t);
     return d && d.json !== undefined ? Promise.resolve(d.json) : desb64(d && d.b64);
@@ -308,7 +351,7 @@
   }
 
   window.PROFASE_CARTERA = {
-    deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
+    deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
     viva: viva, rfcsQueUsan: rfcsQueUsan, pideTodo: pideTodo, toca: toca, precarga: precarga
