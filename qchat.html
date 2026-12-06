@@ -1518,9 +1518,9 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     }
     function arma() {
       $('dlg-c').innerHTML = '<h3 id="dlg-t">Respuestas rápidas</h3>'
-        + '<p>Las ve quien atiende abajo de cada conversación: un toque y el texto se pone en el cuadro (no se manda solo). <b>{cliente}</b> se cambia por el nombre del cliente, <b>{yo}</b> por el de quien contesta y <b>{horario}</b> por el horario de soporte. Hasta 12.</p>'
+        + '<p>Las ve quien atiende abajo de cada conversación: un toque y el texto se pone en el cuadro (no se manda solo). <b>{cliente}</b> se cambia por el nombre del cliente, <b>{yo}</b> por el de quien contesta y <b>{horario}</b> por el horario de soporte. Hasta 16.</p>'
         + '<div id="rp-lista">' + r.map(fila).join('') + '</div>'
-        + '<div class="acciones pegadas"><button class="btn" type="button" data-rp="mas"' + (r.length >= 12 ? ' disabled' : '') + '>+ Agregar</button><span style="flex:1"></span>'
+        + '<div class="acciones pegadas"><button class="btn" type="button" data-rp="mas"' + (r.length >= 16 ? ' disabled' : '') + '>+ Agregar</button><span style="flex:1"></span>'
         + '<button class="btn" type="button" data-i="-1">Cancelar</button><button class="btn acento" type="button" data-rp="guarda">Guardar</button></div>';
     }
     arma();
@@ -1636,12 +1636,28 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       b.disabled = true;
       // (4-dic-2026, Héctor Daniel Nava: «Esto NO es no se solucionó») si falta algo de nuestro lado no es «No se resolvió»:
       // se le da su folio (el ticket) y se le avisa cuando quede
-      if (a === 'terminar') { var cvc = CV.conv; pregunta(cvc.pide_folio ? 'Pide su folio' : '¿Se resolvió lo que pedía?',
+      // (6-dic-2026, Héctor Daniel Nava, «sí, así es», del Q Chat del 4-dic: tres cierres mal hechos) antes de cerrar: si se le acaba
+      // de preguntar algo al cliente (lo último es tuyo, con «?», hace menos de 5 minutos), «¿Cerrar sin esperar su respuesta?»; si
+      // le escribiste que le levantas un ticket o un reporte y no lo tiene, «¿Le levantas su ticket?»; y el cierre «El cliente ya no
+      // contestó» (ni resuelta ni no resuelta, sin «¡Qué gusto que ya quedó!»; aparte en los números de la noche)
+      if (a === 'terminar') { var cvc = CV.conv, ms = (CV.mensajes || []).filter(function (m) { return m.de !== 'sistema'; }), ult = ms[ms.length - 1];
+        var cierra = function () { pregunta(cvc.pide_folio ? 'Pide su folio' : '¿Se resolvió lo que pedía?',
           cvc.pide_folio ? 'Dijo que queda pendiente de nuestro lado: dale su folio y le avisamos cuando quede.'
-            : 'Al terminar, al cliente le sale «¿Te sirvió?» y te toca el siguiente de la fila. Si falta algo de nuestro lado, no es «No se resolvió»: dale su folio.',
+            : 'Al terminar, al cliente le sale «¿Te sirvió?» y te toca el siguiente de la fila. Si falta algo de nuestro lado, no es «No se resolvió»: dale su folio. Si ya no contestó, es «El cliente ya no contestó».',
           [['Sí, se resolvió', 'ok', async function () { CV = await qc('cerrar', { id: id, resuelta: true }); fin(); }],
            ['Queda pendiente de nuestro lado: darle folio', 'acento', function () { setTimeout(function () { pasaDesarrollo(cvc); }, 0); }],
-           ['No se resolvió', 'peligro', async function () { CV = await qc('cerrar', { id: id, resuelta: false }); fin(); }]]); b.disabled = false; return; }
+           ['El cliente ya no contestó', '', async function () { CV = await qc('cerrar', { id: id, como: 'no_contesto' }); fin(); }],
+           ['No se resolvió', 'peligro', async function () { CV = await qc('cerrar', { id: id, resuelta: false }); fin(); }]]); };
+        var prometio = !(CV.ticket || cvc.ticket_id) && ms.some(function (m) { return m.de === 'persona' && QCH_PROMETE.test(m.texto || ''); });
+        var ticket = function () { if (!prometio) { cierra(); return; }
+          pregunta('¿Le levantas su ticket?', 'Le escribiste que le levantas un ticket o un reporte y esta conversación no tiene ninguno. Si cierras sin levantarlo, nadie lo va a seguir.',
+            [['Levantar el ticket', 'acento', function () { setTimeout(function () { pasaDesarrollo(cvc); }, 0); }],
+             ['Cerrar sin ticket', '', function () { setTimeout(cierra, 0); }]]); };
+        if (ult && ult.de === 'persona' && /[?¿]/.test(ult.texto || '') && ult.creado && Date.now() - new Date(ult.creado).getTime() < 5 * 60000) {
+          pregunta('¿Cerrar sin esperar su respuesta?', 'Le acabas de preguntar algo al cliente (hace menos de 5 minutos). Si cierras ahora, no le das tiempo de contestar.',
+            [['Esperar su respuesta', 'acento', function () { }], ['Cerrar de todos modos', '', function () { setTimeout(ticket, 0); }]]);
+        } else ticket();
+        b.disabled = false; return; }
       if (a === 'regresar') { pregunta('¿La regresas a la fila?', 'La toma la siguiente persona disponible; al cliente le decimos que lo pasamos con alguien más.',
           [['Sí, regresarla', 'acento', async function () { await qc('regresar', { id: id }); cierraConv(); await carga(); }]]); b.disabled = false; return; }
       if (a === 'ticket') { b.disabled = false; pasaDesarrollo(CV.conv); return; }
@@ -1933,6 +1949,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       } catch (x) { error(falla(x)); b.disabled = false; }
     };
   }
+  // lo que escribió quien atiende que promete un ticket o un reporte («te levanto un ticket», «lo reporto», «abro tu reporte»)
+  var QCH_PROMETE = /(levant|abr|gener|pas|registr|hag|subo|mand)\w*\s+(un|tu|su|el|este|ese)?\s*(ticket|reporte)|\b(lo|te lo|se lo)\s+report(o|amos|aré|are|aremos)\b|\breport(o|amos|aré|aremos)\b/i;
   function pregunta(t, txt, botones) {
     var c = $('dlg-c');
     c.innerHTML = '<h3 id="dlg-t">' + esc(t) + '</h3><p>' + esc(txt) + '</p><div class="acciones"><button class="btn" type="button" data-i="-1">Cancelar</button>'
