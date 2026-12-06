@@ -1274,8 +1274,10 @@ async function firmas(pref){ const r=await CD.firmas(SB,pref); Object.assign(K_N
 /* arma M y D con el mismo formato que usaba la página «Cartera SQL» (un renglón por documento) */
 async function cargaCartera(avance,pre){
   // la ficha general y las firmas, a la vez
+  // (6-dic-2026) las firmas de p| se piden siempre: la base solo se las da a la dirección (08_cartera.sql, puedo_leer_cartera);
+  // así esto puede salir antes de saber quién entró (adelanta(), abajo)
   const [m,fk,fp]=await Promise.all([SB.from('docs').select('data').eq('col','cartera').eq('id','meta').maybeSingle(),
-    firmas('k'), YO&&YO.rol==='director'?firmas('p'):Promise.resolve({})]);
+    firmas('k'), firmas('p')]);
   if(m.error) throw m.error;
   if(!m.data) return null;
   META=m.data.data;
@@ -1405,18 +1407,41 @@ async function arranca(recarga){
   try{ return await arrancaYa(recarga); }finally{ ARMANDO=false; guardaYa(); }
 }
 let PRE0=null;   // lo adelantado al abrir (4-dic-2026): solo para la primera carga
-async function arrancaYa(recarga){
-  const v=document.getElementById('vista');
-  const avance=(n,t)=>{ const c=document.getElementById('car-cargando'); if(!recarga&&c) c.textContent='Cargando cartera… '+n+' de '+t+' clientes'; };
-  // 11-nov-2026 (Héctor Daniel Nava: «más rápido»): lo que se pide a la base (marcas, aplicaciones, lo de Centauro y las
-  // canceladas) sale al mismo tiempo que la cartera, y los folios fiscales que esas respuestas van a necesitar se traen
-  // mientras baja la cartera. Lo que se aplica y en qué orden no cambia.
-  const pre=(!recarga&&PRE0)?PRE0:CD.pideTodo(SB); PRE0=null;
-  pre.uuids=async fs=>{
+// 11-nov-2026 (Héctor Daniel Nava: «más rápido»): lo que se pide a la base (marcas, aplicaciones, lo de Centauro y las
+// canceladas) sale al mismo tiempo que la cartera, y los folios fiscales que esas respuestas van a necesitar se traen
+// mientras baja la cartera. Lo que se aplica y en qué orden no cambia.
+function conUuids(pre){
+  if(pre&&!pre.uuids) pre.uuids=async fs=>{
     const [qm,qa,qs]=await Promise.all([pre.marcas,pre.apl,pre.sat]);
     const ids=[]; CD.rfcsQueUsan(qm,qa,qs).forEach(r=>['k|','p|'].forEach(t=>{ if(fs[t+r]) ids.push(t+r); }));
     try{ await traeUuids(ids,id=>fs[id]); }catch(e){}
   };
+  return pre;
+}
+/* (6-dic-2026, Héctor Daniel Nava: «Que las tandas no esperen»; Comprobar real de esa noche: las tandas salían a los 0.6–0.74 s
+   de abrir, detrás de la tabla de perfiles, veo_cartera, los ocultos y las firmas, uno tras otro). La primera carga empieza en
+   cuanto hay sesión, sin esperar a saber quién entró: las firmas, la ficha general y las tandas son de la colección «cartera»,
+   y la base decide igual qué empresas da a cada quien (08 y 125). Lo ya guardado en el navegador es de esta persona (CD.dueno
+   con el id de la sesión, el mismo de su perfil). Si no tiene acceso a la cartera, la base no le da nada y esto no se usa; si
+   algo falla aquí, arrancaYa la pide otra vez como antes. Lo que se ve, lo que suma y en qué orden no cambia. */
+let ADEL0=null;
+function adelanta(){
+  const avance=(n,t)=>{ const c=document.getElementById('car-cargando'); if(c) c.textContent='Cargando cartera… '+n+' de '+t+' clientes'; };
+  const p=(async()=>{
+    const g=await SB.auth.getSession();
+    const uid=g&&g.data&&g.data.session&&g.data.session.user?g.data.session.user.id:null;
+    if(!uid) return {nada:true};
+    await CD.dueno(uid);
+    return {r:await cargaCartera(avance,conUuids(PRE0))};
+  })();
+  p.catch(()=>{});
+  return p;
+}
+async function arrancaYa(recarga){
+  const v=document.getElementById('vista');
+  const avance=(n,t)=>{ const c=document.getElementById('car-cargando'); if(!recarga&&c) c.textContent='Cargando cartera… '+n+' de '+t+' clientes'; };
+  const pre=conUuids((!recarga&&PRE0)?PRE0:CD.pideTodo(SB)); PRE0=null;
+  const adel=recarga?null:ADEL0; ADEL0=null;
   // entre paso y paso se le deja respirar al navegador (todo ya llegó: sin esto, todo el armado era un solo bloque largo)
   const respira=()=>new Promise(res=>setTimeout(res,0));
   /* Revisión nocturna 5-dic-2026: desde 677 la base vuelve a armar al momento el cliente que cambió y pone la hora nueva en
@@ -1446,7 +1471,9 @@ async function arrancaYa(recarga){
       return;
     }
   }
-  const r=await cargaCartera(avance,pre);
+  let r;
+  if(adel){ try{ const a=await adel; r=a&&!a.nada?a.r:await cargaCartera(avance,pre); }catch(e){ r=await cargaCartera(avance,pre); } }
+  else r=await cargaCartera(avance,pre);
   if(!r){ v.innerHTML='<div class="empty">Todavía no hay datos de la cartera. Llegan con la próxima actualización del portal.</div>'; carListo(false); return; }
   if(recarga&&CARGADA===r.meta.id) return;
   // los renglones se arman por partes, sin tocar lo que ya está en pantalla; luego todo se cambia de una vez (13-nov-2026)
@@ -1482,15 +1509,22 @@ function avisaArriba(txt){
 (async()=>{
   const v=document.getElementById('vista');
   try{
+    // (6-dic-2026) lo de la cartera sale ya, sin esperar el perfil (adelanta(), arriba); la página sigue igual que antes
+    let veo0=null;
+    if(window.PORTAL&&window.PORTAL.sb){
+      SB=window.PORTAL.sb; PRE0=CD.pideTodo(SB);
+      try{ veo0=Promise.resolve(SB.rpc('veo_cartera')).catch(e=>({error:e})); }catch(e){ veo0=null; }
+      ADEL0=adelanta();
+    }
     await window.claude.use('db');
     SB=window.PORTAL.sb; YO=window.PORTAL.perfil;
     /* Revisión nocturna 4-dic-2026: las marcas, las aplicaciones, lo de Centauro, las canceladas (CD.pideTodo) y los clientes
        ocultos salen al mismo tiempo que veo_cartera (antes, hasta que contestaba y, las primeras cuatro, también hasta que
        llegaban los ocultos: ~0.1 s más). Son las mismas (solo leen; la base decide quién ve qué igual) y se aplican en el
        mismo orden; si no tiene acceso a la cartera, no se usan. */
-    PRE0=CD.pideTodo(SB);
+    if(!PRE0) PRE0=CD.pideTodo(SB);
     if(window.PROFASE_OCULTOS) window.PROFASE_OCULTOS.carga();
-    const q=await SB.rpc('veo_cartera'); ALCANCE=q.error?null:q.data;
+    const q=await (veo0||SB.rpc('veo_cartera')); ALCANCE=q.error?null:q.data;
     if(!ALCANCE){ v.innerHTML='<div class="empty">Tu usuario no tiene acceso a la cartera. Qué hacer: si la necesitas para tu trabajo, pídele el acceso a tu gerente.</div>'; carListo(false); return; }
     await CD.dueno(YO.id);
     try{ const a=new URLSearchParams(location.search).get('abre'); if(a&&/^(\d{1,12}|ver:[a-z-]{1,40}|pila:can)$/.test(a)) ABRE_PEND=a; }catch(e){}
@@ -1553,7 +1587,9 @@ async function armaFilas(meta,filas,extra){
 }
 function prep(conserva,filas){
   ROWS=filas;
-  S.sel=new Set(); aplicaMarcas();
+  // (6-dic-2026) en la primera carga todavía no llegan las marcas (ESTC.ok): estatusDe daría a cada renglón lo mismo con que
+  // nace en armaFilas (normal, sin marca ni regla), así que no se recorren de balde; arrancaYa las aplica en cuanto llegan
+  S.sel=new Set(); if(ESTC.ok) aplicaMarcas(); else aplLimpia();
   document.getElementById('m-corte').textContent=fmtD(M.generado)+' · '+M.hora;
 }
 
@@ -4289,7 +4325,7 @@ const esFacApl=r=>ladoFac(r)>=0&&aplVig(r)&&r.saldo>0.005;
 const esDocApl=r=>ladoDoc(r)>=0&&aplVig(r)&&r.saldo<-0.005;
 const cpRfc=r=>String((D.cp[r.cp]||[])[0]||'').toUpperCase().trim();
 const cpKey=r=>{ const rfc=cpRfc(r); return RFC_GEN.has(rfc)||!rfc?rfc+'|'+nomLimpio((D.cp[r.cp]||[])[1]):rfc; };
-const diasEntre=(a,b)=>(!a||!b)?99999:Math.abs((xd(a)-xd(b))/864e5);
+const diasEntre=(a,b)=>(!a||!b)?99999:Math.abs((xdMs(a)-xdMs(b))/864e5);
 const relTipo=rl=>rl.dec==='quitada'?'quit':rl.dec==='aplicada'?'acep':rl.tipo;
 const relFiltro=rl=>{ const t=relTipo(rl); return t==='suma'?'sug':t; };
 // primero lo que se aplica, luego la sugerencia por confirmar (19-nov-2026) y luego las demás
@@ -4376,7 +4412,7 @@ function aplDecIdx(){
 function aplPrepG(g){
   if(g._P!==undefined) return g._P;
   const D_=[];
-  try{ g.d.forEach((d,i)=>{ const v=-d.saldo, t=d.fecha?xd(d.fecha).getTime():null;
+  try{ g.d.forEach((d,i)=>{ const v=-d.saldo, t=d.fecha?xdMs(d.fecha):null;
     if(!Number.isFinite(v)||(t!=null&&!Number.isFinite(t))) throw 0; D_.push({d,i,v,t}); }); }catch(e){ return g._P=null; }
   const porV=D_.slice().sort((a,b)=>a.v-b.v||a.i-b.i);
   const conT=D_.filter(x=>x.t!=null).sort((a,b)=>a.t-b.t||a.i-b.i), sinT=D_.filter(x=>x.t==null);
@@ -4386,7 +4422,7 @@ function aplPrepG(g){
 let APL_SOLO_LENTA=false;   // let: la prueba de pantallas lo prende para comparar con la forma de antes
 function aplRapidaF(f){
   if(APL_SOLO_LENTA||!Number.isFinite(f.saldo)) return false;
-  try{ return !f.fecha||Number.isFinite(xd(f.fecha).getTime()); }catch(e){ return false; }
+  try{ return !f.fecha||Number.isFinite(xdMs(f.fecha)); }catch(e){ return false; }
 }
 function aplLentaF(f,g,yaConf,nueva){
   const c=g.d.filter(d=>!yaConf(f,d)).map(d=>({d,dif:Math.abs(-d.saldo-f.saldo),dias:diasEntre(f.fecha,d.fecha)}));
@@ -4470,7 +4506,7 @@ function* aplEmpPasos(ci, fondo){
     for(const f of g.f){
       yield;
       if(!P||!aplRapidaF(f)){ aplLentaF(f,g,yaConf,nueva); continue; }
-      const ya=conf.get(f), libreDe=x=>!(ya&&ya.has(x.d)), s=f.saldo, tf=f.fecha?xd(f.fecha).getTime():null;
+      const ya=conf.get(f), libreDe=x=>!(ya&&ya.has(x.d)), s=f.saldo, tf=f.fecha?xdMs(f.fecha):null;
       const dias=x=>(tf==null||x.t==null)?99999:Math.abs((tf-x.t)/864e5), dif=x=>Math.abs(x.v-s);
       const pv=P.porV, n=pv.length;
       // lo exacto (dif ≤ 0.01): un tramo seguido alrededor del saldo, en el orden de monto
@@ -6383,7 +6419,13 @@ const RCX_HOJAS=[
    ancho:[16,16,60,20,26,20,13,15.4,15,15]}
 ];
 const RCX_MON='_-[$$-80A]* #,##0.00_-;\\-[$$-80A]* #,##0.00_-;_-[$$-80A]* "-"??_-;_-@_-';
-const xd=s=>{const [y,m,d]=s.split('-').map(Number); return new Date(Date.UTC(y,m-1,d));};
+/* (6-dic-2026, Héctor Daniel Nava: «Lo que hace la pantalla después de la última tanda»; Comprobar real de esa noche: xd era lo
+   más pesado de la pantalla al abrir después de la basura, ~0.22–0.30 s, porque partía cada fecha en cada renglón, una y otra
+   vez) cada fecha «aaaa-mm-dd» se lee una sola vez y se recuerda su número (xdMs); xd da lo mismo de siempre, un Date nuevo
+   cada vez (quien lo use puede cambiarlo sin tocar a nadie). Con algo que no es texto truena igual que antes. */
+const XD=new Map();
+const xdMs=s=>{ let t=XD.get(s); if(t===undefined){ const [y,m,d]=s.split('-').map(Number); t=Date.UTC(y,m-1,d); if(XD.size>=20000) XD.clear(); XD.set(s,t); } return t; };
+const xd=s=>new Date(xdMs(s));
 const sinGuion=v=>(v==null||v==='—')?'':v;
 const colL=i=>i<26?String.fromCharCode(65+i):colL(Math.floor(i/26)-1)+String.fromCharCode(65+i%26);   // A…Z, AA…
 // una fila con el contenido de cada columna, en el orden del encabezado de la hoja
