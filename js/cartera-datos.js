@@ -230,24 +230,47 @@
     var hilos = []; for (var k = 0; k < Math.min(par, tareas.length); k++) hilos.push(uno());
     await Promise.all(hilos);
   }
-  /* tandas parejas por tamaño: hasta 12 documentos y unos 9,000 renglones por tanda, las más grandes primero */
+  /* tandas parejas por tamaño, las más grandes primero. 7-dic-2026 (Héctor Daniel Nava: «Lee el documento «CRM - Depuración de
+     CxC / CxP, lo que falta tras la noche del 7-dic…» y hazlo tal cual», pieza 1): hasta 24 documentos y unos 18,000 renglones
+     por tanda (antes 12 y 9,000). Comprobar real de esa noche: cada tanda tardaba ~250 ms fijos más lo que pesa, y la base
+     la saca en ~6 ms; con la mitad de tandas (k 29 → 16, folios 29 → 16) se paga la mitad de esas esperas. La base tarda lo
+     mismo (SOLO MIDE 20261207_mide_cartera_tandas_forma.sql: las 16 tandas de k en 176 ms, la más lenta 25 ms). */
+  var TANDA_DOCS = 24, TANDA_REN = 18000;
   function tandas(ids, nDe){
     var out = [], t = [], n = 0;
     ids.slice().sort(function(a, b){ return (nDe(b) || 0) - (nDe(a) || 0); }).forEach(function(id){
       var k = +nDe(id) || 0;
-      if (t.length && (t.length >= 12 || n + k > 9000)){ out.push(t); t = []; n = 0; }
+      if (t.length && (t.length >= TANDA_DOCS || n + k > TANDA_REN)){ out.push(t); t = []; n = 0; }
       t.push(id); n += k;
     });
     if (t.length) out.push(t);
     return out;
   }
-  var PAR = 6;
+  /* 7-dic-2026 (pieza 1): un solo cupo de llamadas a la vez para la primera carga, compartido por las tandas de k y las de
+     los folios (antes 6 de k + 6 de folios, cada grupo por su lado). Los folios salen después (esperan a cartera_apl), así
+     que en cuanto llegan pasan primero. Cada tanda suelta su lugar en cuanto llega (abrirla ya no detiene la siguiente).
+     La precarga de fondo sigue de 2 en 2 (enPar). */
+  var PAR = 16;
+  var cupo = { n: 0, fila: [[], []] };   // fila[0]: folios (primero), fila[1]: lo demás
+  function tomaCupo(pri){
+    return new Promise(function(res){ if (cupo.n < PAR){ cupo.n++; res(); } else cupo.fila[pri ? 0 : 1].push(res); });
+  }
+  function sueltaCupo(){ var r = cupo.fila[0].shift() || cupo.fila[1].shift(); if (r) r(); else cupo.n--; }
+  /* cada tanda: baja(lote) con su lugar en el cupo y luego abre(lote, lo bajado), ya sin ocupar lugar */
+  async function enCupo(tareas, pri, baja, abre){
+    await Promise.all(tareas.map(async function(t){
+      await tomaCupo(pri);
+      var r;
+      try { r = await baja(t); } finally { sueltaCupo(); }
+      await abre(t, r);
+    }));
+  }
 
   /* de la base: solo la colección «cartera» (la base decide qué empresas ve cada quien) */
   async function bajaDocs(sb, ids){
     var out = {};
-    for (var i = 0; i < ids.length; i += 12){
-      var q = await sb.from('docs').select('id,data').eq('col', 'cartera').in('id', ids.slice(i, i + 12));
+    for (var i = 0; i < ids.length; i += TANDA_DOCS){
+      var q = await sb.from('docs').select('id,data').eq('col', 'cartera').in('id', ids.slice(i, i + TANDA_DOCS));
       if (q.error) throw q.error;
       (q.data || []).forEach(function(x){ out[x.id] = x.data; });
     }
@@ -274,15 +297,18 @@
       var g = await cacheVarios(resto.map(uDe), function(u){ return firmaDe(deU(u)); });
       var faltan = [];
       resto.forEach(function(id){ var o = g[uDe(id)]; if (o) objs[id] = o; else faltan.push(id); });
-      await enPar(tandas(faltan.map(uDe), function(u){ return nDe(deU(u)); }), par || PAR, async function(lote){
-        var docs = await bajaDocs(sb, lote);
-        await Promise.all(lote.map(async function(u){
+      var abre = function(lote, docs){
+        return Promise.all(lote.map(async function(u){
           var id = deU(u), d = docs[u];
           if (!d || d.firma !== firmaDe(id)) return;
           objs[id] = await desDoc(d);
           guardaLuego(u, d.firma, objs[id]);
         }));
-      });
+      };
+      var ts = tandas(faltan.map(uDe), function(u){ return nDe(deU(u)); });
+      // la precarga de fondo pide «par» (2 a la vez); la pantalla, el cupo común con prioridad (7-dic-2026, pieza 1)
+      if (par) await enPar(ts, par, async function(lote){ await abre(lote, await bajaDocs(sb, lote)); });
+      else await enCupo(ts, true, function(lote){ return bajaDocs(sb, lote); }, abre);
     }
     ids.forEach(function(id){ if (objs[id]) PRE_U.set(id, { firma: firmaDe(id), obj: objs[id] }); });
     return objs;
@@ -352,7 +378,7 @@
 
   window.PROFASE_CARTERA = {
     deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
-    guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, tandas: tandas, PAR: PAR,
+    guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, enCupo: enCupo, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
     viva: viva, rfcsQueUsan: rfcsQueUsan, pideTodo: pideTodo, toca: toca, precarga: precarga
   };
