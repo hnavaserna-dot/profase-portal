@@ -4865,6 +4865,7 @@ function cqIndice(){
   const rfc={}, correo={};
   cqCuentas().forEach(function(a){
     (a.rfcs||[]).forEach(function(r){ const k=cqRfc(r.rfc); if(k && (!rfc[k]||rfc[k].propia)) rfc[k]=a; });
+    (a.rfcs_facturita||[]).forEach(function(r){ const k=cqRfc(r.rfc); if(k && !rfc[k]) rfc[k]=a; });   // 7-dic-2026
     const pon=function(x){ const k=cqNorm(x); if(k.indexOf('@')>0 && (!correo[k]||correo[k].propia)) correo[k]=a; };
     (a.usuarios||[]).forEach(function(u){ pon(u.usuario); pon(u.correo); });
     cqGoldDe(a.id).forEach(function(g){
@@ -4939,12 +4940,40 @@ function cqFilas(){
     if(s.estado!=='nueva') return;
     filas.push({k:'s:'+s.id, tipo:'solicitud', s:s, est:'solicitud', p:['prospecto'], cots:[], ab:[], nombre:s.empresa||s.nombre||'', grupo:'', cartera:'prospecto'});
   });
-  return filas;
+  return cqUnaPorCuenta(filas);
+}
+/* Una fila por cuenta de Quo, aunque tenga varios RFC (7-dic-2026, petición 20261207-1041, punto 4; H\u00e9ctor Daniel Nava: «Sí,
+   todo así»). Las membresías ligadas a la misma cuenta (que no sea de la casa: esa atiende a muchos clientes) se juntan en una:
+   manda la más vigente (su ficha y su estado), las pilas son las de todas y en la ficha salen todas; el buscador las encuentra
+   por cualquiera de sus nombres o RFC. */
+const CQ_VIGOR={activo:0, porvencer:1, gratis:2, sinfecha:3, pausa:4, vencido:5, baja:6};
+function cqUnaPorCuenta(filas){
+  const por={}, fuera={};
+  filas.forEach(function(r){
+    if(r.tipo!=='membresia' || !r.a || cqEsCasa(r.a)) return;
+    (por[r.a.id]=por[r.a.id]||[]).push(r);
+  });
+  Object.keys(por).forEach(function(id){
+    const L=por[id]; if(L.length<2) return;
+    L.sort(function(x,y){ const a=CQ_VIGOR[x.est], b=CQ_VIGOR[y.est];
+      return (a==null?9:a)-(b==null?9:b) || String(y.c.vigenciaHasta||'').localeCompare(String(x.c.vigenciaHasta||'')); });
+    const m=L[0];
+    m.otras=L.slice(1);
+    m.otras.forEach(function(o){
+      fuera[o.k]=1;
+      o.p.forEach(function(k){ if(m.p.indexOf(k)<0 && !(k==='activo' && m.est!=='activo')) m.p.push(k); });
+      m.ps=m.ps.concat(o.ps); m.cots=m.cots.concat(o.cots); m.ab=m.ab.concat(o.ab);
+    });
+    // «Al corriente» solo si ninguna de sus membresías trae algo que hacer
+    if(m.p.some(function(k){ return ['vencido','porvencer','sinpago','dejaron'].indexOf(k)>=0; })){ const i=m.p.indexOf('activo'); if(i>=0) m.p.splice(i,1); }
+  });
+  return filas.filter(function(r){ return !fuera[r.k]; });
 }
 function cqTexto(r){
   const t=[r.nombre, r.grupo];
   if(r.c) t.push(r.c.rfc, r.c.correoPlataforma, r.c.correoContacto, r.c.contacto, servicioTexto(r.c));
-  if(r.a){ t.push(r.a.nombre); (r.a.rfcs||[]).forEach(function(x){ t.push(x.rfc, x.nombre); }); (r.a.usuarios||[]).forEach(function(u){ t.push(u.usuario, u.nombre, u.correo); }); }
+  (r.otras||[]).forEach(function(o){ t.push(o.nombre, o.c.rfc, o.c.correoPlataforma, o.c.correoContacto, o.c.contacto); });
+  if(r.a){ t.push(r.a.nombre); (r.a.rfcs||[]).concat(r.a.rfcs_facturita||[]).forEach(function(x){ t.push(x.rfc, x.nombre); }); (r.a.usuarios||[]).forEach(function(u){ t.push(u.usuario, u.nombre, u.correo); }); }
   if(r.x) t.push(r.x.folio, r.x.rfc, r.x.correo);
   if(r.s) t.push(r.s.nombre, r.s.correo, r.s.empresa, r.s.rfcs);
   return cqNorm(t.join(' '));
@@ -5191,6 +5220,7 @@ function cqPintaTabla(){
       ?'Nada con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todavía no hay clientes.')+'</td></tr>'; return; }
   tb.innerHTML=pag.map(function(r){
     const sub=r.tipo==='membresia' ? chipTipo(r.c)+(r.grupo?' <span class="cq-mu">'+esc(r.grupo)+'</span>':'')
+        +(r.otras&&r.otras.length?' <span class="cq-mu">· '+(r.otras.length+1)+' membresías en esta cuenta</span>':'')
       : r.tipo==='cuenta' ? '<span class="cq-mu">'+(r.linea?cqDeDonde(r.a):'Cuenta en Quo'+(r.a.area?' · '+esc(r.a.area):''))+'</span>'
       : r.tipo==='cotizacion' ? '<span class="cq-mu">Prospecto · cotización '+esc(r.x.folio||'')+'</span>'
       : '<span class="cq-mu">Prospecto · solicitud de la página</span>';
@@ -5264,6 +5294,11 @@ function cqResumen(r){
   return '<div class="cq-rs">'+cqEstado(r)+(r.a?' '+cqSistemas(r.a):'')+'</div><div class="r2">'+partes.join('')+'</div>';
 }
 function cqTabPagos(r){
+  if(r.otras && r.otras.length && !r.__una){
+    return [r].concat(r.otras).map(function(x){
+      return '<h4 class="cq-h">'+esc(x.c.nombre||'Membresía')+(x.c.rfc?' · '+esc(x.c.rfc):'')+'</h4>'+cqTabPagos(Object.assign({}, x, {otras:null, __una:true, ps:pagosDe(x.c.id)}));
+    }).join('');
+  }
   if(!r.c) return '<p class="cq-mu">'+(r.linea?'Paga en línea con su tarjeta, así que no lleva membresía aquí: lo suyo está en la pestaña «Compra en línea».':r.tipo==='cuenta'?'Todavía no tiene membresía aquí. «Dar de alta su membresía» la crea con lo de su cuenta.':'Es un prospecto: todavía no tiene membresía.')+'</p>';
   let h=barraVigencia(r.c);
   const grupo=cuentasDelGrupo(r.c).filter(function(x){ return x.id!==r.c.id; });
@@ -5353,6 +5388,27 @@ function cqTabLinea(r){
 }
 /** «1 empresa» o «3 empresas» (de Quo Nominita solo se ven cuántas, nunca sueldos ni datos de nadie). */
 function cqUno(n,uno,varios){ n=Number(n)||0; return n.toLocaleString('es-MX')+' '+(n===1?uno:varios); }
+/* Una sola pestaña «RFC» con Contabilita y Facturita juntas (7-dic-2026, petición 20261207-1041, punto 6; H\u00e9ctor Daniel Nava:
+   «Sí, todo así»). Los de Contabilita vienen de a.rfcs y los de Facturita de a.rfcs_facturita (los dos llegan con la lista
+   de cuentas de «quo-clientes»); un RFC que está en los dos sale una vez con los dos sistemas. */
+function cqRfcsJuntos(a){
+  const m={}, orden=[];
+  (a&&a.rfcs||[]).forEach(function(x){ const k=cqRfc(x.rfc); if(!k) return; if(!m[k]){ m[k]={rfc:x.rfc, nombre:x.nombre||'', sis:[]}; orden.push(k); } m[k].sis.push('Contabilita'); });
+  (a&&a.rfcs_facturita||[]).forEach(function(x){ const k=cqRfc(x.rfc); if(!k) return; if(!m[k]){ m[k]={rfc:x.rfc, nombre:x.nombre||'', sis:[]}; orden.push(k); }
+    if(!m[k].nombre) m[k].nombre=x.nombre||''; m[k].sis.push(x.real?'Facturita':'Facturita (en pruebas)'); });
+  return orden.map(function(k){ return m[k]; }).sort(function(x,y){ return String(x.nombre).localeCompare(String(y.nombre),'es') || String(x.rfc).localeCompare(String(y.rfc)); });
+}
+function cqTabRfc(r){
+  if(!r.a) return '<p class="cq-mu">'+(CQ.d?'Sin cuenta de Quo ligada.':(CQ.err?esc(CQ.err):'Trayendo lo de Quo…'))+'</p>';
+  const a=r.a, L=cqRfcsJuntos(a);
+  const nc=(a.rfcs||[]).length, nf=Array.isArray(a.rfcs_facturita)?a.rfcs_facturita.length:Number(a.rfc_facturita)||0;
+  let h='<div class="r2"><span>Contabilita <b>'+nc+'</b></span>'+(a.facturita?'<span>Facturita <b>'+nf+'</b></span>':'')+'</div>';
+  if(a.facturita && !Array.isArray(a.rfcs_facturita) && nf) h+='<p class="cq-mu">Los RFC de Facturita llegan con la siguiente actualización de Quo.</p>';
+  h+=L.length?'<div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>RFC</th><th>Razón social</th><th>Sistema</th></tr></thead><tbody>'
+    +L.map(function(x){ return '<tr><td>'+esc(x.rfc)+'</td><td>'+esc(x.nombre)+'</td><td>'+esc(x.sis.join(' y '))+'</td></tr>'; }).join('')+'</tbody></table></div>'
+    :'<p class="cq-mu">Sin RFC activos.</p>';
+  return h;
+}
 function cqTabCuenta(r){
   if(!r.a) return '<p class="cq-mu">'+(CQ.d?'Sin cuenta de Quo ligada.':(CQ.err?esc(CQ.err):'Trayendo lo de Quo…'))+'</p>';
   const a=r.a, t=a.timbres;
@@ -5363,10 +5419,7 @@ function cqTabCuenta(r){
     +(a.nominita?'<span>En Nominita <b>'+cqUno(a.empresas_nominita,'empresa','empresas')+' · '+cqUno(a.trabajadores_nominita,'trabajador','trabajadores')+'</b></span>':'')
     +(a.despacho&&a.despacho.estado?'<span>Despacho <b>'+esc(a.despacho.estado==='activo'?'con acceso':a.despacho.estado)+'</b></span>':'')
     +(a.activa?'':'<span>Suspendida <b>'+esc(cqCuando(a.suspendida_en))+'</b></span>')+'</div>';
-  const rf=a.rfcs||[];
-  h+='<h4 class="cq-h">Sus RFC en Contabilita · '+rf.length+'</h4>';
-  h+=rf.length?'<div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>RFC</th><th>Razón social</th></tr></thead><tbody>'
-    +rf.map(function(x){ return '<tr><td>'+esc(x.rfc)+'</td><td>'+esc(x.nombre||'')+'</td></tr>'; }).join('')+'</tbody></table></div>':'<p class="cq-mu">Sin RFC activos.</p>';
+  h+='<p class="cq-mu">Sus RFC de Contabilita y de Facturita están en la pestaña «RFC».</p>';
   if(!a.activa && a.motivo) h+='<p class="cq-aviso">Se suspendió por: '+esc(a.motivo)+'</p>';
   if(cqAdmin()==='hace') h+='<div class="cq-acc"><button type="button" class="btn sm" data-cqa="cuenta">Cambiar nombre o sistemas</button><span class="cq-mu">Prenderle o apagarle Quo Contabilita, Quo Facturita o Quo Nominita; apagar uno pide el motivo.</span></div>';
   if(cqEsCasa(a)) h+='<p class="cq-mu">Es una cuenta de la casa: nunca se suspende y su gente entra con su usuario del CRM.</p>';
@@ -5449,6 +5502,7 @@ function cqFicha(k){
     ? [{id:'sol', t:'La solicitud', html:cqTabSolicitud(r)}]
     : [{id:'pagos', t:'Membresía', html:cqTabPagos(r)}].concat(r.a && clSus(r.a).length ? [{id:'linea', t:'Compra en línea', html:cqTabLinea(r)}] : [], [
        {id:'usuarios', t:'Usuarios', html:cqTabUsuarios(r)},
+       {id:'rfc', t:'RFC', html:cqTabRfc(r)},
        {id:'cuenta', t:'Cuenta', html:cqTabCuenta(r)},
        {id:'cots', t:'Cotizaciones', html:COT?cqTabCots(r):''},
        {id:'gold', t:'Lo de Gold', html:cqTabGold(r)},
