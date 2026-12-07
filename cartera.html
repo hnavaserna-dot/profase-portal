@@ -4355,7 +4355,12 @@ const relTipo=rl=>rl.dec==='quitada'?'quit':rl.dec==='aplicada'?'acep':rl.tipo;
 const relFiltro=rl=>{ const t=relTipo(rl); return t==='suma'?'sug':t; };
 // primero lo que se aplica, luego la sugerencia por confirmar (19-nov-2026) y luego las demás
 const relRango=rl=>rl.on?2:rl.pc?1:0;
-const relsOrden=a=>a.slice().sort((x,y)=>(relRango(y)-relRango(x))||APL_ORD[relTipo(x)]-APL_ORD[relTipo(y)]||x.dif-y.dif||x.dias-y.dias);
+/* 7-dic-2026 (la limpieza de memoria trababa la laptop lenta con todo abierto): la mayoría de las facturas, anticipos y notas no
+   tiene ninguna relación; sus listas vacías (rels, todas, usadas, orden y apl) ya armadas son una sola, la misma para todas, en
+   lugar de cuatro o cinco por documento (cientos de miles de listas menos que el navegador tiene que repasar al limpiar). Nadie
+   las cambia después de armarlas (aplEmpPasos solo agrega antes de separar); congelada, por si algún día alguien lo intentara. */
+const APL_VACIA=Object.freeze([]);
+const relsOrden=a=>a.length?a.slice().sort((x,y)=>(relRango(y)-relRango(x))||APL_ORD[relTipo(x)]-APL_ORD[relTipo(y)]||x.dif-y.dif||x.dias-y.dias):APL_VACIA;
 const folioDe=r=>[r.serie,r.folio].filter(Boolean).join(' ')||(r.quo?'QUO '+r.quo:'s/folio');
 const docNom=r=>r.mod===2||r.mod===3?'anticipo':r.mod===4||r.mod===5?'nota de crédito':'factura';
 const elDoc=r=>(docNom(r)==='anticipo'?'el ':'la ')+docNom(r);   // «el anticipo», «la nota de crédito»
@@ -4733,14 +4738,15 @@ function* aplEmpPasos(ci, fondo){
     const F2=qF(rl.fac), cub=F2.apl.filter(o=>o!==rl).concat(F2.pc&&F2.pc!==rl?[F2.pc]:[]); if(cub.length) rl.cubiertaPor=cub; });
   yield;
   const fuera=rl=>rl.usadaEn||rl.cubiertaPor||rl.confSin;
-  const separa=X=>{ X.todas=X.rels; X.usadas=relsOrden(X.rels.filter(fuera)); X.rels=X.rels.filter(rl=>!fuera(rl)); };
+  const separa=X=>{ if(!X.rels.length){ X.todas=X.usadas=X.rels=APL_VACIA; return; }
+    X.todas=X.rels; X.usadas=relsOrden(X.rels.filter(fuera)); X.rels=X.rels.filter(rl=>!fuera(rl)); if(!X.rels.length) X.rels=APL_VACIA; };
   let nP=0;
   for(const X of R.fac.values()){ separa(X); if(!(++nP&255)) yield; }
   for(const X of R.doc.values()){ separa(X); if(!(++nP&255)) yield; }
   // pcEst: cómo quedaría la factura si se confirma su sugerencia («se netearía» o «se reduciría»)
   for(const F2 of R.fac.values()){ F2.queda=Math.max(0,F2.queda); F2.est=F2.aplicado>0.005?(F2.queda<=0.01?'cancela':'reduce'):null;
     F2.pcEst=F2.pc?(F2.queda-F2.pcM<=0.01?'cancela':'reduce'):null;
-    F2.orden=relsOrden(F2.rels); F2.prim=F2.apl[0]||F2.pc||F2.orden[0]||null; if(!(++nP&255)) yield; }
+    F2.orden=relsOrden(F2.rels); if(!F2.apl.length) F2.apl=APL_VACIA; F2.prim=F2.apl[0]||F2.pc||F2.orden[0]||null; if(!(++nP&255)) yield; }
   for(const X of R.doc.values()){ X.orden=relsOrden(X.rels);
     X.prim=X.orden.find(x=>x.on&&x.parte.has(X.r))||X.orden.find(x=>x.pc&&x.pcParte.has(X.r))||X.orden[0]||null; if(!(++nP&255)) yield; }
   if(fondo){ const ya=APL.cache.get(ci); if(ya) return ya; if(APL_EP!==ep0||APL.cache!==cache0) return R; }
