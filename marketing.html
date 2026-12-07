@@ -452,7 +452,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   'use strict';
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
   var EST = null, CONSULTA = false, TAB = 'met', MET = null, INTER = null, QUO = null, QUO_ERR = '', QUO_HORA = 0;
-  var CTA = '', MPER = 28, MRED = '', MCHIP = 'vistas', RPER = 'd28', RQ = '', RSIS = '', RCANAL = '', RPILA = '', IPER = 30, IQ = '', IPAG = '', IRED = '', ITIPO = '', IPILA = 'auto';
+  var CTA = '', MPER = 28, MRED = '', MCHIP = 'vistas', RPER = 'lanz', RQ = '', RSIS = '', RCANAL = '', RPILA = '', IPER = 30, IQ = '', IPAG = '', IRED = '', ITIPO = '', IPILA = 'auto';
   var BARS = {}, PAGS = {}, ILISTA = [], COLA = [], ABIERTO = null, RLISTA = [];
   var COS = null, CPER = 6, CSIS = '', CPILA = '', CMESES = [];
   var QUE = { anuncios: 'Anuncios que Metricool no ve', herramienta: 'Herramienta', contenido: 'Contenido (video, diseño, fotos)', otro: 'Otro' };
@@ -471,7 +471,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   var TITULOS = { met: 'Métricas de redes y anuncios', res: 'Resultados', msj: 'Mensajes e interacciones', cos: 'Costos vs compras' };
   var EXPL = {
     met: 'Seguidores, alcance, vistas e interacciones de Facebook e Instagram de PROFASE y de Sistemas Quo, juntos o por separado (FILTROS › Cuenta); de Sistemas Quo también las visitas a www.quosistemas.com y, cuando se conecten, Google Ads y Meta Ads. Se pone al día solo.',
-    res: 'Lo que se consiguió con las campañas: registros a la prueba gratis, cuentas que ya entraron, quién ya paga y lo cobrado en línea, contra lo que midieron las redes en el mismo periodo.',
+    res: 'Lo que se consiguió con las campañas desde el lanzamiento (o el periodo que escojas): solo las cuentas nuevas que se registraron solas a la prueba gratis, las que ya entraron, quién ya paga y lo cobrado en línea, contra lo que midieron las redes en el mismo periodo. Lo de antes (Gold, la Facturita de antes) va aparte.',
     msj: 'Los mensajes y comentarios de Facebook e Instagram de Sistemas Quo y Profase Fiscal, y el correo de contacto de Sistemas Quo (contacto@quosistemas.com). Los de las dos páginas traen la respuesta de Claude; con «Claude lleva la plática» salen solas.',
     cos: 'Lo que se invierte en publicidad de los sistemas Quo (los anuncios que trae Metricool y lo que capturas aquí) contra lo que de verdad se consiguió: registros, cuentas que ya pagan y lo cobrado en línea, mes por mes. Se refleja solo en Costos de sistemas.'
   };
@@ -691,7 +691,10 @@ button,select,input,textarea{font:inherit;color:inherit}
     function total(m, d1, d2) { var t = null; rs.forEach(function (red) { var s = suma(serie(red, m, d1, d2)); if (s != null) t = (t || 0) + s; }); return t; }
     var p2 = [['alcance', 'Personas alcanzadas', 'azul'], ['vistas', 'Vistas', 'violeta'], ['interacciones', 'Interacciones', 'naranja'], ['publicaciones', 'Publicaciones', 'gris']].map(function (x) {
       var a = total(x[0], r.desde, r.hasta), b = total(x[0], r.antD, r.antH);
-      return { k: x[0], t: x[1], n: a || 0, txt: a == null ? '—' : n0(a), d: cambio(a, b) || (a == null ? 'Sin datos' : 'En el periodo'), tono: x[2], on: MCHIP === x[0] };
+      var d = cambio(a, b) || (a == null ? 'Sin datos' : 'En el periodo');
+      // Meta ya no da el alcance de la página de Facebook de Sistemas Quo (Metricool lo deja vacío): que no parezca de las dos redes
+      if (x[0] === 'alcance' && rs.indexOf('facebook') >= 0 && suma(serie('facebook', 'alcance', r.desde, r.hasta)) == null) d = rs.length > 1 ? 'Solo Instagram: Facebook ya no lo da' : 'Facebook ya no lo da; mira las vistas';
+      return { k: x[0], t: x[1], n: a || 0, txt: a == null ? '—' : n0(a), d: d, tono: x[2], on: MCHIP === x[0] };
     });
     if (window.PROFASE_PILAS && (!MRED || MRED === 'facebook' || MRED === 'instagram')) {
       $('m-pilas2').hidden = false;
@@ -829,7 +832,20 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (TAB === 'cos') pintaCos();
   }
   function susDe(a) { return (a && a.suscripciones) || []; }
-  function deRegistro(a) { return !a.propia && susDe(a).length > 0; }
+  // Solo cuentan las que se registraron solas en www.quosistemas.com: lo que trae lo que hacemos en redes (Héctor Daniel Nava,
+  // 7-dic-2026, 10:15: «medir cómo vamos con lo que estamos haciendo, no lo anterior»). La misma regla del aviso de los lunes y de
+  // los candados de Quo (qs_csd_aparte): una suscripción «registro» que no se agregó después, del mismo día que la cuenta; nunca
+  // la casa ni las que vinieron de Gold, de la Facturita de antes o se dieron de alta a mano (esas van «aparte», en la lectura).
+  // Si Quo manda «sola» de cada cuenta, manda eso.
+  var ORIG_ANTES = { gold: 1, traida: 1, mano: 1 };
+  function deAntes(a) { return !!a && !a.propia && susDe(a).some(function (s) { return ORIG_ANTES[s.origen]; }); }
+  function deRegistro(a) {
+    if (!a || a.propia) return false;
+    if (typeof a.sola === 'boolean') return a.sola;
+    if (deAntes(a)) return false;
+    var dc = a.creada ? diaDe(a.creada) : '';
+    return susDe(a).some(function (s) { return s.origen === 'registro' && s.agregado !== true && (!dc || !s.creada || diaDe(s.creada) === dc); });
+  }
   function pruebaStripe(a) { return susDe(a).some(function (s) { return s.modo === 'prueba'; }) || ((a && a.pagos_linea) || []).some(function (p) { return p.prueba; }); }
   // de dónde llegó: «utm» de cada cuenta, que manda Quo por el canal (qs_registros.llegada de 51_qs_suscripciones.sql, desde el 24-nov-2026)
   function origenDe(a) {
@@ -868,13 +884,15 @@ button,select,input,textarea{font:inherit;color:inherit}
     return { real: t, prueba: tp };
   }
   // El periodo de Resultados (Héctor Daniel Nava, 2-dic-2026, 09:39: «filtrar o ver por mes y año y la de todos»): los últimos
-  // días de siempre, un mes, un año o todo, en el mismo «Periodo» de la barra. RPER: «d28», «m2026-11», «a2026» o «todo».
+  // días de siempre, un mes, un año o todo, en el mismo «Periodo» de la barra. RPER: «lanz» (desde el lanzamiento, de entrada; 7-dic-2026), «d28», «m2026-11», «a2026» o «todo».
   var MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-  var RINICIO = '2026-11';   // el primer mes con registros a la prueba gratis (el registro se abrió el 22-nov-2026)
+  var RINICIO = '2026-11';
+  var LANZ = '2026-12-01';   // la venta abrió y empezó la campaña de Sistemas Quo (lo nuevo): de entrada, Resultados mide desde aquí   // el primer mes con registros a la prueba gratis (el registro se abrió el 22-nov-2026)
   function finDeMes(k) { var p = k.split('-'), d = new Date(Date.UTC(+p[0], +p[1], 0)); return d.toISOString().slice(0, 10); }
   function mesLargo(k) { var p = k.split('-'); return MESES_L[+p[1] - 1] + ' ' + p[0]; }
   function perRes() {
-    var v = String(RPER || 'd28'), h = hoy(), m;
+    var v = String(RPER || 'lanz'), h = hoy(), m;
+    if (v === 'lanz') return { desde: LANZ, hasta: h, txt: 'Desde el lanzamiento (' + fechaC(LANZ) + ')', frase: 'Desde el lanzamiento' };
     if ((m = /^m(\d{4})-(\d{2})$/.exec(v))) {
       var k = m[1] + '-' + m[2], t = mesLargo(k);
       return { desde: k + '-01', hasta: finDeMes(k), txt: t.charAt(0).toUpperCase() + t.slice(1), frase: 'En ' + MESES_L[+m[2] - 1] + ' de ' + m[1] };
@@ -891,13 +909,14 @@ button,select,input,textarea{font:inherit;color:inherit}
     ((QUO && QUO.cuentas) || []).forEach(function (a) { if (deRegistro(a)) { var f = diaDe(a.creada || (susDe(a)[0] || {}).creada || ''); if (/^\d{4}-\d{2}/.test(f) && f.slice(0, 7) < ini) ini = f.slice(0, 7); } });
     var fin = hoy().slice(0, 7), ms = [], as = {};
     for (var k = ini, i = 0; k <= fin && i < 240; i++) { ms.push(k); as[k.slice(0, 4)] = 1; var y = +k.slice(0, 4), mm = +k.slice(5, 7) + 1; if (mm > 12) { mm = 1; y++; } k = y + '-' + (mm < 10 ? '0' : '') + mm; }
+    var o0 = '<optgroup label="Lo nuevo"><option value="lanz">Desde el lanzamiento (' + esc(fechaC(LANZ)) + ')</option></optgroup>';
     var o = [['d7', 'Últimos 7 días'], ['d28', 'Últimos 28 días'], ['d90', 'Últimos 90 días'], ['d365', 'Últimos 12 meses']];
-    var h = '<optgroup label="Los últimos días">' + o.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</optgroup>'
+    var h = o0 + '<optgroup label="Los últimos días">' + o.map(function (x) { return '<option value="' + x[0] + '">' + x[1] + '</option>'; }).join('') + '</optgroup>'
       + '<optgroup label="Por mes">' + ms.slice().reverse().map(function (k) { var t = mesLargo(k); return '<option value="m' + k + '">' + esc(t.charAt(0).toUpperCase() + t.slice(1)) + '</option>'; }).join('') + '</optgroup>'
       + '<optgroup label="Por año">' + Object.keys(as).sort().reverse().map(function (a) { return '<option value="a' + a + '">Todo ' + a + '</option>'; }).join('') + '</optgroup>'
       + '<optgroup label="Todos"><option value="todo">Todo, desde el inicio</option></optgroup>';
     if (sel.getAttribute('data-h') !== h) { sel.innerHTML = h; sel.setAttribute('data-h', h); }
-    if (!sel.querySelector('option[value="' + RPER + '"]')) RPER = 'd28';
+    if (!sel.querySelector('option[value="' + RPER + '"]')) RPER = 'lanz';
     sel.value = RPER;
   }
   function registros() {
@@ -923,16 +942,20 @@ button,select,input,textarea{font:inherit;color:inherit}
     var base = enPer.filter(function (x) { return (!RSIS || x.sis.indexOf(RSIS) >= 0) && (!RCANAL || (x.canal || 'Sin dato') === RCANAL); });
     // el embudo: las redes (Metricool) → la página → los registros → entraron → pagan → lo cobrado
     function tot(red, m) { return suma(serie(red, m, r.desde || '2000-01-01', r.hasta, 'quo')); }
-    var alc = (tot('facebook', 'alcance') || 0) + (tot('instagram', 'alcance') || 0), inter = (tot('facebook', 'interacciones') || 0) + (tot('instagram', 'interacciones') || 0);
+    // Arriba, lo que vio la gente: Meta ya no da el alcance de la página de Facebook (Metricool lo deja vacío), así que se usan
+    // las vistas de Facebook e Instagram (con lo promocionado) y los clics de los anuncios (7-dic-2026).
+    var vistas = (tot('facebook', 'vistas') || 0) + (tot('instagram', 'vistas') || 0), inter = (tot('facebook', 'interacciones') || 0) + (tot('instagram', 'interacciones') || 0);
+    var clics = (tot('meta_ads', 'clics') || 0) + (tot('google_ads', 'clics') || 0), conAds = conectada('meta_ads') || conectada('google_ads');
     var vis = tot('web', 'visitas'), reg = base.length, ent = base.filter(function (x) { return x.entro; }).length;
     var pag = base.filter(function (x) { return x.est[0] === 'paga'; }).length, cob = 0, cobP = 0;
     todos.forEach(function (x) { if (!RSIS || x.sis.indexOf(RSIS) >= 0) { cob += x.pagoPer.real; cobP += x.pagoPer.prueba; } });
-    var gasto = (tot('google_ads', 'gasto') || 0) + (tot('meta_ads', 'gasto') || 0);
+    var gasto = (tot('google_ads', 'gasto') || 0) + (tot('meta_ads', 'gasto') || 0), gastoAds = gasto;
     var sol = ((QUO && QUO.solicitudes) || []).filter(function (s) { var f = diaDe(s.creado || s.fecha || ''); return (!r.desde || f >= r.desde) && f <= r.hasta; }).length;
     var pasos = [
-      { t: 'Personas alcanzadas', v: hayMetricool() ? n0(alc) : '—', i: 'Facebook e Instagram', sin: !hayMetricool() },
-      { t: 'Interacciones', v: hayMetricool() ? n0(inter) : '—', i: alc ? pct(inter, alc) + ' de lo alcanzado' : 'Reacciones, comentarios, compartidos y clics', sin: !hayMetricool() },
-      { t: 'Visitas a la página', v: conectada('web') ? n0(vis) : '—', i: conectada('web') ? 'www.quosistemas.com' : 'Falta «Verificar» la página en Metricool', sin: !conectada('web') },
+      { t: 'Vistas en redes', v: hayMetricool() ? n0(vistas) : '—', i: 'Facebook e Instagram, con lo promocionado', sin: !hayMetricool() },
+      { t: 'Interacciones', v: hayMetricool() ? n0(inter) : '—', i: vistas ? pct(inter, vistas) + ' de las vistas' : 'Reacciones, comentarios, compartidos y clics', sin: !hayMetricool() },
+      { t: 'Clics en anuncios', v: conAds ? n0(clics) : '—', i: conAds ? (clics && gastoAds ? dinero(gastoAds / clics) + ' por clic' : 'Meta y Google Ads') : 'Sin anuncios conectados', sin: !conAds },
+      { t: 'Visitas a la página', v: conectada('web') ? n0(vis) : '—', i: conectada('web') ? 'quosistemas.com' : 'Falta «Verificar» la página en Metricool', sin: !conectada('web') },
       { t: 'Registros a la prueba gratis', v: QUO ? n0(reg) : '…', i: conectada('web') && vis ? pct(reg, vis) + ' de las visitas' : 'Cuentas que se registraron solas', prin: true },
       { t: 'Solicitudes de la página', v: QUO ? n0(sol) : '…', i: 'Demostraciones y preguntas' },
       { t: 'Ya entraron', v: QUO ? n0(ent) : '…', i: reg ? pct(ent, reg) + ' de los registros' : 'Usaron su cuenta' },
@@ -946,10 +969,25 @@ button,select,input,textarea{font:inherit;color:inherit}
     var lec = [];
     if (!QUO && !QUO_ERR) lec.push('Trayendo lo de Quo…');
     if (QUO) {
-      lec.push(reg ? r.frase + ' se registraron ' + n0(reg) + (reg === 1 ? ' cuenta' : ' cuentas') + ' a la prueba gratis; ' + n0(ent) + ' ya entraron y ' + n0(pag) + ' ya pagan.'
-        : r.frase + ' todavía no hay registros a la prueba gratis.');
-      if (!todos.some(function (x) { return x.canal; })) lec.push('De qué red llegó cada registro: la página ya lo guarda desde el 24 de noviembre, pero Quo todavía no lo manda al CRM; en cuanto lo mande, sale aquí solo.');
+      lec.push(reg ? r.frase + (reg === 1 ? ' se registró 1 cuenta nueva' : ' se registraron ' + n0(reg) + ' cuentas nuevas') + ' a la prueba gratis; ' + n0(ent) + (ent === 1 ? ' ya entró' : ' ya entraron') + ' y ' + n0(pag) + (pag === 1 ? ' ya paga.' : ' ya pagan.')
+        : r.frase + ' todavía no hay cuentas nuevas en la prueba gratis.');
+      var antes = ((QUO && QUO.cuentas) || []).filter(deAntes).filter(function (a) { return !RSIS || susDe(a).some(function (s) { return s.sistema === RSIS; }); });
+      var nAntes = antes.filter(function (a) { var f = diaDe(a.creada || (susDe(a)[0] || {}).creada || ''); return (!r.desde || f >= r.desde) && f <= r.hasta; }).length;
+      var cobAntes = antes.reduce(function (t, a) { return t + pagadoDe(a, r.desde, r.hasta).real; }, 0);
+      if (nAntes || cobAntes) lec.push('Aparte, y sin contar aquí: ' + (nAntes ? n0(nAntes) + (nAntes === 1 ? ' cuenta de antes llegó' : ' cuentas de antes llegaron') + ' en este periodo (de Gold, de la Facturita de antes o dadas de alta a mano)' : 'las cuentas de antes (Gold, la Facturita de antes o a mano)')
+        + (cobAntes ? (nAntes ? ' y las cuentas de antes pagaron ' : ' pagaron ') + dinero(cobAntes) + ' en línea' : '') + '.');
+      if (base.length && !base.some(function (x) { return x.canal; })) lec.push('Ninguno de estos registros trae de qué red llegó (la página lo guarda desde el 24 de noviembre; si el navegador no deja, sale «Sin dato»).');
       if (pruebaStripe({ suscripciones: [].concat.apply([], todos.map(function (x) { return susDe(x.a); })) })) lec.push('Los cobros de Stripe en modo de prueba van aparte: todavía no es dinero de verdad.');
+    }
+    // qué tan al día viene Metricool: si una red trae su último día antes de ayer, se dice (lo de después todavía no entra)
+    if (hayMetricool()) {
+      var ayer = masDias(r.hasta, -1), atras = [];
+      ['facebook', 'instagram', 'web', 'meta_ads'].forEach(function (red) {
+        if (red !== 'facebook' && red !== 'instagram' && !conectada(red)) return;
+        var u = ''; ((MET && MET.dias) || []).forEach(function (x) { if (x.r === red && cuentaDe(x) === 'quo' && x.v != null && x.f <= r.hasta && x.f > u) u = x.f; });
+        if (u && u < ayer && (!r.desde || u >= r.desde)) atras.push(REDES[red] + ' hasta el ' + fechaC(u));
+      });
+      if (atras.length) lec.push('Ojo: Metricool trae ' + atras.join(', ') + '; lo de después todavía no entra.');
     }
     $('r-lectura').textContent = lec.join(' ');
     // las pilas de las cuentas
@@ -1001,7 +1039,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   $('r-lista').addEventListener('click', function (e) { var tr = e.target.closest('tr.fila'); if (tr) abreCuenta(tr.getAttribute('data-id')); });
   $('r-lista').addEventListener('keydown', function (e) { if (e.key !== 'Enter' && e.key !== ' ') return; var tr = e.target.closest('tr.fila'); if (tr) { e.preventDefault(); abreCuenta(tr.getAttribute('data-id')); } });
   $('r-q').addEventListener('input', function () { RQ = this.value; if (PAGS.res) PAGS.res.inicio(); pintaRes(); });
-  $('r-per').onchange = async function () { RPER = this.value || 'd28'; if (PAGS.res) PAGS.res.inicio(); try { await cargaMet(); } catch (e) { /* lo de Quo se ve igual */ } pintaRes(); };
+  $('r-per').onchange = async function () { RPER = this.value || 'lanz'; if (PAGS.res) PAGS.res.inicio(); try { await cargaMet(); } catch (e) { /* lo de Quo se ve igual */ } pintaRes(); };
   $('r-sis').onchange = function () { RSIS = this.value; if (PAGS.res) PAGS.res.inicio(); pintaRes(); };
   $('r-canal').onchange = function () { RCANAL = this.value; if (PAGS.res) PAGS.res.inicio(); pintaRes(); };
 
@@ -1611,7 +1649,8 @@ button,select,input,textarea{font:inherit;color:inherit}
         + '<p><b>Alcance</b> son las personas distintas que vieron algo de la página; <b>vistas</b>, las veces que se vio; <b>interacciones</b>, reacciones, comentarios, compartidos, guardados y clics. Cada pila compara con los mismos días de antes.</p>'
         + '<p><b>La página web</b> sale en cuanto Metricool la ve: falta darle «Verificar» en sus conexiones. <b>Google Ads y Meta Ads</b> salen en cuanto se conecten a Metricool; nunca se gasta nada sin tu sí.</p>'
         + '<p><b>Mejores horas:</b> cuándo están en línea tus seguidores, según Metricool; más oscuro, mejor.</p>',
-      res: '<p><b>De la red a la venta:</b> arriba lo que midieron las redes (Metricool) y abajo lo que se consiguió en los sistemas Quo en el mismo periodo: las cuentas que se registraron solas en www.quosistemas.com (la prueba gratis), las que ya entraron, las que ya pagan y lo cobrado en línea con Stripe. Lo de Quo se trae en vivo; el CRM no lo guarda.</p>'
+      res: '<p><b>De la red a la venta:</b> arriba lo que midieron las redes (Metricool): las vistas de Facebook e Instagram (con lo promocionado; Meta ya no da el alcance de la página), las interacciones, los clics de los anuncios y las visitas a www.quosistemas.com. Abajo lo que se consiguió en los sistemas Quo en el mismo periodo: las cuentas nuevas que se registraron solas (la prueba gratis), las que ya entraron, las que ya pagan y lo cobrado en línea con Stripe. Lo de Quo se trae en vivo; el CRM no lo guarda.</p>'
+        + '<p><b>Solo lo nuevo:</b> de entrada mide desde el lanzamiento (1 de diciembre de 2026). Las cuentas que vinieron de Gold, de la Facturita de antes o se dieron de alta a mano no cuentan como registros ni como ventas: la lectura de arriba dice cuántas llegaron y cuánto pagaron, aparte. Con «Periodo» ves los últimos días, un mes, un año o todo.</p>'
         + '<p><b>Cobros de prueba:</b> mientras Stripe esté en modo de prueba, lo «pagado» no es dinero de verdad; va aparte.</p>'
         + '<p><b>De dónde llegó:</b> desde el 24 de noviembre la página guarda de qué red o campaña llegó cada registro (las etiquetas utm de la liga). Quo se lo manda al CRM desde el 24 de noviembre en la noche; los registros de antes, o de un navegador que no deja guardarlo, salen «Sin dato», y los que llegaron sin etiqueta ni otra página, «Directo». Para saber qué publicación trajo a cada quien, la liga de cada publicación lleva su etiqueta.</p>'
         + '<p><b>Invertido en anuncios:</b> lo que diga Google Ads y Meta Ads cuando se conecten; con eso sale cuánto cuesta cada registro.</p>',
