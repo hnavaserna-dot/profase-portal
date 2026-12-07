@@ -100,7 +100,7 @@
     upload: async function(file, o){
       var tipo = (o && o.type) || file.type || 'application/octet-stream';
       if (file.size > 20 * 1024 * 1024) throw err('too_large');
-      if (!/^(application\/pdf|image\/(png|jpeg|gif|webp))$/.test(tipo)) throw err('unsupported_type');
+      if (!/^(application\/pdf|image\/(png|jpeg|gif|webp)|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel|text\/csv)$/.test(tipo)) throw err('unsupported_type');
       var id = hex(16);
       var r = await P.sb.storage.from(CUBETA).upload(id, file, { contentType: tipo, upsert: false });
       if (r.error) throw err(/exceed|quota|size/i.test(r.error.message || '') ? 'quota_or_state' : 'unavailable', r.error.message);
@@ -1024,6 +1024,26 @@ table.cq-t.cqg-kv{min-width:0!important;width:100%;table-layout:fixed}
 @media (max-width:600px){#cqu-barra .ppl-masw,#cqs-barra .ppl-masw{order:1}#cqu-barra .ppl-bb,#cqs-barra .ppl-bb{order:2;flex:1 1 100%}}
 /* en el celular: FILTROS y «Más ▾» juntos, y abajo Excel, su PDF y «+ Nuevo cliente» en su propio renglón */
 @media (max-width:600px){#cq-barra .ppl-masw{order:1}#cq-barra .ppl-bb{order:2;flex:1 1 100%}#cq-barra .ppl-bb .btn{white-space:nowrap}}
+/* «Cargar estado de cuenta» y la bitácora de pagos (7-dic-2026, petición 20261207-1041) */
+.ec-sube{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:12px}
+.ec-l{display:flex;flex-direction:column;gap:4px;font-size:.66rem;color:var(--muted);min-width:0;flex:1 1 200px}
+#ec-cuerpo{min-width:0;max-width:100%}
+.ec-l select,.ec-l input{font:inherit;font-size:.72rem;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.ec-s{font-size:.66rem;color:var(--tenue);line-height:1.5}
+.ec-err{font-size:.68rem;color:var(--bad);line-height:1.5;margin:8px 0}
+.ec-pilas{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.ec-pilas button{font:inherit;font-size:.66rem;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);cursor:pointer}
+.ec-pilas button[aria-selected="true"]{background:var(--azul);border-color:var(--azul);color:#fff}
+.ec-lista{display:flex;flex-direction:column;gap:8px}
+.ec-f{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ec-d{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-size:.72rem;color:var(--ink)}
+.ec-t{flex:1 1 100%;color:var(--tenue);font-size:.66rem;overflow-wrap:anywhere}
+.ec-a{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.ec-a .ec-s{flex:1 1 100%}
+.ec-b{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.ec-h{font-size:.72rem;margin:14px 0 6px;color:var(--ink)}
+.ec-bitacora{margin-top:12px}
+@media (max-width:600px){.ec-l input,.ec-l select{font-size:16px}.ec-b{margin-left:0;flex:1 1 100%}.ec-b .btn{flex:1 1 auto}}
 
 </style>
 
@@ -1152,6 +1172,9 @@ const TIPOS_COMPROBANTE = {
   pdf:'application/pdf', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg',
   gif:'image/gif', webp:'image/webp'
 };
+/* El comprobante del pago también puede ser el Excel o CSV del banco (7-dic-2026, petición 20261207-1041); la factura, no. */
+const TIPOS_HOJA = { xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls:'application/vnd.ms-excel', csv:'text/csv' };
+function esHoja(tipo, nom){ return /spreadsheetml|ms-excel|text\/csv/.test(String(tipo||'')) || /\.(xlsx|xls|csv)$/i.test(String(nom||'')); }
 const LIMITE_ARCHIVO = 20 * 1024 * 1024;
 const LIMITE_DOCS_DB = 25000;
 /* pdf.js vive como archivo del propio artefacto: nada se pide a internet. */
@@ -1326,9 +1349,10 @@ function servicioTexto(c){
   return (TARIFAS[c.linea]||TARIFAS.PRO).etiqueta+' '+c.plan+' · '+(c.periodicidad==='anual'?'Anual':'Mensual');
 }
 function tipoTexto(c){ return c.tipo==='interno'?'Interno':'Externo'; }
-function tipoDeArchivo(file){
+function tipoDeArchivo(file, esComp){
   const ext=(file.name.split('.').pop()||'').toLowerCase();
-  return TIPOS_COMPROBANTE[ext] || (Object.values(TIPOS_COMPROBANTE).includes(file.type)?file.type:null);
+  const T=esComp?Object.assign({}, TIPOS_COMPROBANTE, TIPOS_HOJA):TIPOS_COMPROBANTE;
+  return T[ext] || (Object.values(T).includes(file.type)?file.type:null);
 }
 
 /* =========================================================
@@ -1411,6 +1435,7 @@ async function iniciar(){
   if(!db){ conexion='sin-db'; render(); return; }
   try{ usuario = await claude.use('user'); }catch(e){ usuario=null; }
   try{ assets = await claude.use('assets'); }catch(e){ assets=null; }
+  ecCargaYo().then(function(){ if(VENT) return; render(); });
   if(usuario){
     try{ puedeEscribir = await usuario.can('data.write'); }catch(e){ puedeEscribir=null; }
     try{ puedeAdmin = await usuario.canEdit(); }catch(e){ puedeAdmin=null; }
@@ -1426,6 +1451,7 @@ async function iniciar(){
   db.collection('pagos').onSnapshot(s=>{
     pagos=s.docs.map(d=>Object.assign({}, d.data(), {id:d.id}));
     render();
+    if(EC && !guardando && ecCuerpo()) ecPinta();   // «Cargar estado de cuenta» abierta: sus pilas, con lo que llegó
   }, alErrar);
 
   if(COT) db.collection('cotizaciones').onSnapshot(s=>{
@@ -1474,6 +1500,8 @@ async function refrescarAlmacen(){
 }
 function errorBonito(e){
   const c=e&&e.code;
+  // lo que dice la base (690: quién edita, comprobante, renglón del banco) ya trae su «Qué hacer»
+  if(e && e.message && /Qué hacer:/.test(e.message)) return String(e.message).replace(/^[\s\S]*?ERROR:\s*/,'');
   if(c==='invalid_argument'||c==='not_granted') return sinAdmin()
     ? 'Los precios y la configuración sólo los cambia quien administra la página.'
     : 'No tienes permiso de escritura en esta página, o el dato no es válido.';
@@ -2821,7 +2849,7 @@ function vistaPagos(){
   let h='';
   h+='<div class="page-head"><div><h1>Pagos y vigencia</h1>';
   h+='<p>El historial completo. Abre un renglón para ver su detalle, sus archivos y editarlo.</p></div>';
-  h+=(soloLectura()?'<span class="chip neutral"><span class="dot"></span>Sólo lectura</span>':'<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-subirformato>Bajar el formato</button><button class="btn sm" data-subirpagos>Subir pagos desde Excel</button><button class="btn accent" data-pago="">Registrar pago</button></span>')+'</div>';
+  h+=(soloLectura()?'<span class="chip neutral"><span class="dot"></span>Sólo lectura</span>':'<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-ec-abre>Cargar estado de cuenta</button><button class="btn sm" data-subirformato>Bajar el formato</button><button class="btn sm" data-subirpagos>Subir pagos desde Excel</button><button class="btn accent" data-pago="">Registrar pago</button></span>')+'</div>';
 
   const todos=pagosTodos();
   const lista=pagosVisibles();
@@ -4126,6 +4154,7 @@ function modalPago(idCliente, idPago){
      :'La vigencia se recalcula automáticamente al guardar.', b, pie,
     p?'Editar pago':'Registro de pago');
   actualizarPreview();
+  if(p) ecCandados(p);
 }
 
 /** Bloque de carga para uno de los dos archivos del pago. */
@@ -4151,9 +4180,9 @@ function campoArchivo(p, cual, idInput, idQuitar){
      'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+
      '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 9l5-5 5 5"/><path d="M12 4v12"/></svg></span>';
   h+='<span class="tx"><b id="nom-'+idInput+'">'+(id?'Reemplazar el archivo':(esFac?'Subir el PDF de la factura':'Subir el comprobante del pago'))+'</b>'+
-     '<small>PDF, PNG, JPG, GIF o WEBP · hasta 20 MB</small></span>';
+     '<small>'+(esFac?'PDF, PNG, JPG, GIF o WEBP':'PDF, imagen o el Excel del banco')+' · hasta 20 MB</small></span>';
   h+='<span class="ac">Elegir archivo</span>';
-  h+='<input type="file" id="'+idInput+'" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp">';
+  h+='<input type="file" id="'+idInput+'" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp'+(esFac?'':',.xlsx,.xls,.csv')+'">';
   h+='</label>';
   return h;
 }
@@ -4490,9 +4519,9 @@ async function guardarPago(){
   };
 
   // Subir los archivos nuevos
-  async function subir(file){
-    const tipo=tipoDeArchivo(file);
-    if(!tipo){ avisar('Sólo se aceptan PDF, PNG, JPG, GIF y WEBP.'); return null; }
+  async function subir(file, esComp){
+    const tipo=tipoDeArchivo(file, esComp);
+    if(!tipo){ avisar(esComp?'El comprobante tiene que ser PDF, imagen (PNG, JPG, GIF o WEBP) o el Excel del banco (XLSX, XLS o CSV).':'Sólo se aceptan PDF, PNG, JPG, GIF y WEBP.'); return null; }
     if(file.size>LIMITE_ARCHIVO){ avisar('«'+file.name+'» pasa de 20 MB. Comprímelo antes de subirlo.'); return null; }
     if(btn) btn.textContent='Subiendo '+file.name.slice(0,18)+'…';
     try{ const r=await assets.upload(file,{type:tipo}); return {r:r, tipo:tipo}; }
@@ -4504,7 +4533,7 @@ async function guardarPago(){
   }
   let subido=null, subidoFac=null;
   if(archivoPendiente && assets){
-    subido=await subir(archivoPendiente);
+    subido=await subir(archivoPendiente, true);
     if(!subido){ terminarGuardado(); return; }
   }
   if(facturaPendiente && assets){
@@ -4513,10 +4542,15 @@ async function guardarPago(){
   }
 
   const existente = pagoEditando ? pagos.find(function(x){ return x.id===pagoEditando; }) : null;
+  // Comprobante obligatorio en todo pago a mano (H\u00e9ctor Daniel Nava, 7-dic-2026); la base (690) lo vuelve a revisar.
+  if(!subido && !(existente && existente.comprobanteId && !existente.__quitarComp) && !(existente && !existente.comprobanteId)){
+    avisar('Falta el comprobante del pago. Qué hacer: sube la imagen, el PDF o el Excel del depósito y vuelve a guardar.');
+    terminarGuardado(); return;
+  }
 
   // Campos que ya no se capturan: si el movimiento los traía de la carga inicial, se conservan.
   if(existente){
-    ['referencia','pagadoPor','facturaRazon','facturaFecha','abono','origen'].forEach(function(k){
+    ['referencia','pagadoPor','facturaRazon','facturaFecha','abono','origen','banco','partes'].forEach(function(k){
       if(existente[k]) datos[k]=existente[k];
     });
     if(existente.abono) datos.dias=0;   // un abono sigue sin abrir ciclo aunque se edite (4-dic-2026)
@@ -4728,6 +4762,8 @@ const CQ_PILAS=[
   {k:'vencido',   t:'Vencidos',               d:'La membresía (o lo que tenía en Gold) ya venció: cobrar o darla de baja.', tono:'rojo', toca:true},
   {k:'porvencer', t:'Vencen en 30 días',      d:'Avisarles y cobrar antes de que venza (también lo de Gold).', tono:'ambar', toca:true},
   {k:'sinpago',   t:'Sin comprobante',        d:'Sin pago registrado o un pago sin su comprobante.', tono:'naranja', toca:true},
+  /* (7-dic-2026, petición 20261207-1041; H\u00e9ctor Daniel Nava: «Sí») más de 60 días desde su último pago y sin membresía vigente */
+  {k:'dejaron',   t:'Dejaron de pagar',       d:'Más de 60 días desde su último pago y sin membresía vigente: ver si regresan o darlas de baja.', tono:'rojo', toca:true},
   {k:'prospecto', t:'Prospectos y cotizaciones', d:'Solicitudes de la página de venta y cotizaciones sin respuesta.', tono:'azul'},
   /* (4-dic-2026; Héctor Daniel Nava, 16:15, con el correo «Pagó en línea» y la pila de 168: «ya me confundí; revisa ambos y
      corrígelo»): «Compraron en línea» contaba a todas las cuentas con su plan en www.quosistemas.com, hubieran pagado o no (en
@@ -4848,6 +4884,11 @@ function cqLiga(c, idx){
 
 /* Los renglones: cada membresía, cada cuenta de Quo sin membresía, las cotizaciones abiertas sin cliente y las solicitudes
    nuevas de la página de venta. Cada uno sabe en qué pilas va (r.p). */
+/** ¿Su último pago (a mano o en línea) fue hace más de 60 días? Sin ningún pago no cuenta: eso es «Sin comprobante». */
+function cqDejaron(fechas){
+  const f=(fechas||[]).map(function(x){ return String(x||'').slice(0,10); }).filter(function(x){ return /^\d{4}-\d{2}-\d{2}$/.test(x); }).sort().pop();
+  return !!f && diasEntre(f, HOY)>60;
+}
 function cqFilas(){
   const idx=cqIndice(), usadas=new Set(), rfcs=new Set(), filas=[];
   clientes.forEach(function(c){
@@ -4865,6 +4906,7 @@ function cqFilas(){
     if(vivo && !l.a && CQ.d) p.push('sinligar');
     if(e.clave==='activo') p.push('activo');
     const upr=l.a?clPagoReal(l.a):null; if(upr) p.push('pagaron');
+    if((e.clave==='vencido'||e.clave==='baja') && cqDejaron([ps[0]&&ps[0].fecha, upr&&upr.fecha])) p.push('dejaron');
     filas.push({k:'m:'+c.id, tipo:'membresia', c:c, a:l.a, como:l.como, est:e.clave, e:e, ps:ps, cots:cots, ab:ab, p:p, upr:upr,
       nombre:c.nombre||'', grupo:c.grupo||'', cartera:c.tipo==='interno'?'interno':'externo'});
   });
@@ -4876,6 +4918,7 @@ function cqFilas(){
       else if(clPorVencer(a)) p.push('porvencer');
       if(pe==='activa') p.push('activo');
       const upr=clPagoReal(a); if(upr) p.push('pagaron');
+      if(['suspendida','prueba_vencida','terminada'].indexOf(pe)>=0 && cqDejaron([upr&&upr.fecha])) p.push('dejaron');
       const ds=clSus(a).map(clDias).filter(function(x){ return x!=null; });
       filas.push({k:'a:'+a.id, tipo:'cuenta', linea:true, a:a, g:null, ge:null, est:CL_KEST[pe], pe:pe, p:p, cots:[], ab:[], nombre:a.nombre||'',
         grupo:a.area||'', cartera:'externo', gdias:ds.length?Math.min.apply(null, ds):null, upl:clUltPago(a), upr:upr});
@@ -5383,12 +5426,13 @@ function cqTabCots(r){
 function cqTabBitacora(r){
   const b=(r.a&&r.a.bitacora)||[];
   const ACC={alta:'Alta', cambio:'Cambio', suspende:'Suspendida', reactiva:'Reactivada', acceso:'Se le dio acceso', quita:'Se le quitó el acceso'};
-  return b.length?'<div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>Cuándo</th><th>Qué</th><th>Quién lo hizo</th><th>Motivo</th></tr></thead><tbody>'
+  return (b.length?'<div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>Cuándo</th><th>Qué</th><th>Quién lo hizo</th><th>Motivo</th></tr></thead><tbody>'
     +b.map(function(x){
       const a=(x.quien||x.usuario)?'<div class="cq-mu">'+esc(x.quien||x.usuario)+(x.quien&&x.usuario?' ('+esc(x.usuario)+')':'')
         +(x.accion==='acceso'&&x.enviado===false?' · no se le pudo mandar el correo':'')+'</div>':'';
       return '<tr><td>'+esc(cqCuando(x.cuando))+'</td><td>'+esc(ACC[x.accion]||x.accion)+a+'</td><td>'+esc(x.por||'')+'</td><td>'+esc(x.motivo||'')+'</td></tr>'; }).join('')+'</tbody></table></div>'
-    :'<p class="cq-mu">Sin movimientos de su cuenta en Quo.</p>';
+    :'<p class="cq-mu">Sin movimientos de su cuenta en Quo.</p>')
+    +(r.c?'<p style="margin-top:12px"><button type="button" class="btn sm" data-ec-bit="cuenta|'+esc(r.c.id)+'">Pagos y datos de la cuenta en el CRM</button></p>':'');
 }
 function cqTabSolicitud(r){
   const s=r.s;
@@ -7974,6 +8018,413 @@ function pintaNav(){
     '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
 }
 /* =========================================================
+   CARGAR ESTADO DE CUENTA (7-dic-2026; petición 20261207-1041 de Fernando Cadengo, idea de Gabo; Héctor Daniel Nava:
+   «Sí, todo así»). Pagos y vigencia › «Cargar estado de cuenta»: se sube el Excel (o CSV) del banco tal cual lo da Banregio,
+   Banorte o BBVA. Solo se leen los depósitos. Se apartan los de OpenPay y Stripe (ya entran solos) y los que alguien marcó
+   «No es de Quo»; los demás quedan en pilas: «Por asignar» (con la cuenta que sugiere por quien depositó y «¿Qué pagó?»),
+   «Parecen ya capturadas» (mismo monto y fecha ±3 días: «Es ese pago» / «No, es otro pago») y «Ya asignadas» (con
+   «Deshacer» para quien lo hizo en las últimas 2 horas, o para Héctor Daniel Nava y Fernando Cadengo). Nada se guarda
+   solo: cada renglón se guarda al picar su botón, con el Excel del banco como comprobante y el renglón en data.banco (su
+   huella no se repite: lo revisa la base, 690). Si no reconoce el archivo, no guarda nada y dice qué hacer.
+   ========================================================= */
+let EC=null;
+let PAGOS_YO=null;   // {usuario, edita, consulta} de quo_pagos_yo() (690); la base lo vuelve a revisar todo
+const EC_BANCOS=[['BANREGIO','Banregio'],['BANORTE','Banorte'],['BBVA','BBVA']];
+const EC_COLS={
+  fecha:['FECHA DE OPERACION','FECHA OPERACION','FECHA OPER','FECHA','DIA','FECHA MOVIMIENTO','FECHA DEL MOVIMIENTO','FECHA APLICACION','FECHA DE APLICACION','FECHA VALOR'],
+  abono:['ABONO','ABONOS','DEPOSITO','DEPOSITOS','CREDITO','CREDITOS','ENTRADA','ENTRADAS','INGRESO','INGRESOS','IMPORTE ABONO','ABONO (+)','ABONOS (+)'],
+  importe:['IMPORTE','MONTO'],
+  texto:['DESCRIPCION','CONCEPTO','DESCRIPCION DETALLADA','CONCEPTO / REFERENCIA','CONCEPTO/REFERENCIA','MOVIMIENTO','DETALLE','LEYENDA','REFERENCIA AMPLIADA','ORDENANTE','NOMBRE DEL ORDENANTE','NOMBRE ORDENANTE','OBSERVACIONES'],
+  ref:['REFERENCIA','REFERENCIA NUMERICA','NO. REFERENCIA','NUM. REFERENCIA','CLAVE DE RASTREO','RASTREO','FOLIO','AUTORIZACION']
+};
+const EC_QUE=[['m30','30 días · Mensualidad'],['a360','360 días · Anualidad'],['tim','Timbres sin plazo']];
+const EC_PILAS=[['asignar','Por asignar'],['parece','Parecen ya capturadas'],['asignada','Ya asignadas'],['noquo','No es de Quo'],['enlinea','OpenPay y Stripe']];
+const EC_RUIDO=new Set(['SPEI','TRANSFERENCIA','TRANSF','DEPOSITO','DEPOSITOS','PAGO','PAGOS','CUENTA','BANCO','BANREGIO','BANORTE','BBVA','BANCOMER',
+  'REFERENCIA','RECIBIDO','RECIBIDA','CLABE','ABONO','INTERBANCARIO','ORDENANTE','CONCEPTO','MEXICO','SANTANDER','BANAMEX','HSBC','SCOTIABANK','INBURSA','AZTECA',
+  'AFIRME','BAJIO','MULTIVA','MIFEL','BANCOPPEL','NU','STP','EFECTIVO','VENTANILLA','CHEQUE','FOLIO','RASTREO','CLAVE','DEL','POR','PARA','CON','LOS','LAS']);
+function ecHeaderNorm(s){ return subirNorm(s).replace(/[.:]+$/,'').trim(); }
+function ecPalabras(s){ return subirNorm(s).replace(/[^A-Z0-9Ñ& ]/g,' ').split(/\s+/).filter(function(w){ return w.length>=4 && !/^\d+$/.test(w) && !EC_RUIDO.has(w); }); }
+const EC_MESES={ENE:1,FEB:2,MAR:3,ABR:4,MAY:5,JUN:6,JUL:7,AGO:8,SEP:9,SET:9,OCT:10,NOV:11,DIC:12,JAN:1,APR:4,AUG:8,DEC:12};
+function ecFecha(v){
+  const f=subirFecha(v); if(f) return f;
+  const m=/^(\d{1,2})[\/\-\s.]([A-Za-z]{3})[A-Za-z]*[\/\-\s.](\d{2,4})$/.exec(String(v||'').trim());
+  if(m && EC_MESES[m[2].toUpperCase()]){ const y=m[3].length===2?'20'+m[3]:m[3]; return y+'-'+('0'+EC_MESES[m[2].toUpperCase()]).slice(-2)+'-'+('0'+m[1]).slice(-2); }
+  return '';
+}
+function ecPuedeEditar(){ return !!(PAGOS_YO && PAGOS_YO.edita); }
+function ecYo(){ return PAGOS_YO && PAGOS_YO.usuario; }
+function ecReciente(s){ const t=Date.parse(s||''); return isFinite(t) && Date.now()-t < 2*3600*1000; }
+/** ¿Puede quien entró deshacer este pago (o el renglón del banco que le pegó)? Lo mismo que revisa la base (690). */
+function ecDeshacible(p){
+  if(!p) return false;
+  if(ecPuedeEditar()) return true;
+  const yo=ecYo();
+  if(p.banco && p.banco.por===yo && ecReciente(p.banco.el) && !(p.capturado && p.capturado.por===yo && ecReciente(p.capturado.el))) return true;
+  return !!(p.capturado && p.capturado.por===yo && ecReciente(p.capturado.el));
+}
+async function ecCargaYo(){
+  if(PAGOS_YO) return PAGOS_YO;
+  try{ const r=await window.PORTAL.sb.rpc('quo_pagos_yo'); if(!r.error) PAGOS_YO=r.data||null; }catch(e){}
+  return PAGOS_YO;
+}
+function ecXLSX(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise(function(ok, ko){
+    const s=document.createElement('script');
+    s.src=new URL('js/lib/xlsx-0.20.3/xlsx.full.min.js', location.href).href;
+    s.onload=function(){ window.XLSX?ok(window.XLSX):ko(new Error('sin lector de Excel')); };
+    s.onerror=function(){ ko(new Error('no cargó el lector de Excel')); };
+    document.head.appendChild(s);
+  });
+}
+async function ecHuella(t){
+  const b=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  return Array.prototype.map.call(new Uint8Array(b), function(x){ return ('0'+x.toString(16)).slice(-2); }).join('').slice(0,24);
+}
+/** Lee el archivo del banco: busca el renglón de títulos (fecha y abono, o fecha e importe) y regresa solo los depósitos. */
+async function ecLee(file, banco){
+  const X=await ecXLSX();
+  const wb=X.read(new Uint8Array(await file.arrayBuffer()), {type:'array', cellDates:false, raw:false});
+  for(let h=0;h<wb.SheetNames.length;h++){
+    const rows=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[h]], {header:1, raw:true, defval:''});
+    for(let r=0;r<Math.min(rows.length,40);r++){
+      const idx={texto:[], ref:[]};
+      (rows[r]||[]).forEach(function(v, c){
+        const t=ecHeaderNorm(v); if(!t) return;
+        ['fecha','abono','importe'].forEach(function(k){
+          const pr=EC_COLS[k].indexOf(t);
+          if(pr>=0 && (idx[k]==null || pr<idx[k+'P'])){ idx[k]=c; idx[k+'P']=pr; }
+        });
+        if(EC_COLS.texto.indexOf(t)>=0) idx.texto.push(c);
+        if(EC_COLS.ref.indexOf(t)>=0) idx.ref.push(c);
+      });
+      if(idx.fecha==null || (idx.abono==null && idx.importe==null)) continue;
+      const filas=[], vistos={};
+      for(let i=r+1;i<rows.length;i++){
+        const v=rows[i]||[];
+        const fecha=ecFecha(v[idx.fecha]);
+        const monto=idx.abono!=null ? subirNum(v[idx.abono]) : subirNum(v[idx.importe]);
+        if(!fecha || !(monto>0)) continue;
+        const texto=idx.texto.map(function(c){ return String(v[c]==null?'':v[c]).trim(); }).filter(Boolean).join(' · ');
+        const ref=idx.ref.map(function(c){ return String(v[c]==null?'':v[c]).trim(); }).filter(Boolean).join(' · ');
+        const m=Math.round(monto*100)/100;
+        const llave=[banco, fecha, m.toFixed(2), subirNorm(texto), subirNorm(ref)].join('|');
+        vistos[llave]=(vistos[llave]||0)+1;
+        filas.push({ n:i+1, fecha:fecha, monto:m, texto:texto, ref:ref, huella:await ecHuella(llave+'|'+vistos[llave]) });
+      }
+      return { hoja:wb.SheetNames[h], filas:filas };
+    }
+  }
+  return null;
+}
+/** La cuenta que se sugiere por quien depositó: su RFC en el concepto, el mismo depositante en un pago anterior o su nombre. */
+function ecSugiere(x){
+  const T=subirNorm(x.texto+' '+x.ref);
+  const rfcs=T.replace(/[^A-Z0-9Ñ&]/g,' ').split(/\s+/).filter(function(w){ return /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(w); });
+  for(let i=0;i<rfcs.length;i++){
+    const c=clientes.find(function(k){ return subirRfc(k.rfc)===rfcs[i] && k.estatus!=='baja'; }) || clientes.find(function(k){ return subirRfc(k.rfc)===rfcs[i]; });
+    if(c) return {c:c, como:'su RFC viene en el concepto'};
+  }
+  const mias=ecPalabras(x.texto);
+  if(!mias.length) return null;
+  let mejor=null, pts=1;
+  pagos.forEach(function(p){
+    if(!p.banco || !p.clienteId || !cliente(p.clienteId)) return;
+    const suyas=new Set(ecPalabras(p.banco.texto||p.banco.concepto||''));
+    const n=mias.filter(function(w){ return suyas.has(w); }).length;
+    if(n>pts){ pts=n; mejor=cliente(p.clienteId); }
+  });
+  if(mejor) return {c:mejor, como:'depositó igual en un pago anterior'};
+  const set=new Set(mias);
+  let mc=null, mp=0;
+  clientes.forEach(function(c){
+    const ws=ecPalabras(String(c.nombre||'').replace(/\b(S\.?\s*A\.?|DE|C\.?\s*V\.?|S\.?\s*DE\s*R\.?\s*L\.?|SAPI|S\.?\s*C\.?|A\.?\s*C\.?)\b/gi,' '));
+    if(!ws.length) return;
+    const n=ws.filter(function(w){ return set.has(w); }).length;
+    const basta=ws.length===1 ? (n===1 && ws[0].length>=5) : n>=2;
+    if(basta && n>mp){ mp=n; mc=c; }
+  });
+  return mc ? {c:mc, como:'por el nombre de quien depositó'} : null;
+}
+function ecQueDefault(x){
+  const r=clasificarMonto(x.monto);
+  if(r && r.familia==='facturita') return 'tim';
+  return x.sug && diasDelCiclo(x.sug.c)>=180 ? 'a360' : 'm30';
+}
+/** Acomoda cada depósito en su pila con lo que ya está en el CRM. */
+function ecClasifica(){
+  if(!EC) return;
+  const usados={}, hechosIds={};
+  Object.keys(EC.hechos).forEach(function(h){ hechosIds[EC.hechos[h].id]=1; });
+  EC.filas.forEach(function(x){
+    const t=subirNorm(x.texto+' '+x.ref);
+    x.p=null; x.cand=null;
+    if(/OPEN\s*PAY/.test(t)){ x.pila='enlinea'; x.porque='OpenPay: ya entra solo de Quo'; return; }
+    if(/STRIPE/.test(t)){ x.pila='enlinea'; x.porque='Stripe: ya entra solo («Pagaron en línea»)'; return; }
+    if(EC.marcas[x.huella]){ x.pila='noquo'; return; }
+    // lo hecho en esta ventana cuenta aunque la lista de pagos todavía no llegue de la base
+    const ya=pagos.find(function(p){ return p.banco && p.banco.huella===x.huella; }) || EC.hechos[x.huella] || null;
+    if(ya){ x.pila='asignada'; x.p=ya; return; }
+    if(!x.otro){
+      const c=pagos.filter(function(p){
+        return !usados[p.id] && !p.banco && !hechosIds[p.id] && p.fecha && Math.abs(Number(p.monto||0)-x.monto)<0.01 && Math.abs(diasEntre(p.fecha, x.fecha))<=3;
+      }).sort(function(a,b){ return Math.abs(diasEntre(a.fecha,x.fecha))-Math.abs(diasEntre(b.fecha,x.fecha)); })[0];
+      if(c){ usados[c.id]=1; x.pila='parece'; x.cand=c; return; }
+    }
+    x.pila='asignar';
+    if(x.sug===undefined) x.sug=ecSugiere(x);
+    if(!x.que) x.que=ecQueDefault(x);
+  });
+}
+async function ecAbre(){
+  await ecCargaYo();
+  EC={ banco:'', archivo:null, nombre:'', filas:[], pila:'asignar', subido:null, marcas:{}, hechos:{}, leyendo:false, err:'' };
+  abrirModal('Cargar estado de cuenta', 'Sube el Excel del banco tal cual te lo da. Solo se leen los depósitos y nada se guarda hasta que picas su botón.',
+    '<div id="ec-cuerpo"></div>', '<button class="btn" data-cerrar>Cerrar</button>', 'Pagos y vigencia');
+  ecPinta();
+}
+function ecCuerpo(){ return VENT && VENT.scrim ? VENT.scrim.querySelector('#ec-cuerpo') : null; }
+function ecFila(x, i){
+  const c=x.p?cliente(x.p.clienteId):null;
+  let h='<div class="ec-f"><div class="ec-d"><b>'+money(x.monto)+'</b><span>'+subirDia(x.fecha)+'</span>'+
+        '<span class="ec-t">'+esc(x.texto||'(sin concepto)')+(x.ref?' · Ref. '+esc(x.ref):'')+'</span></div>';
+  if(x.pila==='asignar'){
+    h+='<div class="ec-a">'+
+       '<label class="ec-l">Cuenta<select data-ec-c="'+i+'">'+selectClientes(x.cta!=null?x.cta:(x.sug?x.sug.c.id:''))+'</select></label>'+
+       '<label class="ec-l">¿Qué pagó?<select data-ec-q="'+i+'">'+EC_QUE.map(function(q){ return '<option value="'+q[0]+'"'+(x.que===q[0]?' selected':'')+'>'+q[1]+'</option>'; }).join('')+'</select></label>'+
+       (x.sug?'<span class="ec-s">Sugerida: '+esc(x.sug.como)+'. Revísala antes de guardar.</span>':'<span class="ec-s">Sin sugerencia: escoge la cuenta.</span>')+
+       '<span class="ec-b"><button type="button" class="btn sm" data-ec-no="'+i+'">No es de Quo</button>'+
+       '<button type="button" class="btn sm primary" data-ec-g="'+i+'">Guardar pago</button></span></div>';
+  } else if(x.pila==='parece'){
+    const k=cliente(x.cand.clienteId);
+    h+='<div class="ec-a"><span class="ec-s">Parece el pago de <b>'+money(x.cand.monto)+'</b> del '+subirDia(x.cand.fecha)+' '+
+       (k?'de <b>'+esc(k.nombre)+'</b>':'en «Sin asignar»')+(x.cand.comprobanteId?'':' (sin comprobante: este renglón lo será)')+'.</span>'+
+       '<span class="ec-b"><button type="button" class="btn sm" data-ec-otro="'+i+'">No, es otro pago</button>'+
+       '<button type="button" class="btn sm primary" data-ec-ese="'+i+'">Es ese pago</button></span></div>';
+  } else if(x.pila==='asignada'){
+    const quien=x.p.banco&&x.p.banco.por?x.p.banco.por:(x.p.capturado&&x.p.capturado.por)||'';
+    h+='<div class="ec-a"><span class="ec-s">En <b>'+esc(c?c.nombre:'«Sin asignar»')+'</b>'+(quien?' · lo hizo '+esc(quien):'')+'.</span>'+
+       (ecDeshacible(x.p)&&!soloLectura()?'<span class="ec-b"><button type="button" class="btn sm" data-ec-des="'+i+'">Deshacer</button></span>':'')+'</div>';
+  } else if(x.pila==='noquo'){
+    h+='<div class="ec-a"><span class="ec-s">Marcado «No es de Quo».</span>'+(soloLectura()?'':'<span class="ec-b"><button type="button" class="btn sm" data-ec-si="'+i+'">Sí es de Quo</button></span>')+'</div>';
+  } else {
+    h+='<div class="ec-a"><span class="ec-s">'+esc(x.porque||'')+'</span></div>';
+  }
+  return h+'</div>';
+}
+function ecPinta(){
+  const el=ecCuerpo(); if(!el||!EC) return;
+  let h='<div class="ec-sube">'+
+    '<label class="ec-l">Banco<select id="ec-banco"><option value="">— Escoge el banco —</option>'+
+      EC_BANCOS.map(function(b){ return '<option value="'+b[0]+'"'+(EC.banco===b[0]?' selected':'')+'>'+b[1]+'</option>'; }).join('')+'</select></label>'+
+    '<label class="ec-l">Archivo del banco<input type="file" id="ec-archivo" accept=".xlsx,.xls,.csv"></label>'+
+    (EC.nombre?'<span class="ec-s">Leído: <b>'+esc(EC.nombre)+'</b></span>':'')+'</div>';
+  if(EC.leyendo) h+='<p class="ec-s">Leyendo el archivo…</p>';
+  if(EC.err) h+='<p class="ec-err">'+esc(EC.err)+'</p>';
+  if(EC.filas.length){
+    ecClasifica();
+    const n={}; EC.filas.forEach(function(x){ n[x.pila]=(n[x.pila]||0)+1; });
+    h+='<p class="ec-s">'+EC.filas.length+' depósito'+(EC.filas.length===1?'':'s')+' en el archivo. Lo que ya entra solo (OpenPay y Stripe) queda aparte.</p>';
+    h+='<div class="ec-pilas" role="tablist">'+EC_PILAS.map(function(p){
+      return '<button type="button" role="tab" data-ec-pila="'+p[0]+'" aria-selected="'+(EC.pila===p[0])+'">'+p[1]+' <b>'+(n[p[0]]||0)+'</b></button>'; }).join('')+'</div>';
+    const L=[]; EC.filas.forEach(function(x, i){ if(x.pila===EC.pila) L.push(ecFila(x, i)); });
+    h+=L.length?'<div class="ec-lista">'+L.join('')+'</div>':'<p class="ec-s">Nada en esta pila.</p>';
+  } else if(EC.nombre && !EC.leyendo && !EC.err){
+    h+='<p class="ec-s">El archivo no trae depósitos.</p>';
+  }
+  el.innerHTML=h;
+}
+async function ecLeeArchivo(){
+  const b=document.getElementById('ec-banco'), a=document.getElementById('ec-archivo');
+  EC.banco=b?b.value:EC.banco;
+  const file=a&&a.files&&a.files[0]; if(!file) return;
+  if(!EC.banco){ EC.err='Falta el banco. Qué hacer: escoge Banregio, Banorte o BBVA y vuelve a escoger el archivo.'; ecPinta(); return; }
+  if(file.size>LIMITE_ARCHIVO){ EC.err='El archivo pasa de 20 MB. Qué hacer: baja del banco solo el mes que vas a cargar.'; ecPinta(); return; }
+  EC.leyendo=true; EC.err=''; EC.filas=[]; EC.nombre=file.name; EC.archivo=file; EC.subido=null; ecPinta();
+  try{
+    const [lei, marcas]=await Promise.all([ecLee(file, EC.banco), db.collection('banco').get()]);
+    EC.marcas={}; (marcas&&marcas.docs||[]).forEach(function(d){ const x=d.data(); if(x&&x.estado==='no_quo') EC.marcas[d.id]=x; });
+    if(!lei) EC.err='No reconocí el archivo: no encontré las columnas de fecha y de depósitos (abonos). Qué hacer: bájalo otra vez del banco en Excel o CSV, sin cambiarle nada; si es el que da el banco y aun así sale esto, mándaselo al responsable de Quo para que lo agreguemos. No se guardó nada.';
+    else EC.filas=lei.filas;
+  }catch(e){
+    EC.err='No se pudo leer el archivo. Qué hacer: revisa que sea el Excel o CSV del banco (no un PDF) y vuelve a escogerlo. No se guardó nada.';
+  }
+  EC.leyendo=false; ecPinta();
+}
+function ecTipo(file){
+  const ext=(file.name.split('.').pop()||'').toLowerCase();
+  return ext==='csv'?'text/csv':ext==='xls'?'application/vnd.ms-excel':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+}
+/** El archivo del banco se sube una sola vez y es el comprobante de todo lo que se guarde de él. */
+async function ecSubeArchivo(){
+  if(EC.subido) return EC.subido;
+  if(!assets) throw new Error('No se pudo conectar el almacén de archivos. Qué hacer: vuelve a cargar la página.');
+  const t=ecTipo(EC.archivo), r=await assets.upload(EC.archivo, {type:t});
+  EC.subido={ comprobanteId:r.id, comprobanteNombre:EC.archivo.name, comprobanteBytes:r.sizeBytes, comprobanteTipo:t };
+  return EC.subido;
+}
+function ecBanco(x){
+  return { banco:EC.banco, fecha:x.fecha, monto:x.monto, texto:x.texto, ref:x.ref, huella:x.huella, renglon:x.n,
+           archivo:EC.archivo?EC.archivo.name:'', archivoId:EC.subido?EC.subido.comprobanteId:'' };
+}
+function ecMetodo(x){ const t=subirNorm(x.texto); return /VENTANILLA|EFECTIVO|DEPOSITO EN/.test(t)?'Depósito en ventanilla':'Transferencia SPEI'; }
+async function ecGuarda(i, btn){
+  const x=EC.filas[i]; if(!x||guardando) return;
+  const sc=VENT.scrim.querySelector('[data-ec-c="'+i+'"]'), sq=VENT.scrim.querySelector('[data-ec-q="'+i+'"]');
+  const c=cliente(sc?sc.value:''); x.que=sq?sq.value:x.que;
+  if(!c){ avisar('Falta la cuenta. Qué hacer: escoge de quién es este depósito (o márcalo «No es de Quo»).'); return; }
+  guardando=true; if(btn){ btn.disabled=true; btn.textContent='Guardando…'; }
+  try{
+    const comp=await ecSubeArchivo();
+    const tim=x.que==='tim', dias=tim?0:(x.que==='a360'?360:30);
+    const datos=Object.assign({
+      clienteId:c.id, fecha:x.fecha, monto:x.monto, metodo:ecMetodo(x), servicio:tim?'facturita':'membresia', dias:dias,
+      periodo: tim ? periodoMes(x.fecha) : (dias>=180 ? 'Anual '+partes(x.fecha).a : periodoMes(x.fecha)),
+      cubreGrupo: cuentasDelGrupo(c).length>1, ampara:[], origen:'banco',
+      comentario:'Del estado de cuenta de '+EC.banco+' ('+EC.archivo.name+', renglón '+x.n+')',
+      facturaFolio:'', facturaArchivoId:'', facturaArchivoNombre:'', facturaArchivoBytes:0, facturaArchivoTipo:'',
+      banco:ecBanco(x)
+    }, comp);
+    const id=nuevoId('pg');
+    if(!(await guardarDoc('pagos/'+id, datos, false))) return;
+    x.p=Object.assign({id:id, capturado:{por:ecYo(), el:new Date().toISOString()}}, datos);
+    x.p.banco.por=ecYo(); x.p.banco.el=x.p.capturado.el;
+    pagos.push(x.p); EC.hechos[x.huella]=x.p;
+    await recalcularVigencias(c, pagosCon(id, datos));
+    avisar('Guardado en '+c.nombre+'. Lo encuentras en «Ya asignadas».');
+  } catch(e){ avisar(e&&/Qué hacer/.test(e.message||'')?e.message:errorBonito(e)); }
+  finally{ guardando=false; ecPinta(); }
+}
+async function ecEsEse(i, btn){
+  const x=EC.filas[i]; if(!x||!x.cand||guardando) return;
+  guardando=true; if(btn){ btn.disabled=true; btn.textContent='Guardando…'; }
+  try{
+    const comp=x.cand.comprobanteId?{}:await ecSubeArchivo();
+    const datos=Object.assign({ banco:ecBanco(x) }, comp);
+    if(!(await guardarDoc('pagos/'+x.cand.id, datos, true))) return;
+    Object.assign(x.cand, datos); x.cand.banco.por=ecYo(); x.cand.banco.el=new Date().toISOString();
+    EC.hechos[x.huella]=x.cand;
+    avisar('Listo: el renglón del banco quedó como comprobante de ese pago.');
+  } catch(e){ avisar(e&&/Qué hacer/.test(e.message||'')?e.message:errorBonito(e)); }
+  finally{ guardando=false; ecPinta(); }
+}
+async function ecDeshace(i, btn){
+  const x=EC.filas[i]; if(!x||!x.p||guardando) return;
+  const p=x.p, c=cliente(p.clienteId);
+  const loCapturo = p.origen==='banco' && p.banco && p.banco.huella===x.huella;
+  guardando=true; if(btn){ btn.disabled=true; btn.textContent='Deshaciendo…'; }
+  try{
+    if(loCapturo){
+      await db.doc('pagos/'+p.id).delete();   // el archivo del banco no se borra: es el comprobante de los demás renglones
+      const k=pagos.findIndex(function(y){ return y.id===p.id; }); if(k>=0) pagos.splice(k,1);
+      if(c) await recalcularVigencias(c, pagos.filter(function(y){ return y.id!==p.id; }));
+    } else {
+      const d=Object.assign({}, p); delete d.id; delete d.banco;
+      await db.doc('pagos/'+p.id).set(d);
+      delete p.banco;
+    }
+    delete EC.hechos[x.huella]; x.p=null; avisar('Deshecho.');
+  } catch(e){ avisar(e&&/Qué hacer/.test(e.message||'')?e.message.replace(/^.*?(Solo|Ese|Un)/,'$1'):errorBonito(e)); }
+  finally{ guardando=false; ecPinta(); }
+}
+async function ecNoQuo(i, si){
+  const x=EC.filas[i]; if(!x||guardando) return;
+  guardando=true;
+  try{
+    if(si){ await db.doc('banco/'+x.huella).delete(); delete EC.marcas[x.huella]; }
+    else {
+      const d={ estado:'no_quo', banco:EC.banco, fecha:x.fecha, monto:x.monto, texto:x.texto, ref:x.ref, por:ecYo()||'', el:new Date().toISOString() };
+      if(!(await guardarDoc('banco/'+x.huella, d, false))) return;
+      EC.marcas[x.huella]=d;
+    }
+  } catch(e){ avisar(errorBonito(e)); }
+  finally{ guardando=false; ecPinta(); }
+}
+document.addEventListener('click', function(ev){
+  const t=ev.target.closest('[data-ec-abre],[data-ec-pila],[data-ec-g],[data-ec-ese],[data-ec-otro],[data-ec-des],[data-ec-no],[data-ec-si]');
+  if(!t) return;
+  if(t.hasAttribute('data-ec-abre')){ ecAbre(); return; }
+  if(!EC) return;
+  if(t.hasAttribute('data-ec-pila')){ EC.pila=t.getAttribute('data-ec-pila'); ecPinta(); return; }
+  if(soloLectura()) return;
+  const g=function(a){ return Number(t.getAttribute(a)); };
+  if(t.hasAttribute('data-ec-g')) ecGuarda(g('data-ec-g'), t);
+  else if(t.hasAttribute('data-ec-ese')) ecEsEse(g('data-ec-ese'), t);
+  else if(t.hasAttribute('data-ec-otro')){ const x=EC.filas[g('data-ec-otro')]; if(x){ x.otro=true; ecPinta(); } }
+  else if(t.hasAttribute('data-ec-des')) ecDeshace(g('data-ec-des'), t);
+  else if(t.hasAttribute('data-ec-no')) ecNoQuo(g('data-ec-no'), false);
+  else if(t.hasAttribute('data-ec-si')) ecNoQuo(g('data-ec-si'), true);
+});
+document.addEventListener('change', function(ev){
+  if(!EC) return;
+  if(ev.target && (ev.target.id==='ec-archivo' || (ev.target.id==='ec-banco' && document.getElementById('ec-archivo') && document.getElementById('ec-archivo').files.length))) ecLeeArchivo();
+  else if(ev.target && ev.target.id==='ec-banco') EC.banco=ev.target.value;
+  else if(ev.target && ev.target.hasAttribute && ev.target.hasAttribute('data-ec-q')){ const x=EC.filas[Number(ev.target.getAttribute('data-ec-q'))]; if(x) x.que=ev.target.value; }
+  else if(ev.target && ev.target.hasAttribute && ev.target.hasAttribute('data-ec-c')){ const x=EC.filas[Number(ev.target.getAttribute('data-ec-c'))]; if(x) x.cta=ev.target.value; }
+});
+/* Editar pago (7-dic-2026, petición 20261207-1041; Héctor Daniel Nava: «Tú y Cadengo»): el monto, la fecha y la cuenta de
+   un pago ya capturado solo los cambian Héctor Daniel Nava y Fernando Cadengo; los demás ponen cuenta a lo «Sin asignar» y
+   le suben comprobante si no tenía. La pantalla solo apaga los campos: la base (690) lo vuelve a revisar y cada cambio queda
+   en la bitácora. */
+function ecCandados(p){
+  const sc=VENT&&VENT.scrim; if(!sc||!p) return;
+  if(!ecPuedeEditar()){
+    const asignado=!!(p.clienteId && cliente(p.clienteId));
+    const apaga=['#f-monto','#f-fecha'].concat(asignado?['#f-cliente','#f-metodo','#pick-plazo button','#pick-servicio button','[data-ampara]','#f-grupocubre']:[])
+      .concat(p.comprobanteId?['#f-archivo','#quitar-comp']:[]);
+    apaga.forEach(function(q){ sc.querySelectorAll(q).forEach(function(el){ el.disabled=true; el.setAttribute('aria-disabled','true'); }); });
+    const body=sc.querySelector('.body');
+    if(body) body.insertAdjacentHTML('afterbegin','<div class="note" style="margin-bottom:12px">'+
+      (asignado?'El monto, la fecha, la cuenta y el plazo':'El monto y la fecha')+' de un pago ya capturado solo los cambian Héctor Daniel Nava y Fernando Cadengo. '+
+      'Qué hacer si algo está mal: pídeselo al responsable de Quo; cada cambio queda en la bitácora.</div>');
+    if(!ecDeshacible(p)){ const b=sc.querySelector('[data-borrarpago]'); if(b) b.remove(); }
+  }
+  const pie=sc.querySelector('.mem-pie');
+  if(pie && !pie.querySelector('[data-ec-bit]')) pie.insertAdjacentHTML('afterbegin','<button type="button" class="btn sm" data-ec-bit="pago|'+esc(p.id)+'">Bitácora del pago</button>');
+}
+/** La bitácora de un pago o de una cuenta (pagos y datos), de quo_pagos_bitacora() (690). */
+const EC_ACC={alta:'Se capturó', cambio:'Se cambió', asigna:'Se asignó a la cuenta', deshace:'Se deshizo', borra:'Se borró', datos:'Cambiaron sus datos'};
+const EC_CAMPO={monto:'Monto', fecha:'Fecha', clienteId:'Cuenta', dias:'Plazo (días)', servicio:'Servicio', metodo:'Método', comentario:'Comentario',
+  facturaFolio:'Folio de la factura', facturaFecha:'Fecha de la factura', comprobanteNombre:'Comprobante', banco:'Renglón del banco', periodo:'Periodo',
+  nombre:'Nombre', rfc:'RFC', contacto:'Contacto', tel:'Teléfono', correoContacto:'Correo de contacto', correoPlataforma:'Correo de la plataforma',
+  vigenciaHasta:'Vigencia hasta', estatus:'Estatus', plan:'Plan', periodicidad:'Periodicidad', notas:'Notas', tipo:'Cartera', grupo:'Grupo', requiereFactura:'¿Requiere factura?'};
+const EC_OCULTA=new Set(['comprobanteId','comprobanteBytes','comprobanteTipo','facturaArchivoId','facturaArchivoBytes','facturaArchivoTipo','cubreGrupo','ampara','origen']);
+function ecValor(k, v){
+  if(v==null) return '—';
+  if(k==='clienteId'){ const c=cliente(v); return c?c.nombre:String(v); }
+  if(k==='monto') return money(v);
+  if(k==='fecha'||k==='vigenciaHasta'||k==='facturaFecha') return subirDia(v);
+  if(k==='banco' && typeof v==='object') return [v.banco, v.fecha?subirDia(v.fecha):'', v.monto!=null?money(v.monto):''].filter(Boolean).join(' · ');
+  return typeof v==='object'?JSON.stringify(v).slice(0,120):String(v);
+}
+function ecBitHtml(L){
+  if(!L||!L.length) return '<p class="cq-mu">Sin cambios registrados todavía (la bitácora empezó el 07/12/2026).</p>';
+  return '<div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>Cuándo</th><th>Qué</th><th>Quién</th><th>Cambió</th></tr></thead><tbody>'+
+    L.map(function(x){
+      const cs=(x.cambios||[]).filter(function(c){ return !EC_OCULTA.has(c.campo); }).map(function(c){
+        return '<div>'+esc(EC_CAMPO[c.campo]||c.campo)+': '+esc(ecValor(c.campo, c.antes))+' → '+esc(ecValor(c.campo, c.despues))+'</div>'; }).join('');
+      return '<tr><td>'+esc(cqCuando(x.cuando))+'</td><td>'+esc(EC_ACC[x.accion]||x.accion)+(x.col==='quo_pagos'&&x.accion!=='datos'?'<div class="cq-mu">Pago</div>':'')+
+        '</td><td>'+esc(x.nombre||x.quien||'')+'</td><td>'+(cs||'—')+'</td></tr>'; }).join('')+'</tbody></table></div>';
+}
+async function ecVerBitacora(t){
+  const a=String(t.getAttribute('data-ec-bit')||'').split('|');
+  const caja=t.closest('.mem-pie')? (VENT&&VENT.scrim&&VENT.scrim.querySelector('.body')) : t.parentNode;
+  if(!caja) return;
+  let dest=caja.querySelector('.ec-bitacora');
+  if(!dest){ caja.insertAdjacentHTML('beforeend','<div class="ec-bitacora"></div>'); dest=caja.querySelector('.ec-bitacora'); }
+  dest.innerHTML='<p class="cq-mu">Trayendo la bitácora…</p>';
+  try{
+    const r=await window.PORTAL.sb.rpc('quo_pagos_bitacora', a[0]==='pago'?{p_doc:a[1]}:{p_cliente:a[1]});
+    if(r.error) throw r.error;
+    dest.innerHTML='<h4 class="ec-h">'+(a[0]==='pago'?'Bitácora de este pago':'Pagos y datos de la cuenta en el CRM')+'</h4>'+ecBitHtml(r.data||[]);
+    try{ dest.scrollIntoView({block:'nearest'}); }catch(e){}
+  }catch(e){ dest.innerHTML='<p class="ec-err">No se pudo traer la bitácora. Qué hacer: vuelve a picar el botón en un momento.</p>'; }
+}
+document.addEventListener('click', function(ev){
+  const t=ev.target.closest('[data-ec-bit]'); if(!t) return;
+  ev.preventDefault(); ecVerBitacora(t);
+});
+/* =========================================================
    SUBIR PAGOS DESDE EXCEL (4-dic-2026, Fernando Cadengo)
    Pagos y vigencia › «Subir pagos desde Excel»: lee una hoja con FECHA, RFC, MONTO y, si los trae, CLIENTE,
    CUENTA EN EL CRM, MÉTODO, FOLIO FACTURA, FECHA FACTURA, PLAZO (DÍAS), SERVICIO y COMENTARIO; liga cada renglón a
@@ -7983,7 +8434,7 @@ function pintaNav(){
    RFC le pone el del Excel. Al confirmar recalcula la vigencia de cada cuenta tocada. El plazo lo trae el Excel
    (365, 30 o ABONO: la segunda parte de un pago en partes, que no abre otro ciclo); si no, el del plan. Nada se borra.
    ========================================================= */
-let SUBIR_LISTA=null;
+let SUBIR_LISTA=null, SUBIR_ARCHIVO=null;   // el Excel que se subió es el comprobante de los pagos nuevos (7-dic-2026)
 function subirDia(s){ const p=String(s||'').slice(0,10).split('-'); return p.length===3?p[2]+'/'+p[1]+'/'+p[0]:String(s||''); }   // dd/mm/aaaa
 const SUBIR_COLS={
   fecha:['FECHA','FECHA DE PAGO','FECHA DEL DEPOSITO','FECHA DEPOSITO'],
@@ -8117,7 +8568,7 @@ function subirAbre(){
       const r=await subirLee(file);
       if(!r){ avisar('No encontré en el Excel una hoja con las columnas FECHA, RFC y MONTO. Qué hacer: baja el formato con «Bajar el formato» y pega ahí los pagos.'); return; }
       if(!r.filas.length){ avisar('La hoja «'+r.hoja+'» no trae renglones de pagos. Qué hacer: revisa que los pagos estén debajo de los títulos.'); return; }
-      SUBIR_LISTA=subirClasifica(r.filas);
+      SUBIR_LISTA=subirClasifica(r.filas); SUBIR_ARCHIVO=file;
       subirPinta(file.name, r.hoja);
     }catch(e){ avisar('No se pudo leer «'+file.name+'». Qué hacer: guárdalo como Excel (.xlsx) y vuelve a subirlo.'); }
   };
@@ -8170,6 +8621,21 @@ async function subirGuarda(){
   const lista=pagos.slice(), tocadas={}, conRfc={};
   let hechos=0, fallo=null;
   const marca='Subido desde Excel el '+subirDia(HOY);
+  // Comprobante obligatorio (7-dic-2026, petición 20261207-1041): el mismo Excel que se subió queda como comprobante de lo
+  // nuevo y de lo «Sin asignar» que no tenía; se sube una sola vez.
+  let comp=null;
+  if(L.some(function(x){ return x.estado==='nuevo' || !(x.p&&x.p.comprobanteId); })){
+    try{
+      if(!assets || !SUBIR_ARCHIVO) throw new Error('sin almacén');
+      if(btn){ btn.disabled=true; btn.textContent='Subiendo el Excel como comprobante…'; }
+      const t=TIPOS_HOJA.xlsx, r=await assets.upload(SUBIR_ARCHIVO, {type:t});
+      comp={ comprobanteId:r.id, comprobanteNombre:SUBIR_ARCHIVO.name, comprobanteBytes:r.sizeBytes, comprobanteTipo:t };
+    }catch(e){
+      guardando=false; if(btn){ btn.disabled=false; btn.textContent='Guardar '+L.length+' pago'+(L.length===1?'':'s'); }
+      avisar('No se pudo subir el Excel como comprobante, así que no se guardó nada. Qué hacer: vuelve a cargar la página y sube otra vez el mismo Excel.');
+      return;
+    }
+  }
   for(let i=0;i<L.length;i++){
     const x=L[i], c=x.c;
     if(btn){ btn.disabled=true; btn.textContent='Guardando '+(i+1)+' de '+L.length+'…'; }
@@ -8185,6 +8651,7 @@ async function subirGuarda(){
     if(x.estado==='completa'){
       id=x.p.id;
       datos.comentario=[x.p.comentario, x.coment, marca].filter(Boolean).join(' · ');
+      if(!x.p.comprobanteId && comp) Object.assign(datos, comp);
       ok=await guardarDoc('pagos/'+id, datos, true);
       if(ok){ const k=lista.findIndex(function(p){ return p.id===id; }); lista[k]=Object.assign({}, lista[k], datos); }
     } else {
@@ -8192,7 +8659,7 @@ async function subirGuarda(){
       Object.assign(datos, { fecha:x.fecha, monto:Math.round(x.monto*100)/100, metodo:x.metodo, ampara:[],
         comentario:[x.coment, c?'':('RFC '+x.rfc+(x.cliente?' · '+x.cliente:'')), marca].filter(Boolean).join(' · '),
         comprobanteId:'', comprobanteNombre:'', comprobanteBytes:0, comprobanteTipo:'',
-        facturaArchivoId:'', facturaArchivoNombre:'', facturaArchivoBytes:0, facturaArchivoTipo:'' });
+        facturaArchivoId:'', facturaArchivoNombre:'', facturaArchivoBytes:0, facturaArchivoTipo:'' }, comp||{});
       ok=await guardarDoc('pagos/'+id, datos, false);
       if(ok) lista.push(Object.assign({id:id}, datos));
     }
@@ -8457,6 +8924,14 @@ document.addEventListener('click', function(ev){
   }
   if(t.hasAttribute('data-ver')){
     const a=t.getAttribute('data-ver').split('|');
+    const pv=pagos.find(function(x){ return x.id===a[0]; });
+    if(pv && a[1]!=='factura' && pv.comprobanteId && esHoja(pv.comprobanteTipo, pv.comprobanteNombre)){
+      // el Excel del banco no se dibuja aquí: se baja (7-dic-2026)
+      const w=window.open('', '_blank');
+      window.QUO_URL(pv.comprobanteId).then(function(u){ if(w) w.location=u; else location.href=u; })
+        .catch(function(){ if(w) w.close(); avisar('No se encontró el archivo. Qué hacer: vuelve a intentar en un momento.'); });
+      return;
+    }
     cerrarOverlay(); modalArchivo(a[0],a[1]); return;
   }
   if(t.id==='quitar-fac'){
