@@ -7673,6 +7673,7 @@ function cqtBarra(){
       resultados:function(){ return 'VER '+cqtVis().length+' RENGLONES'; } },
     botones:[xl],
     mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); })],
+         [(CQT.bVarios=mk('Cerrar lo de esta lista con un motivo', cqtCierraVarios))],
          [mk('Volver a traer lo de Quo', function(){ CQT.err=''; cqtCarga(true).then(cqtPinta, cqtPinta); cqtPinta(); }), mk('Cómo se lee esta pantalla', cqtComo)]] });
   CQT.fx=CQT.ui && CQT.ui.f;
   try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
@@ -7703,8 +7704,37 @@ function cqtPinta(){
   const pl=CQT_PS.find(function(z){ return z.k===CQT.pila; });
   document.getElementById('cqt-tit').textContent=pl?pl.t:'Para timbrar';
   CQT_LISTA=cqtVis();
+  // «Cerrar lo de esta lista»: solo quien hace y si la lista trae algo por corregir abierto
+  if(CQT.bVarios) CQT.bVarios.hidden=!(hace && CQT_LISTA.some(function(x){ return x.tipo==='falta' && !x.cerro; }));
   if(CQT.fx){ try{ CQT.fx.pinta(); }catch(e){} }
   cqtTabla();
+}
+// Varios de una vez (al prenderla quedaron más de 2,500 renglones de cuentas de fuera): lo por corregir abierto de la lista que
+// se ve (con su pila, filtros y búsqueda), con un mismo motivo. Los RFC que no entraron siguen uno por uno con «Ya quedó».
+function cqtCierraVarios(){
+  const L=CQT_LISTA.filter(function(x){ return x.tipo==='falta' && !x.cerro; });
+  if(!L.length){ avisar('En esta lista no hay nada por corregir abierto. Qué hacer: pica la pila «Te toca» o quita algún filtro.'); return; }
+  if(L.length>5000){ avisar('Son más de 5,000. Qué hacer: filtra la lista (por ejemplo, por «Qué le falta») y vuelve a intentar.'); return; }
+  const uno=L.length===1;
+  const cuerpo='<p class="cqg-dijo">'+(uno?'Se cierra <b>1</b> renglón':'Se cierran <b>'+L.length.toLocaleString('es-MX')+'</b> renglones')+' de lo por corregir del traspaso que ves en la lista (con su pila, filtros y búsqueda). Los RFC que no entraron no entran aquí: se cierran uno por uno con «Ya quedó».</p>'
+    +'<fieldset class="cqt-mot"><legend>'+(uno?'Motivo para cerrarlo':'Motivo para cerrarlos')+'</legend>'+Object.keys(CQT_MOT).map(function(k){
+      return '<label><input type="radio" name="cqt-motv" value="'+k+'"> '+esc(CQT_MOT[k])+'</label>'; }).join('')+'</fieldset>'
+    +'<p class="cqg-dijo">«Lo corregí yo» también se los quita a los clientes de su Inicio; los otros dos solo cierran tu pendiente.</p>';
+  abrirModal('Cerrar lo de esta lista', 'Por corregir del traspaso', cuerpo,
+    '<button class="btn primary" id="cqt-vcierra">'+(uno?'Cerrarlo':'Cerrar los '+L.length.toLocaleString('es-MX'))+'</button><button class="btn" data-cerrar>No</button>', 'Para timbrar');
+  const b=document.getElementById('cqt-vcierra');
+  b.onclick=function(){
+    const m=document.querySelector('input[name="cqt-motv"]:checked');
+    if(!m){ avisar('Escoge el motivo. Qué hacer: pica una de las tres opciones y luego «Cerrar».'); return; }
+    b.disabled=true;
+    cqaPide({accion:'qft_falta_cierra_varios', motivo:m.value, lista:L.map(function(x){ return {rfc:x.rfc, clave:x.clave}; })}).then(function(d){
+      const hoy=new Date().toISOString();
+      L.forEach(function(x){ x.cerro=hoy; x.cmotivo=m.value; x.cpor=''; });
+      cerrarOverlay();
+      cqtPinta();
+      avisar('Listo: se cerraron '+(Number(d&&d.cerrados)||L.length).toLocaleString('es-MX')+'.');
+    }, function(e){ b.disabled=false; avisar(cqaFalla(e, 'cerrarlos')); });
+  };
 }
 function cqtTabla(){
   const tb=document.getElementById('cqt-tb'); if(!tb) return;
