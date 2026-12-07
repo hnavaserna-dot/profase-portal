@@ -71,7 +71,7 @@
     x.onload = function () { var j = lee(x); if (!j) return; marca(cerrado(j)); if (cerrado(j)) lleva(); };
     x.send(null);
   } catch (e) { /* si cierre.json no llega, la página sigue normal */ }
-})();</script><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Portal PROFASE · Depuración de CxC / CxP</title><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=7ce4440b3b"></script><script src="js/tabla-pegada.js?v=39e4e89ac1"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=93568945f1"></script><script src="js/bitacora.js?v=14742df021"></script><script src="js/seguimiento.js?v=472416ff75"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/ocultos.js?v=c024042044"></script><script src="js/quo-al-dia.js?v=bc76e2910d"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=448072076e"></script><script src="js/variaciones-calculo.js?v=89786fac75"></script><script src="js/hallazgos.js?v=aefcba6d63"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/cartera-datos.js?v=513dbabba3"></script></head><body>
+})();</script><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Portal PROFASE · Depuración de CxC / CxP</title><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=7ce4440b3b"></script><script src="js/tabla-pegada.js?v=39e4e89ac1"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=93568945f1"></script><script src="js/bitacora.js?v=14742df021"></script><script src="js/seguimiento.js?v=472416ff75"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/ocultos.js?v=c024042044"></script><script src="js/quo-al-dia.js?v=bc76e2910d"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=448072076e"></script><script src="js/variaciones-calculo.js?v=89786fac75"></script><script src="js/hallazgos.js?v=aefcba6d63"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/cartera-datos.js?v=88dc6077c6"></script></head><body>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -1289,6 +1289,36 @@ async function cargaCartera(avance,pre){
   let hechos=ids.length-faltan.length; avance&&avance(hechos,ids.length);
   // al mismo tiempo, los folios fiscales que se van a necesitar al abrir (lo marcado, lo aplicado y lo cancelado en el SAT)
   const pu=pre&&pre.uuids?pre.uuids(fs):null;
+  // 13-nov-2026, de día (Héctor Daniel Nava, 07:01: «Si a todo», a lo que dejó la revisión nocturna: «Comprobar real» midió
+  // 9.6 s para abrir y la pantalla sin contestar 5.2 s seguidos): juntar a todas las empresas cede el paso cada 40 ms
+  // (antes era un solo bloque con todo lo que sigue), cada empresa llega por columnas (js/cartera-datos.js: pesa menos al
+  // pasar del trabajador aparte) y lo de cada quien se pone al final, de una vez. Mismo resultado, renglón por renglón.
+  const cede=(window.PROFASE_MARCA&&window.PROFASE_MARCA.rebanadas)?window.PROFASE_MARCA.rebanadas(40):()=>Promise.resolve();
+  const ci={}; COLS_K.forEach((c,i)=>ci[c]=i);
+  /* 7-dic-2026 (pieza 2 de «lo que falta tras la noche del 7-dic»): cada empresa que llega de la base se arma en cuanto llega,
+     mientras las demás siguen bajando (antes todas al final, después de la última tanda): sus renglones con los números de su
+     propio paquete (su contraparte y sus diccionarios). Al final, en el mismo orden de siempre, a ese mismo renglón solo se le
+     ponen los números de todas (cliente, contraparte y diccionarios), sin crear otro, y las columnas de diccionario ya no se
+     copian a otra lista antes de armar el renglón. Mismo resultado, renglón por renglón. */
+  const DPOS=[[11,'mon'],[14,'cta'],[15,'cl'],[16,'fp'],[18,'ser'],[20,'pl'],[21,'ver'],[28,'rol'],[29,'cc'],[30,'proy']];
+  const PRE=new Map();
+  const armaUna=async(id,o)=>{
+    const C=o.c, nn=o.n!=null?o.n:(C.length?C[0].length:0), col=k=>C[ci[k]]||[];
+    const xMod=col('mod'), xCp=col('cp'), xSal=col('saldo'), xTot=col('total'), xFec=col('fecha'), xMp=col('mp'), xEst=col('est'),
+      xTipo=col('tipo'), xQuo=col('quo'), xTc=col('tc'), xTme=col('tme'), xRegf=col('regf'), xFol=col('folio'), xSub=col('sub'),
+      xIva=col('iva'), xIvr=col('ivaret'), xIsr=col('isrret'), xTer=col('ter'), xMif=col('mif'), xCon=col('conta'), xCic=col('cic'),
+      xIeps=col('ieps'), xDsc=col('dsc');
+    const dMon=col('mon'), dCta=col('cta'), dCl=col('cl'), dFp=col('fp'), dSer=col('ser'), dPl=col('pl'), dVer=col('ver'), dRol=col('rol'),
+      dCc=col('cc'), dProy=col('proy');
+    const rs=new Array(nn);
+    for(let j=0;j<nn;j++){
+      rs[j]=[0,xMod[j],xCp[j],xSal[j],xTot[j],xFec[j],xMp[j],xEst[j],xTipo[j],'',xQuo[j],dMon[j],xTc[j],xTme[j],
+        dCta[j],dCl[j],dFp[j],xRegf[j],dSer[j],xFol[j],dPl[j],dVer[j],xSub[j],xIva[j],xIvr[j],xIsr[j],xTer[j],xMif[j],dRol[j],
+        dCc[j],dProy[j],xCon[j],xCic[j],xIeps[j],xDsc[j]];
+      if((j&4095)===4095) await cede();
+    }
+    PRE.set(id,{o,rs});
+  };
   // tandas parejas (11-nov-2026; antes de 12 en 12 y 4 a la vez; 6-nov-2026: antes una tras otra). 7-dic-2026 (pieza 1 de
   // «lo que falta tras la noche del 7-dic»): el cupo común de js/cartera-datos.js (16 a la vez con los folios, que pasan
   // primero en cuanto salen) y cada tanda suelta su lugar en cuanto llega: abrirla ya no detiene la siguiente
@@ -1300,19 +1330,14 @@ async function cargaCartera(avance,pre){
       fs[id]=d.firma;
     }));
     hechos+=lote.length; avance&&avance(hechos,ids.length);
+    for(const id of lote){ const o=objs[id]; if(o&&o.c&&!PRE.has(id)){ await armaUna(id,o); await cede(); } }
   });
   if(pu) await pu;
-  // 13-nov-2026, de día (Héctor Daniel Nava, 07:01: «Si a todo», a lo que dejó la revisión nocturna: «Comprobar real» midió
-  // 9.6 s para abrir y la pantalla sin contestar 5.2 s seguidos): juntar a todas las empresas cede el paso cada 40 ms
-  // (antes era un solo bloque con todo lo que sigue), cada empresa llega por columnas (js/cartera-datos.js: pesa menos al
-  // pasar del trabajador aparte) y lo de cada quien se pone al final, de una vez. Mismo resultado, renglón por renglón.
-  const cede=(window.PROFASE_MARCA&&window.PROFASE_MARCA.rebanadas)?window.PROFASE_MARCA.rebanadas(40):()=>Promise.resolve();
   const cont=[], ixC={}, gx=(arr,ix,v)=>{ if(v==null) return null; if(!(v in ix)){ ix[v]=arr.length; arr.push(v);} return ix[v]; };
   const regs=META.regimenes.slice(), procs=META.procesos.slice(), ixR={}, ixP={};
   regs.forEach((r,i)=>ixR[r]=i); procs.forEach((p,i)=>ixP[p]=i);
   const dic={}, ixD={}; DIC_K.forEach(k=>{ dic[k]=[]; ixD[k]={}; }); dic.mon.push('MXN'); ixD.mon.MXN=0;
   const cli=[], cp=[], f=[], parte=[], rango={}, kFirma={};
-  const ci={}; COLS_K.forEach((c,i)=>ci[c]=i);
   const cliIx={};
   for(const id of ids){
     const o=objs[id]; if(!o) continue;
@@ -1324,22 +1349,17 @@ async function cargaCartera(avance,pre){
     const loc={}; DIC_K.forEach(k=>{ loc[k]=(o.dic[k]||[]).map(v=>gx(dic[k],ixD[k],v)); });
     const ini=f.length;
     if(o.c){
-      // por columnas (desde el 13-nov-2026): lo mismo que el renglón de abajo, columna por columna
-      const C=o.c, nn=o.n!=null?o.n:(C.length?C[0].length:0), col=k=>C[ci[k]]||[];
-      const dc=k=>{ const a=col(k), L=loc[k], out=new Array(nn); for(let j=0;j<nn;j++){ const v=a[j]; out[j]=v==null?null:L[v]; } return out; };
-      const xMod=col('mod'), xCp=col('cp'), xSal=col('saldo'), xTot=col('total'), xFec=col('fecha'), xMp=col('mp'), xEst=col('est'),
-        xTipo=col('tipo'), xQuo=col('quo'), xTc=col('tc'), xTme=col('tme'), xRegf=col('regf'), xFol=col('folio'), xSub=col('sub'),
-        xIva=col('iva'), xIvr=col('ivaret'), xIsr=col('isrret'), xTer=col('ter'), xMif=col('mif'), xCon=col('conta'), xCic=col('cic'),
-        xIeps=col('ieps'), xDsc=col('dsc');
-      const dMon=dc('mon'), dCta=dc('cta'), dCl=dc('cl'), dFp=dc('fp'), dSer=dc('ser'), dPl=dc('pl'), dVer=dc('ver'), dRol=dc('rol'),
-        dCc=dc('cc'), dProy=dc('proy'), pt=id[0]==='p'?'p':'k';
-      for(let j=0;j<nn;j++){
-        f.push([n,xMod[j],off+xCp[j],xSal[j],xTot[j],xFec[j],xMp[j],xEst[j],xTipo[j],'',xQuo[j],dMon[j],xTc[j],xTme[j],
-          dCta[j],dCl[j],dFp[j],xRegf[j],dSer[j],xFol[j],dPl[j],dVer[j],xSub[j],xIva[j],xIvr[j],xIsr[j],xTer[j],xMif[j],dRol[j],
-          dCc[j],dProy[j],xCon[j],xCic[j],xIeps[j],xDsc[j]]);
-        parte.push(pt);
+      // por columnas (desde el 13-nov-2026): lo mismo que el renglón de abajo, columna por columna; armado en cuanto llegó
+      // (lo guardado en el navegador, aquí) y aquí solo se le ponen los números de todas (7-dic-2026)
+      let p=PRE.get(id); if(!p||p.o!==o){ await armaUna(id,o); p=PRE.get(id); }
+      const rs=p.rs, pt=id[0]==='p'?'p':'k', Ls=DPOS.map(x=>loc[x[1]]), Ps=DPOS.map(x=>x[0]), nd=Ps.length;
+      for(let j=0;j<rs.length;j++){
+        const r=rs[j]; r[0]=n; r[2]=off+r[2];
+        for(let q=0;q<nd;q++){ const pq=Ps[q], v=r[pq]; r[pq]=v==null?null:Ls[q][v]; }
+        f.push(r); parte.push(pt);
         if((j&4095)===4095) await cede();
       }
+      PRE.delete(id);
     } else for(const r of o.f){
       const d=k=>{ const v=r[ci[k]]; return v==null?null:loc[k][v]; };
       f.push([n,r[ci.mod],off+r[ci.cp],r[ci.saldo],r[ci.total],r[ci.fecha],r[ci.mp],r[ci.est],r[ci.tipo],'',r[ci.quo],d('mon'),r[ci.tc],r[ci.tme],

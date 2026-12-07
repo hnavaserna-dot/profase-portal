@@ -38,6 +38,21 @@
     for (var i = 0; i < z.length; i++){
       var e = z[i], v, a, j;
       if (Array.isArray(e)){ c[i] = e; continue; }
+      /* 7-dic-2026 (pieza 2 de «lo que falta tras la noche del 7-dic»): las fechas y los números de Quo repetidos se abren de
+         una sola pasada, sin la lista intermedia (eran dos listas por columna, de las más grandes; menos basura). Igual valor
+         por valor; si algún «cuántas veces» no es entero, como antes. */
+      if (e.r && (e.x === 'f' || e.x === 'q')){
+        var rr = e.r, tot = 0, ok = true, jj, mm, w = 0, ss = 0, qq = e.x === 'q';
+        for (jj = 1; jj < rr.length; jj += 2){ var kk = rr[jj]; if (typeof kk !== 'number' || !(kk >= 0) || kk !== Math.floor(kk)) { ok = false; break; } tot += kk; }
+        if (ok && rr.length % 2 === 0){
+          a = new Array(tot);
+          for (jj = 0; jj < rr.length; jj += 2){
+            var xx = rr[jj], kn = rr[jj + 1];
+            for (mm = 0; mm < kn; mm++){ ss += xx; a[w++] = qq ? String(ss) : (dia[ss] || (dia[ss] = new Date(ss * 864e5).toISOString().slice(0, 10))); }
+          }
+          c[i] = a; continue;
+        }
+      }
       if (e.r){ v = []; var r = e.r; for (j = 0; j < r.length; j += 2){ var x = r[j], k = r[j + 1]; for (var m = 0; m < k; m++) v.push(x); } }
       else v = e.p || [];
       if (e.x === 'f' || e.x === 'q'){
