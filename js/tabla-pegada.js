@@ -61,7 +61,10 @@
     + '.tp-clip.tp-clip{overflow:clip!important}.tp-clip.tp-fr:not([hidden]):not([style*="display: none"]):not([style*="display:none"]){display:flow-root!important}'
     // los títulos: el renglón de verdad, movido por el deslizar de la página
     + '@supports (animation-timeline:view()){'
-    + '.tp-pega-w{view-timeline:--tp-pega block;view-timeline-inset:calc(var(--tp-pega,0px) + var(--tp-b,0px)) 0px}'
+    // (7-dic-2026) mientras está pegado, el recuadro no saca barra de arriba a abajo: si los títulos movidos se pasaran un pelo
+    // del final de la tabla, esa barra le quitaba ancho a la tabla, la pieza soltaba los títulos y al soltarlos se volvían a
+    // pegar, decenas de veces por segundo (el parpadeo de Fernando Cadengo en el Tablero sincronizar)
+    + '.tp-pega-w{overflow-y:hidden;view-timeline:--tp-pega block;view-timeline-inset:calc(var(--tp-pega,0px) + var(--tp-b,0px)) 0px}'
     + 'table.tp-pega>thead>tr{position:relative;z-index:5;animation:tp-pega linear both;animation-timeline:--tp-pega;'
     + 'animation-range:exit-crossing var(--tp-a,0px) exit-crossing var(--tp-z,0px)}'
     + 'table.tp-pega.tp-fondo>thead>tr{background-color:var(--tp-fondo,#fff)}'
@@ -210,7 +213,11 @@
       if (x.pag === undefined) x.pag = deLaPagina(w);
       var hd = tb.tHead, th = hd ? hd.offsetHeight : 0;   // todo el encabezado: títulos, filtros y totales (25-nov-2026)
       var rw = w.getBoundingClientRect(), rt = tb.getBoundingClientRect(), alto = rt.height;
-      var vertical = w.scrollHeight - w.clientHeight > 1;   // el recuadro se desliza por dentro: no se pega
+      // el recuadro se desliza por dentro: no se pega. Lo que los títulos ya pegados (movidos) asomen abajo de la tabla no cuenta:
+      // si contaba, al pasarse un pelo se soltaban, sin moverlos ya no sobraba y se volvían a pegar (7-dic-2026, el parpadeo)
+      var asoma = 0;
+      if (x.peg && hd && hd.rows.length) asoma = Math.max(0, Math.ceil(hd.rows[hd.rows.length - 1].getBoundingClientRect().bottom - rt.bottom));
+      var vertical = w.scrollHeight - w.clientHeight - asoma > 1;
       m.peg = !!x.pag && !vertical && (sobra || (th > 0 && alto > H - P));
       if (m.peg) {
         if (x.fondo === undefined) {
@@ -220,7 +227,9 @@
           x.fondo = tapan ? '' : (fondoDe(tb.tHead) || '#fff');
           x.fondoB = x.b ? fondoDe(x.b.parentElement) : '';   // la barra pegada, con el fondo de donde está
         }
-        m.a = Math.round(rt.top - rw.top); m.mx = Math.max(0, Math.round(alto - th)); m.th = th;
+        // cuánto bajan los títulos: con el alto exacto del encabezado (no el redondeado) y un pixel de holgura, para que nunca se
+        // pasen del final de la tabla (7-dic-2026: con el redondeo se pasaban hasta 1 o 2 pixeles y el recuadro sacaba su barra)
+        m.a = Math.round(rt.top - rw.top); m.mx = Math.max(0, Math.floor(alto - (hd ? hd.getBoundingClientRect().height : 0)) - 1); m.th = th;
         m.b = x.b && sobra && !x.b.hidden ? x.b.offsetHeight : 0;
       }
       return m;
