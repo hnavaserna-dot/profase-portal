@@ -2131,7 +2131,7 @@ button.kpi:focus-visible{outline-offset:-3px}
      usuario en el portal y foto de perfil (la que subió o la que le cargaron), sale esa, la misma que en todo el portal.
      Si no, la foto capturada aquí y, si tampoco, sus iniciales. La base liga colaborador y usuario por el nombre
      (portal/sql/41_fotos_colab.sql, cal_fotos()); la foto la da js/portal.js (PORTAL.fotosDe). */
-  var fotosCrm={}, fotosTimer=0, fotosVez=0;
+  var fotosCrm={}, fotosTimer=0, fotosVez=0, FOTOS0=null, FOTOS0V=null;
   function fotoCrm(c){ var u=c&&c.id&&Object.prototype.hasOwnProperty.call(fotosCrm,c.id)?fotosCrm[c.id]:''; return typeof u==='string'&&/^https:\/\//i.test(u)?u:''; }
   function avatar(c){
     var u=fotoCrm(c);
@@ -2139,24 +2139,40 @@ button.kpi:focus-visible{outline-offset:-3px}
     if(u) return '<span class="av"><img src="'+esc(u)+'" alt="" loading="lazy" decoding="async"></span>';
     return '<span class="av">'+(c&&c.foto&&/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(c.foto)?'<img src="'+esc(c.foto)+'" alt="">':esc(iniciales(c?c.nombre:'')))+'</span>';
   }
+  async function leeFotos(){
+    if(!P||typeof P.fotosDe!=='function') return null;
+    var r=await P.sb.rpc('cal_fotos');
+    if(r.error||!r.data||typeof r.data!=='object') return null;   // la base todavía no lo tiene: sigue como antes
+    var liga=r.data, ids=Object.keys(liga).map(function(k){ return liga[k]; });
+    var url=await P.fotosDe(ids), nuevo={};
+    Object.keys(liga).forEach(function(k){ var u=url[String(liga[k]||'').toLowerCase()]; if(u) nuevo[k]=u; });
+    return nuevo;
+  }
+  /* 7-dic-2026 (revisión nocturna): las fotos se piden al arrancar, junto con lo demás (antes, 400 ms después de que llegaban
+     los colaboradores y luego otra vuelta a la base: en RH › Colaboradores las fotos empezaban a bajar a los ~1.4 s y la
+     pantalla quedaba lista a los 2.1 s). Si ya llegaron cuando llegan los colaboradores, la primera vez se pinta con ellas.
+     Las mismas fotos, en el mismo lugar; se ponen al día igual, cada 3 horas. */
+  function adelantaFotos(){
+    if(FOTOS0||!P||typeof P.fotosDe!=='function') return;
+    FOTOS0=leeFotos().then(function(n){ FOTOS0V=n||null; return n; }, function(){ return null; });
+  }
   async function cargaFotos(){
     var vez=++fotosVez;
     clearTimeout(fotosTimer); fotosTimer=setTimeout(cargaFotos, 3*3600*1000);   // las ligas duran 6 horas
     try{
-      if(!P||typeof P.fotosDe!=='function') return;
-      var r=await P.sb.rpc('cal_fotos');
-      if(r.error||!r.data||typeof r.data!=='object') return;   // la base todavía no lo tiene: sigue como antes
-      var liga=r.data, ids=Object.keys(liga).map(function(k){ return liga[k]; });
-      var url=await P.fotosDe(ids), nuevo={};
-      Object.keys(liga).forEach(function(k){ var u=url[String(liga[k]||'').toLowerCase()]; if(u) nuevo[k]=u; });
+      var p0=FOTOS0; FOTOS0=null;
+      var nuevo=await (p0||leeFotos());
+      if(!nuevo) return;
       if(vez!==fotosVez) return;
-      var antes=JSON.stringify(Object.keys(fotosCrm).sort()), ahora=JSON.stringify(Object.keys(nuevo).sort());
+      var ka=Object.keys(fotosCrm).sort(), kn=Object.keys(nuevo).sort();
+      var antes=JSON.stringify(ka), ahora=JSON.stringify(kn);
+      var igual=antes===ahora&&kn.every(function(k){ return fotosCrm[k]===nuevo[k]; });
       fotosCrm=nuevo;
-      if(antes!==ahora||Object.keys(nuevo).length) render();
+      if(!igual&&(antes!==ahora||kn.length)) render();   // ya se pintó con estas mismas: no se vuelve a pintar
     }catch(e){}
   }
   var fotosPend=0;
-  function pideFotos(){ clearTimeout(fotosPend); fotosPend=setTimeout(cargaFotos, 400); }
+  function pideFotos(){ clearTimeout(fotosPend); if(FOTOS0&&!fotosVez){ cargaFotos(); return; } fotosPend=setTimeout(cargaFotos, 400); }
 
   /* ---------- resumen ---------- */
   function kpi(k,v,s,f){ return '<div class="kpi'+(f?' flag':'')+'"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="s">'+s+'</div></div>'; }
@@ -3602,6 +3618,7 @@ button.kpi:focus-visible{outline-offset:-3px}
       ARR={rc:ya(P.sb.rpc('rh_colab_puedo')), ra:EVMODO?null:ya(P.sb.rpc('rh_ausencias_cal',{p_desde:null,p_hasta:null})),
            rf:EVMODO?null:ya(P.sb.rpc('fuera_ciudad_lista',{p_desde:null,p_hasta:null})), re:EVMODO?ya(P.sb.rpc('ev_estado')):null,
            ag:(RHMODO||EVMODO)?null:ya(P.sb.rpc('agenda_estado'))};   // y el de la agenda (abajo: la barra sale completa de una vez)
+      adelantaFotos();
       var q=await P.sb.rpc('veo_cal');
       if(q.error){ try{ PORTAL.fallaAnota('Calendario: falta un paso en la base', q.error.code); }catch(x){} sinAcceso('El calendario todavía no está activado','Es de nuestro lado, no tuyo; ya quedó avisado. Qué hacer: vuelve a intentar más tarde.'); return; }
       modo=q.data||null;
@@ -3627,7 +3644,9 @@ button.kpi:focus-visible{outline-offset:-3px}
     arrancaAgenda().then(function(){ renderLegend(); });
 
     db.collection('cal_colab').onSnapshot(function(snap){
-      colab=snap.docs.map(limpiaCol).filter(function(c){ return c.nombre; }); cargaCol=true; render(); pideFotos(); pideSinCumple(); pideSueldo();
+      colab=snap.docs.map(limpiaCol).filter(function(c){ return c.nombre; }); cargaCol=true;
+      if(FOTOS0V&&!fotosVez) fotosCrm=FOTOS0V;   // las fotos ya llegaron: la primera vez se pinta con ellas
+      render(); pideFotos(); pideSinCumple(); pideSueldo();
       if(!colabCap) colListo('sc');
     }, function(){ cargaCol=true; toast('Se perdió la conexión con los datos. Recarga la página si no vuelve sola.'); render(); colListo('ya'); });
     db.collection('cal_eventos').onSnapshot(function(snap){
