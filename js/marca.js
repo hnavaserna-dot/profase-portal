@@ -387,7 +387,153 @@
       })().catch(function (e) { cierra(); ko(e); });
     });
   }
+  var PESOS_FMT = '$#,##0.00;-$#,##0.00';   // el de pesos del portal: $1,234.56 y -$1,234.56
+  /* ---------- Formato de pesos en todo Excel que se baja (Héctor Daniel Nava, 8-dic-2026, 12:28: «al descargar todo de
+     todo (crm; q sistemas y todo) al descargar exceles; ya sea en original o con branding profase; lo que sea; todo debe
+     de tener formato de pesos si es de pesos») ----------
+     Una sola pasada en la raíz: guardar() la hace antes de escribir el Excel o su PDF, y la escritura (escribeXlsx() /
+     escribe()) también, para lo que se escribe sin guardar(). Cada número de una columna de dinero sale con el formato de
+     pesos ($1,234.56), con marca o en original, aunque la pantalla no lo haya pedido. Columna de dinero:
+       1. la de un título de dinero (Monto, Importe, Saldo, Subtotal, IVA, ISR, Precio, Costo, Cargo, Abono, Sueldo…);
+       2. la que la pantalla ya puso con miles y dos decimales (#,##0.00), salvo que su título diga que no es dinero;
+       3. «Total», «Valor», «Vencido», «Pagos», «Ingresos», «Diferencia», los meses… si traen centavos, o si su tabla ya
+          tiene otra columna de dinero y casi todo es de 100 o más (así «Tareas» y «Vencidas» del WorkFlow y los conteos de
+          Centauro siguen siendo cuentas);
+       4. una columna sin título conocido (los meses, por ejemplo), si trae centavos y su tabla ya tiene dinero.
+     Nunca: %, tasa, factor, tipo de cambio, «número de…», «días de…», cantidad, folio, días, horas, clientes, tareas…;
+     ni lo que ya trae $, los porcentajes, las fechas o más de dos decimales. Si la columna queda angosta para el formato
+     nuevo, se ensancha (que nunca salga ####). ws.__sinPesos = true deja una hoja como está; ws.__noPesos = [columnas]
+     deja esas columnas. Es la misma función en js/marca.js del CRM y en sitio/js/qc-marca.js de los sistemas Quo (solo
+     cambia el formato de cada lado); si se cambia, se cambia en las dos. */
+  var P_DURO_NO = /^(dias?|horas?|meses|anos?|semanas?|minutos?|documentos|facturas|clientes|tareas|recibos|polizas|registros|movimientos|empresas|usuarios|trabajadores|empleados|personas|timbres|consultas|archivos|renglones|conceptos|cfdi|xml|complementos|cancelad[oa]s|emitid[oa]s|recibid[oa]s)\b|%|porcentaje|por ?ciento|\btasas?\b|factor|coeficiente|\busd\b|dolar|\bdlls?\b|en su moneda|moneda extranjera|\beur(os)?\b|tipo de cambio|^t\.? ?c\.?$|\bnum(ero)?\b|\bno\.|#|cantidad de|cuant[oa]s|\bconteo|\b(dias?|meses|horas?|anos?|semanas?|minutos?) de\b|\btotal de (facturas|clientes|tareas|registros|documentos|movimientos|pagos|timbres|trabajadores|empleados|usuarios|personas|archivos|renglones|consultas|cuentas|empresas|recibos|polizas|cfdi)|folio|uuid|clave|\bid\b|\brfc\b|curp|\bnss\b|telefono|\bc\.?p\.?$|version|codigo postal/;
+  var P_SI = /\$|\bpesos\b|\bmxn\b|monto|importe|saldo|subtotal|\biva\b|\bisr\b|\bieps\b|\bisn\b|retenc|retenid|trasladad|abonos?\b|cargos?\b|\bdebe\b|\bhaber\b|precio|costo|comision|sueldo|salario|\bneto\b|bruto|honorario|por cobrar|cobranza|adeudo|deuda|por vencer|anticipo|descuento|deposito|retiro|gasto|utilidad|perdida|capital|cuota|aguinaldo|prima vacacional|finiquito|liquidacion|percepci|deducci|\bbonos?\b|presupuesto|consumido|prestamo|efectivo|devolucion|a favor|a cargo|tarifa|\brentas?\b|\binteres(es)?\b|recargo|\bmultas?\b|actualizacion|amortizaci|depreciaci|inversion|\bmoi\b|unitario|por pagar|a pagar|reembolso|despensa|\bimss\b|infonavit|\bsar\b|\brcv\b|cesant|aportaci|impuesto|contribuci|base gravable|gravad[oa]|exent[oa]|acreditable|causad[oa]|mensualidad|anualidad|cotizad[oa]|dinero/;
+  var P_TAL_VEZ = /pagad[oa]s?\b|cobrad|facturad|ingresos?\b|egresos?\b|creditos?\b|\btotal(es)?\b|\bvalor\b|\bbase\b|promedio|vencid[oa]s?\b|\bpagos?\b|\bventas?\b|\bcompras?\b|\bcobros?\b|diferencia|acumulado|\bene(ro)?\b|\bfeb(rero)?\b|\bmar(zo)?\b|\babr(il)?\b|\bmay(o)?\b|\bjun(io)?\b|\bjul(io)?\b|\bago(sto)?\b|\bsep(tiembre)?\b|\bset(iembre)?\b|\boct(ubre)?\b|\bnov(iembre)?\b|\bdic(iembre)?\b/;
+  var P_NO = /\bdias?\b|\bhoras?\b|minutos|\bmes(es)?\b|\banos?\b|semanas?|plazo|\bcantidad\b|piezas|unidades|timbres|consultas|registros|clientes|\bfacturas\b|tareas|\bveces\b|usuarios|trabajadores|empleados|personas|\bkg\b|kilos|litros|puntos|calificaci|\bnivel\b|\borden\b|\blugar\b|posicion|ejercicio|periodo|cuenta|renglones|documentos|movimientos|archivos|\bedad\b|antiguedad|semaforo|prioridad|recibos|polizas|empresas|\bcfdi\b|\bxml\b/;
+  function pTxt(v) {
+    if (v && typeof v === 'object') v = v.richText ? v.richText.map(function (t) { return t.text; }).join('') : (v.text != null ? v.text : (v.result != null ? v.result : ''));
+    return v == null ? '' : String(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+  function pNum(v) {
+    if (v && typeof v === 'object' && !(v instanceof Date)) { if (v.formula == null && v.sharedFormula == null) return null; v = v.result; if (v === undefined) return 0; }
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  }
+  // el formato de la celda: '' (General), 'pesos' (ya trae $), 'no' (%, fecha, texto, más de 2 decimales), 'miles2' (#,##0.00) u 'otro'
+  function pFmt(f) {
+    f = String(f || '');
+    if (!f || f === 'General') return '';
+    if (/\$|\[\$|\u00a4/.test(f)) return 'pesos';
+    var s = f.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').replace(/\\./g, '');
+    if (/%|@|[dmyhs]/i.test(s)) return 'no';
+    var m = /\.(0+)/.exec(s), d = m ? m[1].length : 0;
+    if (d > 2) return 'no';
+    return /#,##0\.00/.test(s) && d === 2 ? 'miles2' : 'otro';
+  }
+  function pesos(wb) {
+    if (!wb || wb.__pesos) return; wb.__pesos = true;
+    (wb.worksheets || []).forEach(function (ws) {
+      try {
+        if (ws.__sinPesos) return;
+        var no = ws.__noPesos || [], cabs = [], vistos = {};
+        // los renglones de títulos: los de cabecera() y los que se ven como títulos (dos o más textos y nada más, con relleno)
+        ((ws.__mk && ws.__mk.cab) || []).forEach(function (x) { if (!vistos[x.fila]) { vistos[x.fila] = 1; cabs.push({ fila: x.fila, desde: x.desde, hasta: x.hasta }); } });
+        ws.eachRow({ includeEmpty: false }, function (row, r) {
+          if (vistos[r]) return;
+          var tx = 0, otra = false, rell = 0, c1 = 0, c2 = 0;
+          row.eachCell({ includeEmpty: false }, function (x, c) {
+            var v = x.value; if (v == null || v === '') return;
+            if (typeof v === 'string' || (v && v.richText)) { tx++; if (x.fill && x.fill.type === 'pattern' && x.fill.pattern === 'solid') rell++; c1 = c1 || c; c2 = c; } else otra = true;
+          });
+          if (!otra && tx >= 2 && rell >= 2) { vistos[r] = 1; cabs.push({ fila: r, desde: c1, hasta: c2 }); }
+        });
+        cabs.sort(function (a, b) { return a.fila - b.fila; });
+        cabs.forEach(function (k) { k.t = {}; var row = ws.getRow(k.fila); for (var c = k.desde; c <= k.hasta; c++) k.t[c] = pTxt(row.getCell(c).value).replace(/\d+(\.\d+)? ?%/g, ' ').trim(); });   // «IVA 16%», «Base IVA 0%»: el % es la tasa del dinero de la columna
+        function cabDe(r, c) { var h = null; for (var i = 0; i < cabs.length && cabs[i].fila < r; i++) if (c >= cabs[i].desde && c <= cabs[i].hasta) h = cabs[i]; return h; }
+        var G = {}, lista = [], solos = [];
+        function grupo(r, c) {
+          var h = cabDe(r, c), k = h ? h.fila + ':' + c : null;
+          if (!k) return null;
+          if (!G[k]) { G[k] = { h: h, c: c, t: h.t[c] || '', cen: false, m2: 0, n: 0, nz: 0, gr: 0, celdas: [], bloques: [], max: 0 }; lista.push(G[k]); }
+          return G[k];
+        }
+        var TIPOS = {};
+        function anchoGrande(n) { return n > 4000 ? 99999999.99 : 0; }
+        function tipoDe(f) { var k = f || ''; return TIPOS[k] != null ? TIPOS[k] : (TIPOS[k] = pFmt(k)); }
+        function anota(g, v, f) {
+          var tipo = tipoDe(f);
+          if (tipo === 'pesos' || tipo === 'no') return false;
+          if (g) { g.n++; if (v) g.nz++; if (Math.abs(v) >= 100) g.gr++; if (Math.abs(v - Math.round(v)) > 1e-9) g.cen = true; if (tipo === 'miles2') g.m2++; g.max = Math.max(g.max, Math.abs(v)); }
+          return tipo;
+        }
+        ws.eachRow({ includeEmpty: false }, function (row, r) {
+          if (vistos[r]) return;
+          row.eachCell({ includeEmpty: false }, function (x, c) {
+            if (no.indexOf(c) >= 0) return;
+            var v = pNum(x.value); if (v == null) return;
+            var g = grupo(r, c), tipo = anota(g, v, x.numFmt || ws.getColumn(c).numFmt);
+            if (tipo === false) return;
+            if (g) g.celdas.push(x); else if (tipo === 'miles2') solos.push({ x: x, c: c, v: v });
+          });
+        });
+        (ws.__renglones || []).forEach(function (b) {
+          var est = b.estilos || [], ancho = est.length;
+          (b.filas || []).forEach(function (f) { if (f && f.length > ancho) ancho = f.length; });
+          for (var i = 0; i < ancho; i++) {
+            var c = i + 1; if (no.indexOf(c) >= 0) continue;
+            var g = grupo(b.r0, c), f = (est[i] && est[i].numFmt) || ws.getColumn(c).numFmt, tipo = tipoDe(f), hay = false;
+            if (tipo === 'pesos' || tipo === 'no' || (!g && tipo !== 'miles2')) continue;
+            // de un jalón, sin funciones por celda, y con los primeros 4,000 renglones basta para decidir (el Excel general de
+            // la Cartera: ~180 mil); si hay más, la columna queda del ancho de $99,999,999.99 para que nunca salga ####
+            var n = 0, nz = 0, gr = 0, cen = false, max = anchoGrande(b.filas.length), F = b.filas, lim = Math.min(F.length, 4000);
+            for (var k = 0; k < lim; k++) {
+              var fx = F[k], v = fx ? fx[i] : null;
+              if (typeof v !== 'number') { if (v == null || typeof v !== 'object' || v instanceof Date || (v = pNum(v)) == null) continue; }
+              if (v !== v || v === Infinity || v === -Infinity) continue;
+              n++; var a = v < 0 ? -v : v;
+              if (a) nz++; if (a >= 100) gr++; if (a > max) max = a; if (!cen && a % 1 > 1e-9 && 1 - a % 1 > 1e-9) cen = true;
+            }
+            if (!n) continue;
+            hay = true;
+            if (g) { g.n += n; g.nz += nz; g.gr += gr; g.cen = g.cen || cen; g.max = Math.max(g.max, max); if (tipo === 'miles2') g.m2 += n; }
+            if (hay && g) g.bloques.push({ b: b, i: i }); else if (hay) solos.push({ b: b, i: i, c: c });
+          }
+        });
+        // quién es dinero: primero lo seguro (título o #,##0.00), luego lo dudoso si trae centavos o su tabla ya tiene dinero
+        var conDinero = {};
+        lista.forEach(function (g) {
+          var t = g.t; if (!g.n) return;
+          if (P_DURO_NO.test(t)) g.si = false;
+          else if (P_SI.test(t)) g.si = true;
+          else if (P_NO.test(t)) g.si = false;
+          else if (g.m2 && !P_TAL_VEZ.test(t)) g.si = true;
+          if (g.si) conDinero[g.h.fila] = 1;
+        });
+        lista.forEach(function (g) {
+          if (g.si == null && g.n && P_TAL_VEZ.test(g.t) && (g.cen || g.m2)) { g.si = true; conDinero[g.h.fila] = 1; }
+        });
+        lista.forEach(function (g) {   // sin centavos: si su tabla tiene dinero y casi todo es de 100 o más (lo que se cuenta casi nunca)
+          if (g.si == null && g.n && P_TAL_VEZ.test(g.t)) g.si = !!(conDinero[g.h.fila] && g.nz && g.gr * 2 >= g.nz);
+        });
+        lista.forEach(function (g) { if (g.si == null && g.n) g.si = !!(g.cen && conDinero[g.h.fila]); });
+        function ancho(c, max) {
+          var t = Math.round(max).toLocaleString('en-US').length + 5, col = ws.getColumn(c);
+          if ((col.width || 9) < t) col.width = Math.min(t, 30);
+        }
+        lista.forEach(function (g) {
+          if (!g.si) return;
+          g.celdas.forEach(function (x) { x.numFmt = PESOS_FMT; });
+          g.bloques.forEach(function (z) { var e = z.b.estilos || (z.b.estilos = []); e[z.i] = Object.assign({}, e[z.i] || {}, { numFmt: PESOS_FMT }); });
+          ancho(g.c, g.max);
+        });
+        solos.forEach(function (s) {
+          if (s.x) { s.x.numFmt = PESOS_FMT; ancho(s.c, Math.abs(s.v)); }
+          else { var e = s.b.estilos || (s.b.estilos = []); e[s.i] = Object.assign({}, e[s.i] || {}, { numFmt: PESOS_FMT }); }
+        });
+      } catch (e) { /* si algo no se pudo leer, la hoja baja como siempre */ }
+    });
+  }
+
   async function escribeXlsx(wb, op) {
+    pesos(wb);
     var n = 0;
     wb.worksheets.forEach(function (ws) { n += ws.rowCount; (ws.__renglones || []).forEach(function (b) { n += b.filas.length; }); });
     if (((op && op.aparte) || n >= XLSX_APARTE) && typeof Worker !== 'undefined' && typeof MessageChannel !== 'undefined') {
@@ -453,6 +599,7 @@
 
   async function guardar(wb, nombre, op) {
     try {
+      pesos(wb);   // formato de pesos en toda columna de dinero, con marca u original (8-dic-2026)
       if (PIDE_PDF && Date.now() - PIDE_PDF < 180000) {
         PIDE_PDF = 0;
         var base = String(nombre || 'PROFASE').replace(/\.xls[xm]?$/i, '');
@@ -687,6 +834,7 @@
   }
   /* El PDF de un libro de Excel ya armado (todas sus hojas visibles), con la marca PROFASE */
   async function pdfDeLibro(wb) {
+    pesos(wb);
     materializa(wb);   // los renglones anotados con renglones() (12-nov-2026), antes de leer el libro
     var jsPDF = await pdfJS();
     var hojas = wb.worksheets.filter(function (ws) { return ws.state !== 'hidden' && ws.state !== 'veryHidden' && !(ws.__pdf && ws.__pdf.omitir); }).map(bloquesDe);
@@ -782,7 +930,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', vigila); else vigila();
 
   window.PROFASE_MARCA = { logo: LOGO, marcaAgua: MARCA_AGUA, tablaPDF: tablaPDF, colores: C, fuente: FUENTE, subtitulo: SUB,
-    excelJS: excelJS, libro: libro, encabezado: encabezado, cabecera: cabecera, cuerpo: cuerpo, borde: borde,
+    excelJS: excelJS, libro: libro, pesos: pesos, encabezado: encabezado, cabecera: cabecera, cuerpo: cuerpo, borde: borde,
     impresion: impresion, guardar: guardar, escribeXlsx: escribeXlsx, cede: cede, rebanadas: rebanadas,
     renglones: renglones, materializa: materializa,
     pdfJS: pdfJS, marcaPDF: marcaPDF, encabezadoPDF: encabezadoPDF, marcaAguaPDF: marcaAguaPDF, sellaPDF: sellaPDF,
