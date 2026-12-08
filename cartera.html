@@ -5401,6 +5401,20 @@ function aplSep(ws,col,f1,f2){
   for(let f=f1;f<=f2;f++){ const x=ws.getCell(f,col); x.value=null; x.fill={type:'pattern',pattern:'none'}; x.border={}; }
 }
 // op: {gen: true, lineas: [...]} con varias empresas (facs ya en el orden de la pantalla)
+// los anticipos y notas (de las hojas de documentos) relacionados con unas facturas, cada uno una vez, y sus cifras: el
+// recuadro de cuadre de Clientes y Proveedores y la hoja «CRM vs QUO» (8-dic-2026) usan esta misma cuenta
+function aplCuadreDe(ext){
+  const extS=new Set(ext.docs), qFin=new Map();
+  const queda=x=>{ if(!qFin.has(x)){ const R=aplDocFilas(x,ext.deDoc); qFin.set(x,{favor:R.favor,se:R.filas.reduce((a,y)=>a+(y.se||0),0)}); }
+    const q=qFin.get(x); return q.favor-q.se; };
+  const docs=ds=>{ const q={set:new Set(ds),n:ds.length,tot:0,sal:0,se:0,qa:0,qn:0};
+    ds.forEach(x=>{ queda(x); const y=qFin.get(x), se=cent(y.se), qd=cent(y.favor-se);   // cada cifra como en su renglón de Anticipos o Notas
+      q.tot+=cent(Math.abs(x.total||0)); q.sal+=cent(y.favor); q.se+=se; if(esNota(x)) q.qn+=qd; else q.qa+=qd; });
+    ['tot','sal','se','qa','qn'].forEach(k=>q[k]=cent(q[k])); return q; };
+  const facs=lista=>{ const u=new Set(); lista.forEach(F2=>{ (F2.apl.length?F2.apl.flatMap(o=>o.docs):F2.prim?F2.prim.docs:[]).forEach(x=>{ if(extS.has(x)) u.add(x); }); });
+    return docs([...u]); };
+  return {queda,docs,facs};
+}
 function hojaApl(wb,nombre,facs,c,corte,op){
   op=op||{};
   const MK=window.PROFASE_MARCA, ws=wb.addWorksheet(nombre), gen=!!op.gen, sx=gen?2:0, lado=nombre==='Proveedores'?1:0;
@@ -5409,21 +5423,13 @@ function hojaApl(wb,nombre,facs,c,corte,op){
   const fb=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones · '+nombre,lineas:(gen?op.lineas:[c[1]+' · '+c[2],
     'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]).concat(['El recuadro de la derecha cuenta cada anticipo o nota de crédito una sola vez.',APL_SIMULA])});
   // lo que le queda a cada anticipo o nota después de todas sus aplicaciones del Excel (las de su hoja)
-  const ext=op.ext||{deDoc:new Map(),docs:[]}, extS=new Set(ext.docs), qFin=new Map();
-  const quedaFin=x=>{ if(!qFin.has(x)){ const R=aplDocFilas(x,ext.deDoc); qFin.set(x,{favor:R.favor,se:R.filas.reduce((a,y)=>a+(y.se||0),0)}); }
-    const q=qFin.get(x); return q.favor-q.se; };
+  const ext=op.ext||{deDoc:new Map(),docs:[]}, CU=aplCuadreDe(ext), quedaFin=CU.queda;
   aplBandas(ws,fb,APL_XBANDAS,sx);
   // 19-nov-2026 (Fernando Cadengo: «los totales … tanto en la franja de abajo como … arriba»; escogió «Arriba de los
   // títulos»): la franja, el renglón de totales y los títulos; los totales se quedan fijos al bajar y, como el filtro
   // empieza en los títulos, suman solo lo filtrado sin esconderse
   const ft=fb+1, f0=fb+2, monDoc=APL_XDOC.map(i=>i+1+sx), ci=k=>APL_XI[k]+1+sx, BX=7;   // el recuadro de cuadre, de los renglones 5 a 10 (BX: «Relacionados»)
-  // los anticipos y notas (de las hojas de documentos) relacionados con unas facturas, cada uno una vez, y sus cifras
-  const aplXDocsDe=ds=>{ const q={set:new Set(ds),n:ds.length,tot:0,sal:0,se:0,qa:0,qn:0};
-    ds.forEach(x=>{ quedaFin(x); const y=qFin.get(x), se=cent(y.se), qd=cent(y.favor-se);   // cada cifra como en su renglón de Anticipos o Notas
-      q.tot+=cent(Math.abs(x.total||0)); q.sal+=cent(y.favor); q.se+=se; if(esNota(x)) q.qn+=qd; else q.qa+=qd; });
-    ['tot','sal','se','qa','qn'].forEach(k=>q[k]=cent(q[k])); return q; };
-  const aplXDocs=lista=>{ const u=new Set(); lista.forEach(F2=>{ (F2.apl.length?F2.apl.flatMap(o=>o.docs):F2.prim?F2.prim.docs:[]).forEach(x=>{ if(extS.has(x)) u.add(x); }); });
-    return aplXDocsDe([...u]); };
+  const aplXDocsDe=CU.docs, aplXDocs=CU.facs;
   ws.getRow(f0).values=cols; MK.cabecera(ws,f0,1,nc,{derecha:mon.concat(monDoc,[ci('dias'),ci('ddias')]),alto:44});   // títulos de hasta 3 renglones
   let n=f0+1;
   const vals=new Map();   // lo que lleva cada factura en su renglón: de ahí salen los resultados de los totales
@@ -5539,10 +5545,12 @@ async function exportaAplicaciones(ci){
   MK.cuerpo(ws,f0+1,f0+filas.length,1,3);
   aplResumenExtra(ws,f0+filas.length+2,facs,ext);
   MK.impresion(ws,{vertical:true});
+  const cq=wb.addWorksheet('CRM vs QUO');   // 8-dic-2026: el cruce con el Tablero QUO, después del Resumen (se llena al final)
   const top=wb.addWorksheet('Top 10'), corte=xd(M.generado||iso(TODAY));
   const cli=[hojaApl(wb,'Clientes',de(0),c,corte,{ext}),hojaApl(wb,'Proveedores',de(1),c,corte,{ext})];
   const docs=aplHojasExtra(wb,ext,{gen:false,orden:[ci],lineas:[c[1]+' · '+c[2],'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]});
-  apl6Llena({wb,gen:false,emps:[ci],lineas:[c[1]+' · '+c[2]],ext,cli,docs,V6,top,glo:wb.addWorksheet('Glosario')});
+  apl6Llena({wb,gen:false,emps:[ci],lineas:[c[1]+' · '+c[2]],ext,cli,docs,V6,top,glo:wb.addWorksheet('Glosario'),
+    cq,facs,vig:facs,lados:[0,1]});
   const mm=String(TODAY.getMonth()+1).padStart(2,'0');
   return descargaXlsx(wb,(mm+' Aplicaciones '+c[1]).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.xlsx');
 }
@@ -5589,7 +5597,7 @@ function ventanaAplGen(){
   grupo('Lado','lado',[['2','Clientes y proveedores'],['0','Solo clientes',plural(nl(0),'factura','facturas')],['1','Solo proveedores',plural(nl(1),'factura','facturas')]]);
   grupo('Qué facturas','que',[['t','Todas las que tienen saldo','También las que no tienen relación y las quitadas, como el Excel de la pestaña Aplicaciones de cada empresa.'],
     ['a','Solo donde se aplica algo','Las que se netean o se reducen; en Anticipos y Notas de crédito, solo los que se aplican.']]);
-  body.appendChild(el('p','enota','Trae un Diagnóstico por empresa, Trabajo por tipo, Resumen, Top 10, Clientes, Proveedores, Anticipos, Notas de crédito, Canceladas y Glosario. Simulación: no cambia saldos en QUO ni en la Cartera. Sale con la marca PROFASE.'));
+  body.appendChild(el('p','enota','Trae un Diagnóstico por empresa, Trabajo por tipo, Resumen, CRM vs QUO, Top 10, Clientes, Proveedores, Anticipos, Notas de crédito, Canceladas y Glosario. Simulación: no cambia saldos en QUO ni en la Cartera. Sale con la marca PROFASE.'));
   const pie=el('div','sheet-f'); pie.appendChild(boton('Cancelar','g',cierraOv2));
   pie.appendChild(boton('Generar','',()=>{ cierraOv2(); generaAplGen(); }));
   const s=sheet2('Excel de aplicaciones','Anticipos y notas de crédito que se podrían aplicar a facturas con saldo',body,pie);
@@ -5667,6 +5675,7 @@ async function exportaAplGeneral(paso,op){
   const base=aplGenBase().filter(r=>op.lado==null||ladoFac(r)===op.lado);
   const rk=rangosPantalla(ROWS.filter(r=>pasa(r)));
   let facs=aplFacsDe(base);
+  const todas=facs;   // «CRM vs QUO»: todas las vigentes con saldo, también con «solo donde se aplica algo»
   if(op.solo) facs=facs.filter(x=>x.aplicado>0.005);
   if(!facs.length) throw new Error('Ninguna factura con aplicaciones cumple con los filtros');
   const ord=(a,b)=>{ const ea=D.cli[a.r.cli], eb=D.cli[b.r.cli];
@@ -5691,12 +5700,14 @@ async function exportaAplGeneral(paso,op){
   // 3-dic-2026 (versión 6 de Fernando Barbosa): un Diagnóstico por empresa y el Trabajo por tipo primero; se llenan al final
   const V6=apl6Hojas(wb,orden);
   hojaAplResumen(wb,facs,lineas,ext);
+  const cq=wb.addWorksheet('CRM vs QUO');   // 8-dic-2026: el cruce con el Tablero QUO, después del Resumen (se llena al final)
   const top=wb.addWorksheet('Top 10'), cli=[null,null];
   const lados=op.lado==null?[0,1]:[op.lado];
   lados.forEach(l=>{ const f=facs.filter(x=>ladoFac(x.r)===l); if(f.length||lados.length===1) cli[l]=hojaApl(wb,l===0?'Clientes':'Proveedores',f,null,corte,{gen:true,lineas,ext}); });
   const docs=aplHojasExtra(wb,ext,{gen:true,orden,lineas});
   paso('Armando el diagnóstico…'); await espera();
-  apl6Llena({wb,gen:true,emps:orden,lineas,ext,cli,docs,V6,top,glo:wb.addWorksheet('Glosario')});
+  apl6Llena({wb,gen:true,emps:orden,lineas,ext,cli,docs,V6,top,glo:wb.addWorksheet('Glosario'),
+    cq,facs,vig:todas.filter(x=>emps.has(x.r.cli)),lados});
   paso('Guardando archivo…'); await espera();
   const mm=String(TODAY.getMonth()+1).padStart(2,'0');
   return descargaXlsx(wb,(mm+' Aplicaciones '+(una?una[1]:gr1||'General')).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()+'.xlsx');
@@ -6028,7 +6039,7 @@ function aplHojasExtra(wb,ext,o){
 /* ── Excel de aplicaciones «versión 6» (3-dic-2026, Fernando Cadengo con el Excel de Fernando Barbosa; Barbosa contestó en la
    pregunta excel-aplicaciones-barbosa: un Diagnóstico por empresa y las celdas amarillas vacías; Fernando: Trabajo por tipo y
    Top 10 en una sola pestaña con todas las empresas, «a, sí, así es»). Van en los dos Excel (el general y el de la pestaña
-   Aplicaciones de cada empresa), en este orden: Diagnóstico (uno por empresa), Trabajo por tipo, Resumen, Top 10, Clientes,
+   Aplicaciones de cada empresa), en este orden: Diagnóstico (uno por empresa), Trabajo por tipo, Resumen, CRM vs QUO (8-dic-2026), Top 10, Clientes,
    Proveedores, Anticipos, Notas de crédito, Canceladas y Glosario. Sus cifras son fórmulas de Excel sobre las pestañas de
    detalle (SUMIFS, COUNTIFS y MAXIFS), con su resultado ya puesto (el PDF lo usa) y que se recalculan al abrir; cada tabla
    trae su «✓ Cuadra» contra las cifras del Resumen. Simulación, como todo lo de Aplicaciones: no cambia saldos. ── */
@@ -6067,7 +6078,7 @@ const apl6Mas=xs=>xs.length?{f:xs.map(x=>x.f).join('+'),r:cent(xs.reduce((s,x)=>
 const apl6F=(x,res)=>({formula:x.f!=null?x.f:x,result:res!=null?res:x.r});
 // las pestañas nuevas, vacías, en su lugar (se llenan al final con apl6Llena); emps: las empresas del Excel, en su orden
 function apl6Hojas(wb,emps){
-  const usados=new Set(['Resumen','Top 10','Clientes','Proveedores','Anticipos','Notas de crédito','Canceladas','Glosario','Trabajo por tipo']);
+  const usados=new Set(['Resumen','CRM vs QUO','Top 10','Clientes','Proveedores','Anticipos','Notas de crédito','Canceladas','Glosario','Trabajo por tipo']);
   const diag=emps.map(ci=>{
     let nom=emps.length===1?'Diagnóstico':('Diagnóstico · '+String(D.cli[ci][1]||'')).replace(/[\[\]:*?\/\\]+/g,' ').replace(/\s+/g,' ').trim().slice(0,31).trim();
     for(let k=2;usados.has(nom.toUpperCase());k++) nom=nom.slice(0,31-String(k).length-1)+' '+k;
@@ -6268,6 +6279,7 @@ function apl6Llena(ctx){
     [['1. Diagnóstico','Resumen ejecutivo de cada empresa (con varias, una pestaña «Diagnóstico · empresa» por cada una): cuánto se puede depurar, por qué importa y qué trabajo implica. Empiece aquí.'],
      ['2. Trabajo por tipo','La tabla de trabajo del Diagnóstico separada en anticipos y notas de crédito, de clientes y de proveedores, con su cuadre contra el Resumen.'],
      ['3. Resumen','Las cifras por tipo (clientes y proveedores) y su cuadre contra el detalle.'],
+     ['3b. CRM vs QUO','El cruce con el Tablero QUO, por lado: anticipos y notas de crédito (con las canceladas que siguen con saldo) y facturas (las vigentes con saldo más las canceladas con saldo = lo que hay en QUO). Cada documento se cuenta una sola vez.'],
      ['4. Top 10','Los clientes y proveedores que concentran el saldo a favor sin aplicar.'],
      ['5. Clientes / Proveedores','Cada factura con saldo y el anticipo o la nota de crédito que se le puede aplicar.'],
      ['6. Anticipos / Notas de crédito','Un renglón por anticipo o nota: cuánto saldo tiene, a qué factura(s) se aplica y cuánto le quedaría. Si se relaciona con varias facturas, aparecen en el mismo renglón separadas con «+», y el detalle de cuánto se aplica a cada una está en «Se aplica por factura (detalle)».'],
@@ -6319,7 +6331,78 @@ function apl6Llena(ctx){
     pon('queda',L('queda')+'=('+N.f+')',T.n===N.r);
     pon('wq','ROUND('+L('wq')+'-('+sQ.f+'),2)=0',Math.abs(T.q-sQ.r)<0.005);
   });
+  if(ctx.cq) aplCrmQuoLlena(ctx);
   ctx.wb.calcProperties=Object.assign({},ctx.wb.calcProperties,{fullCalcOnLoad:true});   // que Excel recalcule al abrir
+}
+/* ── «CRM vs QUO» (8-dic-2026, Fernando Cadengo con el dibujo de Fernando Barbosa: «una hoja nueva con estas tablas que la
+   hoja se llame CRM vs QUO»; «sí, así es»; nivel 1). Va después del Resumen en los dos Excel de aplicaciones: el cruce con el
+   Tablero QUO, cada documento una sola vez. Por lado (proveedores primero, como el dibujo): el cuadre de anticipos y notas
+   (relacionados, sin relación y su total con ✓ contra Anticipos y Notas de crédito; luego las canceladas que siguen en el
+   Tablero con saldo y el total con ellas) y el de facturas (todas las vigentes con saldo, no solo las de la pestaña, más las
+   canceladas con saldo que siguen en el Tablero: lo de facturas en QUO). En el Excel general, primero todas las empresas y
+   luego un bloque por empresa. El recuadro de Clientes y Proveedores no cambia. Simulación: no cambia saldos. ── */
+function aplCrmQuoLlena(ctx){
+  const ws=ctx.cq, E=apl6Est(ws), {MK}=E, gen=!!ctx.gen, ext=ctx.ext, CU=aplCuadreDe(ext);
+  const AN=ctx.docs['Anticipos'], NC=ctx.docs['Notas de crédito'], LT=l=>l===0?'Cliente':'Proveedor', LP=l=>l===0?'clientes':'proveedores';
+  const PE=l=>l===0?'Clientes':'Proveedores', lados=(ctx.lados||[0,1]).slice().sort((a,b)=>b-a);   // proveedores primero
+  [64,18,18,18,13,20].forEach((w,i)=>ws.getColumn(i+1).width=w);
+  const corte='Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora;
+  let r=MK.encabezado(ctx.wb,ws,6,{titulo:'CRM vs QUO · cuadre con el Tablero QUO',lineas:(gen?ctx.lineas.slice(0,2):[ctx.lineas[0]]).concat([corte,
+    'Facturas, anticipos y notas de crédito del CRM contra lo que sigue en el Tablero QUO, con las canceladas que todavía tienen saldo. Cada documento se cuenta una sola vez.',APL_SIMULA])});
+  const porCi=(xs,k)=>{ const m=new Map(); xs.forEach(x=>{ const ci=k(x); let a=m.get(ci); if(!a) m.set(ci,a=[]); a.push(x); }); return m; };
+  const fR=porCi(ctx.facs||[],x=>x.r.cli), vR=porCi(ctx.vig||[],x=>x.r.cli), dR=porCi(ext.docs,d=>d.cli);
+  const de=(m,ci)=>ci==null?[...m.values()].flat():(m.get(ci)||[]);
+  const canDe=ci=>!ext.can?[]:(ci==null?[...ext.can.values()].flat():(ext.can.get(ci)||[])).filter(Boolean).filter(x=>Math.abs(+x.cd.saldo||0)>0.005);
+  const canQ=xs=>{ const q={n:xs.length,tot:0,sal:0,se:0,q:0}; xs.forEach(x=>{ q.tot+=cent(Math.abs(+x.cd.total||0)); q.sal+=cent(Math.abs(+x.cd.saldo||0)); });
+    q.tot=cent(q.tot); q.sal=q.q=cent(q.sal); return q; };
+  const MONC=[2,3,4,6], az=x=>{ x.font=E.fo(10,true,E.az); };
+  const cab=t=>{ E.texto(r,t,{b:true,c:E.az,hasta:6}); r++;
+    ws.getRow(r).values=['Concepto','Total del documento','Saldo del documento','Se aplica','Documentos','Saldo del documento quedaría'];
+    MK.cabecera(ws,r,1,6,{derecha:[2,3,4,5,6],alto:30}); r++; };
+  const fila=(t,q,neg)=>{ ws.getRow(r).values=[t,q.tot,q.sal,q.se,q.n,q.q]; MONC.forEach(k=>ws.getCell(r,k).numFmt=RCX_MON);
+    ws.getCell(r,1).alignment={wrapText:true,vertical:'middle'}; if(neg) for(let k=1;k<=6;k++) az(ws.getCell(r,k)); return r++; };
+  const suma=(t,fs)=>{ const v=[t]; for(let k=2;k<=6;k++){ const L=colL(k-1), res=fs.reduce((s2,f)=>s2+(+apl6V(ws.getCell(f,k).value)||0),0);
+      v.push({formula:fs.map(f=>L+f).join('+'),result:k===5?res:cent(res)}); }
+    ws.getRow(r).values=v; MONC.forEach(k=>ws.getCell(r,k).numFmt=RCX_MON); ws.getCell(r,1).alignment={wrapText:true,vertical:'middle'};
+    for(let k=1;k<=6;k++) az(ws.getCell(r,k)); return r++; };
+  const cierra=a=>{ MK.cuerpo(ws,a,r-1,1,6); r++; };
+  const bloque=ci=>{
+    if(ext.can&&ci!=null&&ext.can.get(ci)===null){ E.texto(r,'No se pudieron traer sus canceladas: las tablas van sin ellas. Qué hacer: vuelve a bajar el Excel en unos minutos.',{gris:true,i:true,hasta:6}); r++; }
+    lados.forEach(l=>{
+      cab('Cuadre de anticipos y notas de crédito · '+LP(l)+' · cada documento se cuenta una sola vez');
+      const a=r, rel=CU.facs(de(fR,ci).filter(x=>ladoFac(x.r)===l)), sin=CU.docs(de(dR,ci).filter(d=>ladoDoc(d)===l&&!rel.set.has(d)));
+      const q=x=>({n:x.n,tot:x.tot,sal:x.sal,se:x.se,q:cent(x.qa+x.qn)});
+      const f1=fila('Relacionados con facturas de la pestaña '+PE(l),q(rel)), f2=fila('Sin relación o que no se pueden aplicar (no aparecen en la pestaña '+PE(l)+')',q(sin));
+      const ft=suma('Total de anticipos y notas de crédito de '+LP(l),[f1,f2]);
+      // ✓ contra las pestañas Anticipos y Notas de crédito (como el recuadro de Clientes y Proveedores)
+      { ws.getCell(r,1).value='Cuadre con las pestañas Anticipos y Notas de crédito';
+        const c=x=>[[APL_DI.lado+x.sx,'=',LT(l)]].concat(gen&&ci!=null?[[2,'=',D.cli[ci][1]]]:[]);
+        const S=k=>apl6Mas([AN,NC].map(x=>apl6Q(x).sum(k+x.sx,c(x)))), N=apl6Mas([AN,NC].map(x=>apl6Q(x).cnt(c(x))));
+        [[2,S(7)],[3,S(APL_DI.saldo)],[4,S(APL_DI.se)],[5,N],[6,S(APL_DI.queda)]].forEach(([k,x])=>{ const L=colL(k-1)+ft, v=+apl6V(ws.getCell(ft,k).value)||0;
+          const ok=k===5?v===x.r:Math.abs(v-x.r)<0.005, cond=k===5?L+'=('+x.f+')':'ROUND('+L+'-('+x.f+'),2)=0';
+          const y=ws.getCell(r,k); y.value=apl6F('IF('+cond+',"✓","✗ Revisar")',ok?'✓':'✗ Revisar'); y.alignment={horizontal:'right'}; });
+        for(let k=1;k<=6;k++) ws.getCell(r,k).font=E.fo(9,false,'FF5A6577',{italic:true}); r++; }
+      const fc=fila('Canceladas que siguen en el Tablero QUO con saldo (pestaña Canceladas)',canQ(canDe(ci).filter(x=>x.lado===l&&x.kind!=='fac')));
+      suma('Total de anticipos y notas de crédito de '+LP(l)+' (incluyendo canceladas con saldo)',[ft,fc]);
+      cierra(a); });
+    lados.forEach(l=>{
+      cab('Cuadre de facturas · '+LP(l)+' · cada documento se cuenta una sola vez');
+      const a=r, vg=de(vR,ci).filter(x=>ladoFac(x.r)===l), q={n:vg.length,tot:0,sal:0,se:0,q:0};
+      vg.forEach(x=>{ const d=x.r, ap=x.aplicado>0.005; q.tot+=cent(Math.abs(d.total||0)); q.sal+=cent(d.saldo); if(ap) q.se+=cent(x.aplicado); q.q+=cent(ap?x.queda:d.saldo); });
+      ['tot','sal','se','q'].forEach(k=>q[k]=cent(q[k]));
+      const f1=fila('Facturas vigentes con saldo (todas las del Tablero QUO, no solo las de la pestaña '+PE(l)+')',q);
+      const f2=fila('Facturas canceladas con saldo que siguen en el Tablero QUO (pestaña Canceladas)',canQ(canDe(ci).filter(x=>x.lado===l&&x.kind==='fac')));
+      suma('Total de facturas en el sistema QUO',[f1,f2]);
+      cierra(a); });
+  };
+  if(!ext.can){ E.texto(r,'No se pudo saber qué está cancelado: las tablas van sin las canceladas. Qué hacer: vuelve a bajar el Excel en unos minutos.',{b:true,c:'FFC0392B',hasta:6}); r+=2; }
+  if(!gen) bloque(ctx.emps[0]);
+  else {
+    if(ctx.emps.length>1){ E.franja(r,'Todas las empresas del Excel · '+plural(ctx.emps.length,'empresa','empresas'),6); r++; bloque(null); }
+    ctx.emps.forEach(ci=>{ const e=D.cli[ci]; E.franja(r,(e[3]||'Sin grupo')+' · '+e[1]+' · '+e[2],6); r++; bloque(ci); });
+  }
+  E.texto(r,'Las facturas vigentes son todas las que tienen saldo en el Tablero QUO con los filtros del Excel; lo marcado «Fuera del reporte» en la Cartera no entra. Las canceladas son las de la pestaña Canceladas que todavía tienen saldo. Los términos se explican en la pestaña «Glosario».',{gris:true,i:true,sz:9,hasta:6,alto:40});
+  MK.impresion(ws,{vertical:true});
 }
 // los bloques del Resumen de una empresa (Concepto, y una columna por grupo): anticipos y notas, y canceladas
 function aplResumenExtra(ws,n,facs,ext){
