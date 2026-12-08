@@ -1588,17 +1588,25 @@ async function armaFilas(meta,filas,extra){
   const porFecha=new Map(), fechaDe=iso=>{ let x=porFecha.get(iso); if(!x){ const dd=days(iso); x=[dd,ageKey(dd)]; porFecha.set(iso,x); } return x; };
   const porCli=extra.cli.map(c=>({grupo:c[3],cliNom:c[1],rfcCli:c[2]||'',cont:(c[4]||[]).map(i=>meta.contadores[i]),
     reg:(c[5]==null?null:meta.regimenes[c[5]]),proc:(c[6]||[]).map(i=>meta.procesos[i])}));
-  const out=new Array(filas.length);
-  for(let ix=0;ix<filas.length;ix++){
-    const r=filas[ix], fd=fechaDe(r[5]), c=porCli[r[0]];
-    const alerta=!!(r[4]&&Math.abs(r[3])>Math.abs(r[4])+0.02);
-    out[ix]={cli:r[0],mod:r[1],cp:r[2],saldo:r[3],total:r[4],fecha:r[5],alerta,
+  /* Los montos, más ligeros (8-dic-2026; prompt «claude/CRM - Cartera, ~380 MB de memoria con los datos de verdad» del 7-dic;
+     Héctor Daniel Nava, 10:08: «Haz de una vez aquí lo de la cartera por columnas, autorizado»). En Chrome, un dato que en
+     todos los renglones es número con decimales se guarda en su propia cajita (~12 bytes), aunque valga 0: los diez montos
+     de cada renglón eran diez cajitas. Si el primer renglón que se arma los trae vacíos (FILA_VACIA), Chrome los guarda
+     como cualquier dato: los enteros (0, 1, 1160) van sin cajita y los de decimales usan la que ya traían al llegar, sin
+     copiarla; el saldo que es igual al total usa la misma, y el tipo de cambio repetido, la primera que se vio. Se leen
+     igual que siempre (r.saldo, r.total…: el dato, sin función de por medio) y valen lo mismo. La prueba de la huella
+     (extra/_cartera_filas_iguales.py) revisa que los 51 datos de cada renglón salgan iguales. */
+  const TCS=new Map(), comun=v=>{ if(typeof v!=='number'||Number.isInteger(v)) return v; const x=TCS.get(v); if(x!==undefined) return x; TCS.set(v,v); return v; };
+  const fila=(r,ix)=>{
+    const fd=fechaDe(r[5]), c=porCli[r[0]], tot=r[4];
+    const alerta=!!(tot&&Math.abs(r[3])>Math.abs(tot)+0.02);
+    return {cli:r[0],mod:r[1],cp:r[2],saldo:(r[3]===tot&&r[3]!==0)?tot:r[3],total:tot,fecha:r[5],alerta,
       mp:extra.mp[r[6]],est:extra.est[r[7]],tipo:extra.tipo[r[8]],uuid:r[9]||'',quo:String(r[10]||''),
       dias:fd[0],age:fd[1],grupo:c.grupo,cliNom:c.cliNom,rfcCli:c.rfcCli,
       cont:c.cont,
       reg:c.reg,
       proc:c.proc,
-      mon:dx('mon',r[11])||'MXN',tc:r[12],tme:r[13],
+      mon:dx('mon',r[11])||'MXN',tc:comun(r[12]),tme:comun(r[13]),
       cta:dx('cta',r[14]),cl:dx('cl',r[15]),fp:dx('fp',r[16]),regf:r[17],
       serie:dx('ser',r[18]),folio:r[19]||'',pl:dx('pl',r[20]),ver:dx('ver',r[21]),
       sub:r[22],iva:r[23],ivaret:r[24],isrret:r[25],ter:r[26]===1,
@@ -1606,10 +1614,18 @@ async function armaFilas(meta,filas,extra){
       // lo que antes se subía con el Excel del Tablero QUO y ya viene de la base
       cc:dx('cc',r[29]),proy:dx('proy',r[30]),conta:r[31]===1,cic:r[32]||null,ieps:r[33],dsc:r[34],
       parte:(extra.parte&&extra.parte[ix])||'k',st:'normal',mk:null,rg:null,por:null,mot:null,satCan:null};
+  };
+  if(filas.length) fila(FILA_VACIA(filas[0]),0);   // el primero, con los montos vacíos (arriba); se tira
+  const out=new Array(filas.length);
+  for(let ix=0;ix<filas.length;ix++){
+    out[ix]=fila(filas[ix],ix);
     if((ix&4095)===4095) await cede();
   }
   return out;
 }
+// el renglón que abre la forma de los montos (armaFilas): el primero de verdad con sus diez montos vacíos
+const FILA_MONTOS_IX=[3,4,12,13,22,23,24,25,33,34];
+const FILA_VACIA=r=>{ const d=r.slice(); FILA_MONTOS_IX.forEach(i=>{ d[i]=null; }); return d; };
 function prep(conserva,filas){
   ROWS=filas;
   // (6-dic-2026) en la primera carga todavía no llegan las marcas (ESTC.ok): estatusDe daría a cada renglón lo mismo con que
