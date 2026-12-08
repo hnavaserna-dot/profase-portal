@@ -5369,20 +5369,47 @@ function aplPorQue(rl){
   return '';
 }
 const aplCpNom=x=>String((D.cp[x.r.cp]||[])[1]||'');
+/* El saldo en pesos en el Excel de aplicaciones (8-dic-2026, Fernando Barbosa, por Fernando Cadengo: «el saldo de las facturas
+   en moneda extranjera da el saldo en moneda extranjera, queremos convertir el saldo a pesos»; «1 a, 2 a, sí, así es»; nivel 1).
+   QUO manda el total en pesos, el total en su moneda y el tipo de cambio de la factura; el saldo, casi siempre en su moneda y a
+   veces ya en pesos (la regla de 665 y las canceladas de 311). Ya viene en pesos si es igual al total en pesos o si pasa del total
+   en su moneda; si no, se pasa a pesos con el tipo de cambio de su CFDI (el de QUO; en las canceladas, total entre total en su
+   moneda). Lo que se aplica de un documento usa el factor de ese documento. Solo en los Excel de aplicaciones: la pantalla y los
+   saldos de la Cartera no cambian. */
+function aplFxDe(mon,saldo,total,tme,tc){
+  mon=String(mon||'MXN').toUpperCase(); if(mon==='MXN'||mon==='XXX') return 1;
+  const sa=Math.abs(+saldo||0), t=Math.abs(+total||0), e=Math.abs(+tme||0), k=+tc>0?+tc:(e>0.005&&t>0.005?t/e:0);
+  if(!(k>0)||Math.abs(k-1)<1e-9) return 1;
+  if(Math.abs(sa-t)<=0.01||(e>0.005&&sa>e+0.01)) return 1;   // ya viene en pesos
+  return k;
+}
+const aplFx=r=>r?aplFxDe(r.mon,r.saldo,r.total,r.tme,r.tc):1;
+const aplPz=(r,v)=>(+v||0)*aplFx(r);                          // un monto de ese documento, en pesos
+const aplFxCan=cd=>aplFxDe(cd.moneda,cd.saldo,cd.total,cd.totex,0);
+// las columnas del final de Clientes, Proveedores, Anticipos, Notas y Canceladas: la moneda, su tipo de cambio y el saldo en su moneda
+const APL_MCOLS=['Moneda','Tipo de cambio','Saldo en su moneda'], APL_MANCHO=[9,12,16];
+function aplMonCols(mon,fx,k,saldo){
+  mon=String(mon||'MXN').toUpperCase(); if(mon==='MXN'||mon==='XXX') return ['MXN','',''];
+  const sm=fx!==1?saldo:(k>0?saldo/k:null);
+  return [mon,k>0?Math.round(k*10000)/10000:'',sm==null?'':cent(sm)];
+}
+const aplMonDe=r=>aplMonCols(r.mon,aplFx(r),+r.tc>0?+r.tc:(Math.abs(r.tme||0)>0.005?Math.abs(r.total||0)/Math.abs(r.tme):0),Math.abs(r.saldo||0));
 // el estado de una sugerencia por confirmar: no se aplica hasta que alguien la confirme (19-nov-2026)
 const aplPcTxt=est=>'Por confirmar · '+(est==='cancela'?'se netearía':'se reduciría')+' al confirmarla';
 // las facturas de un conjunto de documentos, con sus aplicaciones, en el orden del Excel (cliente o proveedor y saldo)
 const aplFacsDe=rows=>rows.filter(r=>ladoFac(r)>=0).map(aplF).filter(Boolean)
-  .sort((a,b)=>aplCpNom(a).localeCompare(aplCpNom(b),'es')||b.r.saldo-a.r.saldo);
+  .sort((a,b)=>aplCpNom(a).localeCompare(aplCpNom(b),'es')||aplPz(b.r,b.r.saldo)-aplPz(a.r,a.r.saldo));
 // las cifras de un conjunto de facturas (las mismas del Resumen de una empresa y del de varias); «con relación sin aplicar»
 // (19-nov-2026): las que tienen relación y no se netean, no se reducen ni traen sugerencia por confirmar, así con relación =
 // se netean + se reducen + por confirmar + esas; «por confirmar» y su monto, aparte (no suman en «Se puede aplicar»)
 function aplStats(facs){
   const s=aplSuma(facs.map(x=>x.r));
-  return {n:facs.length,saldo:facs.reduce((a,x)=>a+x.r.saldo,0),con:facs.filter(x=>x.rels.length).length,
+  const pz=(x,v)=>aplPz(x.r,v);   // en pesos (8-dic-2026); los conteos, de aplSuma
+  return {n:facs.length,saldo:facs.reduce((a,x)=>a+pz(x,x.r.saldo),0),con:facs.filter(x=>x.rels.length).length,
     cancela:facs.filter(x=>x.est==='cancela').length,reduce:facs.filter(x=>x.est==='reduce').length,pcn:s.pcn,
     sinapl:facs.filter(x=>x.rels.length&&x.est!=='cancela'&&x.est!=='reduce'&&!x.pc).length,
-    sin:facs.filter(x=>!x.rels.length).length,apl:s.tot,pcm:s.pcm,queda:facs.reduce((a,x)=>a+(x.aplicado>0.005?x.queda:x.r.saldo),0),
+    sin:facs.filter(x=>!x.rels.length).length,apl:facs.reduce((a,x)=>a+(x.aplicado<0.005?0:pz(x,x.aplicado)),0),
+    pcm:facs.reduce((a,x)=>a+(x.pc?pz(x,x.pcM):0),0),queda:facs.reduce((a,x)=>a+pz(x,x.aplicado>0.005?x.queda:x.r.saldo),0),
     conf:s.n.conf,acep:s.n.acep,auto:s.n.auto,sug:s.n.sug,rev:s.n.rev};
 }
 // las aplicaciones de un anticipo o nota en el orden de la fecha de sus facturas (el de las hojas Anticipos y Notas de
@@ -5434,8 +5461,8 @@ function aplCuadreDe(ext){
 function hojaApl(wb,nombre,facs,c,corte,op){
   op=op||{};
   const MK=window.PROFASE_MARCA, ws=wb.addWorksheet(nombre), gen=!!op.gen, sx=gen?2:0, lado=nombre==='Proveedores'?1:0;
-  const cols=(gen?['Grupo','Empresa']:[]).concat(APL_XCOLS(lado)), nc=cols.length, mon=APL_XMON.map(i=>i+1+sx);
-  (gen?[22,40]:[]).concat(APL_XANCHO).forEach((w,i)=>ws.getColumn(i+1).width=w);
+  const cols=(gen?['Grupo','Empresa']:[]).concat(APL_XCOLS(lado),APL_MCOLS), nc=cols.length, mon=APL_XMON.map(i=>i+1+sx);
+  (gen?[22,40]:[]).concat(APL_XANCHO,APL_MANCHO).forEach((w,i)=>ws.getColumn(i+1).width=w);
   const fb=MK.encabezado(wb,ws,nc,{titulo:'Aplicaciones · '+nombre,lineas:(gen?op.lineas:[c[1]+' · '+c[2],
     'Corte del Tablero QUO: '+fmtD(M.generado)+' '+M.hora]).concat(['El recuadro de la derecha cuenta cada anticipo o nota de crédito una sola vez.',APL_SIMULA])});
   // lo que le queda a cada anticipo o nota después de todas sus aplicaciones del Excel (las de su hoja)
@@ -5455,8 +5482,8 @@ function hojaApl(wb,nombre,facs,c,corte,op){
     // de un solo anticipo o nota, fecha, días y montos como fecha y número; de 2 o 3, en texto, en el mismo orden, con « + »
     const uno=rel.length===1, dd=uno?rel[0]:null;
     const v=(gen?[e[3]||'Sin grupo',e[1]]:[]).concat([cp[1]||'',cp[0]||'',folioDe(d),d.fecha?xd(d.fecha):null,
-      d.dias!=null?d.dias:'',d.uuid||'',cent(Math.abs(d.total||0)),cent(d.saldo),null,
-      F2.aplicado>0.005?cent(F2.aplicado):0,
+      d.dias!=null?d.dias:'',d.uuid||'',cent(Math.abs(d.total||0)),cent(aplPz(d,d.saldo)),null,
+      F2.aplicado>0.005?cent(aplPz(d,F2.aplicado)):0,
       rl?APL_T[t]+(F2.rels.length>1?' (+'+(F2.rels.length-1)+' más)':''):'Sin relación',
       F2.est?(F2.est==='cancela'?'Se netea':'Se reduce'):F2.pc?aplPcTxt(F2.pcEst)
         :rl?(t==='quit'?'Rechazada':'No se aplica'+aplPorQue(rl)):'—',
@@ -5467,11 +5494,12 @@ function hojaApl(wb,nombre,facs,c,corte,op){
       // el total y el saldo de lo que se aplica, en número aunque sean 2 o 3 (19-nov-2026, Fernando Cadengo: «que te de el
       // total no que te marque sumando las cifras»); cuáles son, en «Documentos relacionados»
       rel.length?cent(rel.reduce((s2,x)=>s2+Math.abs(x.total||0),0)):'',
-      rel.length?cent(rel.reduce((s2,x)=>s2-x.saldo,0)):'',
-      F2.aplicado>0.005?cent(F2.aplicado):0,cent(F2.aplicado>0.005?F2.queda:d.saldo)]);
+      rel.length?cent(rel.reduce((s2,x)=>s2-aplPz(x,x.saldo),0)):'',
+      F2.aplicado>0.005?cent(aplPz(d,F2.aplicado)):0,cent(aplPz(d,F2.aplicado>0.005?F2.queda:d.saldo))]);
     { const an=rel.filter(x=>!esNota(x)), nt=rel.filter(esNota), sq=xs=>cent(xs.reduce((a,x)=>a+quedaFin(x),0)), X=sq(an), Y=sq(nt);
       v.push(rel.length?{formula:'SUM('+colL(APL_XI.xq+sx)+n+':'+colL(APL_XI.yq+sx)+n+')',result:cent(X+Y)}:'',an.length?X:'',nt.length?Y:'',
         rel.map(x=>(esNota(x)?'Nota':'Anticipo')+' ID '+(x.quo||'sin ID')+' ('+folioDe(x)+')').join(' · ')); }
+    v.push(...aplMonDe(d));   // 8-dic-2026: la moneda, su tipo de cambio y el saldo en su moneda (el de «Saldo real» ya va en pesos)
     ws.getRow(n).values=v; vals.set(F2,v);
     ws.getCell(n,ci('fecha')).numFmt='dd/mm/yyyy'; mon.forEach(i=>ws.getCell(n,i).numFmt=RCX_MON);
     monDoc.forEach(i=>{ const x=ws.getCell(n,i).value; if(typeof x==='number'||(x&&x.formula)) ws.getCell(n,i).numFmt=RCX_MON; });
@@ -5800,25 +5828,26 @@ function aplDocsDe(facs,base,solo){
 }
 // los renglones de un anticipo o nota: uno por cada factura del Excel en que se aplica (su saldo a favor baja con todas
 // sus aplicaciones, en el orden de la fecha de su factura) o uno solo con su relación si no se aplica en ninguna
+// (8-dic-2026) todo en pesos: lo del documento con su factor y lo de la factura (antes y después) con el de la factura
 function aplDocFilas(d,deDoc){
-  const X=aplD(d), favor=-d.saldo, mias=deDoc.get(d)||[];
+  const X=aplD(d), k=aplFx(d), favor=-d.saldo*k, mias=deDoc.get(d)||[];
   if(mias.length){
     const en=new Map(mias.map(p=>[p.rl,p])), out=[], ord=aplOrdDoc(d,mias.map(p=>p.rl));
     let q=favor;
-    ord.forEach(rl=>{ const m=rl.pc?0:(rl.parte.get(d)||0); q-=m; const p=en.get(rl);
-      if(p) out.push({rl,f:p.F2.r,est:p.F2.est,pc:!!p.pc,pcEst:p.F2.pcEst,se:m,antes:p.antes,queda:q,despues:p.despues}); });
+    ord.forEach(rl=>{ const m=(rl.pc?0:(rl.parte.get(d)||0))*k; q-=m; const p=en.get(rl), kf=p?aplFx(p.F2.r):1;
+      if(p) out.push({rl,f:p.F2.r,est:p.F2.est,pc:!!p.pc,pcEst:p.F2.pcEst,se:m,antes:p.antes*kf,queda:q,despues:p.despues*kf}); });
     return {favor,filas:out};
   }
   const rl=X?(X.prim||(X.orden||[])[0]||null):null;
   if(!rl) return {favor,filas:[{sin:'Sin relación',se:0,queda:favor}]};
-  const F2=aplF(rl.fac), qf=F2&&F2.aplicado>0.005?F2.queda:rl.fac.saldo;
+  const F2=aplF(rl.fac), qf=aplPz(rl.fac,F2&&F2.aplicado>0.005?F2.queda:rl.fac.saldo);
   return {favor,filas:[{rl,f:rl.fac,est:null,pc:!!rl.pc,pcEst:F2&&F2.pcEst,se:0,antes:qf,queda:favor,despues:qf}]};
 }
 // las columnas de Anticipos y Notas de crédito (19-nov-2026, con su Excel de ONESTA «02»; 3-dic-2026, con la versión 6)
 // 3-dic-2026 (Fernando Cadengo con el Excel «versión 6» de Fernando Barbosa; «a, sí, así es»): un renglón por anticipo o
 // nota. Si se aplica en varias facturas, van en el mismo renglón con « + » y el detalle de cuánto va a cada una en «Se aplica
 // por factura (detalle)»; al final, su «Nivel de esfuerzo» (fórmula). Antes (18-nov-2026, «1. a»): un renglón por pareja.
-const APL_SIMULA='Simulación: este reporte no modifica ningún saldo en QUO ni en la cartera; solo muestra cómo quedarían si se aplican.';
+const APL_SIMULA='Simulación: este reporte no modifica ningún saldo en QUO ni en la cartera; solo muestra cómo quedarían si se aplican. Todo va en pesos: los saldos en otra moneda, con el tipo de cambio de su CFDI.';
 const APL_DN={ant:{de:'del anticipo',saldo:'Saldo del anticipo (antes de aplicar)',se:'Se aplica (total del anticipo)',el:'el anticipo',
     queda:'Saldo del anticipo quedaría',b1:'Datos de los anticipos con saldo a favor',b2:'Datos de la factura donde se puede aplicar el anticipo'},
   nc:{de:'de la nota',saldo:'Saldo de la nota de crédito (antes de aplicar)',se:'Se aplica (total de la nota)',el:'la nota',
@@ -5826,8 +5855,8 @@ const APL_DN={ant:{de:'del anticipo',saldo:'Saldo del anticipo (antes de aplicar
 const APL_DCOLS=N=>['Cliente o proveedor '+N.de,'Lado','Fecha '+N.de,'Antigüedad (días)','QUO ID '+N.de,'UUID o número interno de QUO '+N.de,
   'Total '+N.de,N.saldo,'',N.se,'Relación con la factura · Sugerida','Estado de la relación','Cliente o proveedor de la factura','RFC',
   'Factura(s)','Fecha de la factura','Días de atraso de la factura','UUID de la factura','Total de la factura','Saldo real de la factura',
-  'Saldo de la factura antes de aplicar',N.se,N.queda,'Saldo de la factura quedaría','Se aplica por factura (detalle)','Nivel de esfuerzo del documento'];
-const APL_DANCHO=[40,11,12,10,12,36,15,17,2,15,22,26,40,16,22,12,10,38,16,15,17,15,20,16,45,26];
+  'Saldo de la factura antes de aplicar',N.se,N.queda,'Saldo de la factura quedaría','Se aplica por factura (detalle)','Nivel de esfuerzo del documento'].concat(APL_MCOLS);
+const APL_DANCHO=[40,11,12,10,12,36,15,17,2,15,22,26,40,16,22,12,10,38,16,15,17,15,20,16,45,26].concat(APL_MANCHO);
 const APL_DBANDAS=N=>[[0,7,N.b1,'az'],[9,25,N.b2,'na']];
 // los lugares (base 1, sin el grupo y la empresa) que usan las fórmulas del Diagnóstico, Trabajo por tipo y Top 10
 const APL_DI={nom:1,lado:2,dias:4,saldo:8,rel:11,est:12,se:22,queda:23,nivel:26};
@@ -5847,6 +5876,7 @@ function aplDocFilaUna(d,R){
     se,cent(R.favor-se),mx(23),xs.filter(x=>x.f).map(x=>folioDe(x.f)+': '+F.mxn2.format(x.se||0)).join(' · ')]);
   out.push(out[10]==='Sin relación'?'Requiere investigación':se>0.005?'Listo para aplicar'
     :/Por confirmar/.test(String(out[11]))?'Por confirmar':'Con relación, pero no se puede aplicar');
+  out.push(...aplMonDe(d));   // 8-dic-2026: la moneda, su tipo de cambio y el saldo en su moneda
   return out;
 }
 // la fórmula del «Nivel de esfuerzo» (la de Fernando Barbosa), en el renglón n con sx columnas antes
@@ -5861,14 +5891,14 @@ function aplDocFila(d,favor,x){
     :(t==='quit'?'Rechazada':'No se aplica'+aplPorQue(x.rl));
   return [cp[1]||'',ladoDoc(d)===0?'Cliente':'Proveedor',d.fecha?xd(d.fecha):null,d.dias!=null?d.dias:'',d.quo||'',d.uuid||'',
     cent(Math.abs(d.total||0)),cent(favor),null,cent(x.se),x.sin||APL_T[t],est,f?(cf[1]||''):'',f?(cf[0]||''):'',f?folioDe(f):'',
-    f&&f.fecha?xd(f.fecha):null,f&&f.dias!=null?f.dias:'',f?(f.uuid||''):'',f?cent(Math.abs(f.total||0)):'',f?cent(f.saldo):'',
+    f&&f.fecha?xd(f.fecha):null,f&&f.dias!=null?f.dias:'',f?(f.uuid||''):'',f?cent(Math.abs(f.total||0)):'',f?cent(aplPz(f,f.saldo)):'',
     f?cent(x.antes):'',cent(x.se),cent(x.queda),f?cent(x.despues):''];
 }
 // lo de los anticipos o notas de un conjunto (las cifras de su bloque del Resumen)
 function aplDocStats(docs,deDoc){
   const o={n:0,favor:0,con:0,completo:0,parte:0,pcn:0,sinapl:0,sin:0,apl:0,pcm:0,queda:0,conf:0,acep:0,auto:0,sug:0,rev:0}, rls=new Set();
-  docs.forEach(d=>{ const X=aplD(d), favor=-d.saldo, ps=deDoc.get(d)||[], us=ps.reduce((a,p)=>{ rls.add(p.rl); return a+p.m; },0);
-    const pcm=ps.reduce((a,p)=>a+(p.pc||0),0);
+  docs.forEach(d=>{ const X=aplD(d), k=aplFx(d), favor=-d.saldo*k, ps=deDoc.get(d)||[], us=ps.reduce((a,p)=>{ rls.add(p.rl); return a+p.m*k; },0);
+    const pcm=ps.reduce((a,p)=>a+(p.pc||0)*k,0);   // en pesos (8-dic-2026)
     o.n++; o.favor+=favor; if(X&&X.rels.length) o.con++; else o.sin++;
     if(us>0.005){ if(favor-us<=0.01) o.completo++; else o.parte++; }
     else if(pcm>0.005) o.pcn++;             // solo sugerido, por confirmar (19-nov-2026)
@@ -5888,11 +5918,16 @@ const aplDeGrupo=(docs,g)=>docs.filter(d=>ladoDoc(d)===g[0]&&esNota(d)===g[1]);
 // el cuadre: lo que se aplica de anticipos y notas de un lado contra «Se puede aplicar» de sus facturas
 function aplCuadre(facs,ext,l){
   const a=aplDocStats(ext.docs.filter(d=>ladoDoc(d)===l),ext.deDoc).apl, b=aplStats(facs.filter(x=>ladoFac(x.r)===l)).apl;
-  return {a,b,ok:Math.abs(a-b)<0.02};
+  // la misma cuenta en la moneda de cada documento (sin pasar a pesos): si cuadra ahí, la diferencia en pesos es solo del tipo de cambio
+  let ao=0, bo=0; ext.docs.forEach(d=>{ if(ladoDoc(d)===l) (ext.deDoc.get(d)||[]).forEach(p=>{ ao+=p.m; }); });
+  facs.forEach(x=>{ if(ladoFac(x.r)===l&&x.aplicado>=0.005) bo+=x.aplicado; });
+  return {a,b,ok:Math.abs(ao-bo)<0.02,tc:Math.abs(a-b)>=0.02};
 }
 function aplCuadreTxt(facs,ext){
   return 'Cuadre: '+[0,1].map(l=>{ const c=aplCuadre(facs,ext,l);
-    return (l===0?'clientes':'proveedores')+' '+F.mxn2.format(c.a)+(c.ok?' ✓ igual que «Se puede aplicar» de sus facturas':' ✗ no cuadra con «Se puede aplicar» de sus facturas ('+F.mxn2.format(c.b)+')'); }).join(' · ')+'.';
+    return (l===0?'clientes':'proveedores')+' '+F.mxn2.format(c.a)+(c.ok?' ✓ igual que «Se puede aplicar» de sus facturas'
+      +(c.tc?' (en pesos, '+F.mxn2.format(c.b)+': la diferencia es del tipo de cambio de documentos en otra moneda)':'')
+      :' ✗ no cuadra con «Se puede aplicar» de sus facturas ('+F.mxn2.format(c.b)+')'); }).join(' · ')+'.';
 }
 
 // lo que se sabe de una cancelada para las aplicaciones: qué es, qué aplicación tenía, si la nueva tiene saldo y qué hacer
@@ -5915,10 +5950,11 @@ function aplCanInfo(ci,cd){
   }
   // por cuánto: lo que guardó «Agotar» y, si no, lo que alcanzaba entre los dos saldos
   apls.forEach(a=>{ if(a.m==null&&a.o) a.m=Math.min(Math.abs(+cd.saldo||0),Math.abs(a.o.saldo||0)); });
+  const kc=aplFxCan(cd);   // 8-dic-2026: en pesos
   const nom=a=>a.o?docNom(a.o)+' '+folioDe(a.o):'CFDI '+String(a.u).slice(0,13)+'…';
   let nueva='', nuevaSaldo=false;
   if(cd.sustituida==='si'&&cd.sus){ const o=(ix.get(String(cd.sus).toUpperCase())||[]).find(x=>Math.abs(x.saldo)>0.005)||null;
-    nuevaSaldo=!!o; nueva=o?'Sí ('+F.mxn2.format(Math.abs(o.saldo))+')':'No'; }
+    nuevaSaldo=!!o; nueva=o?'Sí ('+F.mxn2.format(Math.abs(aplPz(o,o.saldo)))+')':'No'; }
   const lo=kind==='ant'?'lo':'la', pl=apls.length>1;
   const qq=cnQuo(cd,(canRes(rfc)||{}).bd,kind), pre=cnQuoHacer(cd,qq,kind);   // 435: lo que tiene en QUO
   let hacer=(pre?pre+' Luego, quitar':'Quitar')+lo+' del Tablero QUO.';
@@ -5931,24 +5967,26 @@ function aplCanInfo(ci,cd){
   } else if(kind!=='fac') hacer+=' No se aplica a ninguna factura.';
   return {cd,r,kind,lado,que:APL_CQUE[kind][lado]||APL_CQUE[kind][0],apls,
     aplTxt:apls.length?apls.map(a=>mayus(nom(a))+' ('+a.como+')').join(' · '):'No',
-    monto:apls.reduce((s,a)=>s+(a.m||0),0),nueva,nuevaSaldo,hacer,quo:qq.txt,qpago:!!qq.pago,qapl:!!qq.aplicada};
+    monto:apls.reduce((s,a)=>s+(a.m||0),0)*kc,nueva,nuevaSaldo,hacer,quo:qq.txt,qpago:!!qq.pago,qapl:!!qq.aplicada,
+    kc,saldoP:(+cd.saldo||0)*kc};
 }
 // 435: «Qué tiene en QUO» (sus cobros y pagos en los bancos de QUO, o por qué ya no tiene saldo) y la aplicación de la
 // Cartera del CRM con su nombre completo (antes «Tenía una aplicación»: se leía como si dijera lo que se hizo en QUO)
 const APL_CCOLS=['Lado','Qué es','Cliente o proveedor','RFC','Folio','Fecha','UUID o número interno de QUO','QUO ID','Total del CFDI',
   'Saldo en la cartera','En QUO','En el SAT','Dónde sigue','Qué tiene en QUO','Sustituida por (folio)','UUID de la nueva','La nueva tiene saldo',
-  'Aplicación en la Cartera del CRM (con qué)','Monto de esa aplicación','Qué hacer'];
-const APL_CANCHO=[11,22,40,16,14,12,38,12,15,15,11,26,30,52,16,38,18,44,16,64];
+  'Aplicación en la Cartera del CRM (con qué)','Monto de esa aplicación','Qué hacer'].concat(APL_MCOLS);
+const APL_CANCHO=[11,22,40,16,14,12,38,12,15,15,11,26,30,52,16,38,18,44,16,64].concat(APL_MANCHO);
 function aplCanFila(x){
   const cd=x.cd;
   return [x.lado===0?'Cliente':'Proveedor',x.que,cd.cp_nombre||'',cd.cp_rfc||'',cnFolio(cd),cd.fecha?xd(String(cd.fecha).slice(0,10)):null,
-    cd.uuid||'',x.r?x.r.quo||'':'',cent(+cd.total||0),cent(+cd.saldo||0),cd.cq?'Cancelada':'Activa',cnSat(cd),cnDonde(cd),x.quo,
+    cd.uuid||'',x.r?x.r.quo||'':'',cent(+cd.total||0),cent(x.saldoP),cd.cq?'Cancelada':'Activa',cnSat(cd),cnDonde(cd),x.quo,
     cd.sustituida==='si'?(cd.sus_folio||'Sí'):cd.sustituida==='no'?'No':'Sin revisar',cd.sustituida==='si'?(cd.sus||''):'',x.nueva,
-    x.aplTxt,x.apls.length?cent(x.monto):'',x.hacer];
+    x.aplTxt,x.apls.length?cent(x.monto):'',x.hacer,
+    ...aplMonCols(cd.moneda,x.kc,Math.abs(+cd.totex||0)>0.005?Math.abs(+cd.total||0)/Math.abs(+cd.totex):0,Math.abs(+cd.saldo||0))];
 }
 function aplCanStats(items){
   const o={n:0,saldo:0,fac:0,ant:0,nc:0,apl:0,nueva:0,pq:0,apq:0};
-  (items||[]).forEach(x=>{ o.n++; o.saldo+=(+x.cd.saldo||0); o[x.kind]++; if(x.apls.length) o.apl++; if(x.nuevaSaldo) o.nueva++;
+  (items||[]).forEach(x=>{ o.n++; o.saldo+=x.saldoP; o[x.kind]++; if(x.apls.length) o.apl++; if(x.nuevaSaldo) o.nueva++;
     if(x.qpago) o.pq++; if(x.qapl) o.apq++; });
   return o;
 }
@@ -6265,7 +6303,7 @@ function apl6Llena(ctx){
       ws.getRow(r).values=['#','Empresa','Nombre','Documentos','Saldo a favor','Se puede aplicar','Quedaría sin aplicar','Antigüedad máx. (días)'];
       MK.cabecera(ws,r,1,8,{derecha:[4,5,6,7,8],alto:30}); r++;
       const g=new Map(); docsDe(l,null).forEach(d=>{ const nom=String((D.cp[d.cp]||[])[1]||''), k=d.cli+'|'+nom.toUpperCase();
-        const x=g.get(k)||{ci:d.cli,nom,fav:0}; x.fav+=-d.saldo; g.set(k,x); });
+        const x=g.get(k)||{ci:d.cli,nom,fav:0}; x.fav+=-aplPz(d,d.saldo); g.set(k,x); });
       const top=[...g.values()].sort((a,b)=>b.fav-a.fav||a.nom.localeCompare(b.nom,'es')).slice(0,10), a0=r;
       top.forEach((x,i)=>{
         const c=h=>[[APL_DI.nom+h.sx,'=',{ref:'$C'+r,v:x.nom}],[APL_DI.lado+h.sx,'=',LT(l)]].concat(gen?[[2,'=',{ref:'$B'+r,v:D.cli[x.ci][1]}]]:[]);
@@ -6308,7 +6346,9 @@ function apl6Llena(ctx){
      ['UUID','Folio fiscal del CFDI asignado por el SAT.'],
      ['Sin CFDI (registro interno)','Anticipo registrado en QUO que no tiene un CFDI con UUID; se identifica con su ID interno.']].forEach(x=>it(...x));
     sec('Columnas');
-    [['Saldo real','Lo que la factura tiene pendiente de cobro o de pago hoy.'],
+    [['Saldo real','Lo que la factura tiene pendiente de cobro o de pago hoy, en pesos.'],
+     ['En pesos','Todos los montos van en pesos. Lo que está en otra moneda se pasa a pesos con el tipo de cambio de su CFDI; si QUO ya lo trae en pesos, se deja igual.'],
+     ['Moneda · Tipo de cambio · Saldo en su moneda','Al final de Clientes, Proveedores, Anticipos, Notas de crédito y Canceladas: la moneda del CFDI, su tipo de cambio y el saldo en esa moneda (vacíos en pesos). Ese saldo no se suma.'],
      ['Se aplica','Monto del anticipo o nota que se aplicaría a esa factura.'],
      ['Saldo de la factura quedaría','Saldo que tendría la factura después de aplicar.'],
      ['Días de atraso','Días transcurridos desde la fecha de la factura.'],
@@ -6369,7 +6409,7 @@ function aplCrmQuoLlena(ctx){
   const fR=porCi(ctx.facs||[],x=>x.r.cli), vR=porCi(ctx.vig||[],x=>x.r.cli), dR=porCi(ext.docs,d=>d.cli);
   const de=(m,ci)=>ci==null?[...m.values()].flat():(m.get(ci)||[]);
   const canDe=ci=>!ext.can?[]:(ci==null?[...ext.can.values()].flat():(ext.can.get(ci)||[])).filter(Boolean).filter(x=>Math.abs(+x.cd.saldo||0)>0.005);
-  const canQ=xs=>{ const q={n:xs.length,tot:0,sal:0,se:0,q:0}; xs.forEach(x=>{ q.tot+=cent(Math.abs(+x.cd.total||0)); q.sal+=cent(Math.abs(+x.cd.saldo||0)); });
+  const canQ=xs=>{ const q={n:xs.length,tot:0,sal:0,se:0,q:0}; xs.forEach(x=>{ q.tot+=cent(Math.abs(+x.cd.total||0)); q.sal+=cent(Math.abs(x.saldoP)); });
     q.tot=cent(q.tot); q.sal=q.q=cent(q.sal); return q; };
   const MONC=[2,3,4,6], az=x=>{ x.font=E.fo(10,true,E.az); };
   const cab=t=>{ E.texto(r,t,{b:true,c:E.az,hasta:6}); r++;
@@ -6404,7 +6444,7 @@ function aplCrmQuoLlena(ctx){
     lados.forEach(l=>{
       cab('Cuadre de facturas · '+LP(l)+' · cada documento se cuenta una sola vez');
       const a=r, vg=de(vR,ci).filter(x=>ladoFac(x.r)===l), q={n:vg.length,tot:0,sal:0,se:0,q:0};
-      vg.forEach(x=>{ const d=x.r, ap=x.aplicado>0.005; q.tot+=cent(Math.abs(d.total||0)); q.sal+=cent(d.saldo); if(ap) q.se+=cent(x.aplicado); q.q+=cent(ap?x.queda:d.saldo); });
+      vg.forEach(x=>{ const d=x.r, ap=x.aplicado>0.005; q.tot+=cent(Math.abs(d.total||0)); q.sal+=cent(aplPz(d,d.saldo)); if(ap) q.se+=cent(aplPz(d,x.aplicado)); q.q+=cent(aplPz(d,ap?x.queda:d.saldo)); });
       ['tot','sal','se','q'].forEach(k=>q[k]=cent(q[k]));
       const f1=fila('Facturas vigentes con saldo (todas las del Tablero QUO, no solo las de la pestaña '+PE(l)+')',q);
       const f2=fila('Facturas canceladas con saldo que siguen en el Tablero QUO (pestaña Canceladas)',canQ(canDe(ci).filter(x=>x.lado===l&&x.kind==='fac')));
@@ -6417,7 +6457,7 @@ function aplCrmQuoLlena(ctx){
     if(ctx.emps.length>1){ E.franja(r,'Todas las empresas del Excel · '+plural(ctx.emps.length,'empresa','empresas'),6); r++; bloque(null); }
     ctx.emps.forEach(ci=>{ const e=D.cli[ci]; E.franja(r,(e[3]||'Sin grupo')+' · '+e[1]+' · '+e[2],6); r++; bloque(ci); });
   }
-  E.texto(r,'Las facturas vigentes son todas las que tienen saldo en el Tablero QUO con los filtros del Excel; lo marcado «Fuera del reporte» en la Cartera no entra. Las canceladas son las de la pestaña Canceladas que todavía tienen saldo. Los términos se explican en la pestaña «Glosario».',{gris:true,i:true,sz:9,hasta:6,alto:40});
+  E.texto(r,'Las facturas vigentes son todas las que tienen saldo en el Tablero QUO con los filtros del Excel; lo marcado «Fuera del reporte» en la Cartera no entra. Los saldos en otra moneda van en pesos, con el tipo de cambio de su CFDI. Las canceladas son las de la pestaña Canceladas que todavía tienen saldo. Los términos se explican en la pestaña «Glosario».',{gris:true,i:true,sz:9,hasta:6,alto:40});
   MK.impresion(ws,{vertical:true});
 }
 // los bloques del Resumen de una empresa (Concepto, y una columna por grupo): anticipos y notas, y canceladas
