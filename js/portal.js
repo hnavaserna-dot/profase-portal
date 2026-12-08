@@ -960,13 +960,13 @@
     + '#pa-avisos:empty{display:none}'
     // durante un recorrido guiado no tapan lo que se está enseñando (se esconden y su tiempo no corre; regresan al terminar)
     + 'body:has(.rc-capa) #pa-avisos{visibility:hidden}'
-    // mientras haya avisos chicos, la página les deja su lugar abajo: lo último de la pantalla («Ver más», las páginas, un
-    // botón al final) sube arriba de ellos y nunca queda tapado (29-nov-2026: un aviso de Q Chat tapaba «Ver más» de la
-    // campanita). En las vistas de alto fijo la pantalla termina arriba de los avisos; en las que se desplazan, sobra lugar
-    // al final. SuperConta deja su propio lugar (sc_tab.js) y en un recorrido los avisos se esconden: ahí no se aparta nada.
-    + 'html.pa-hay body::after{content:"";display:block;flex:none;grid-column:1/-1;height:var(--pa-alto,0px);pointer-events:none}'
-    + 'html.pa-hay body[data-view="sc"]::after{display:none}'
-    + 'html.pa-hay body:has(.rc-capa)::after{display:none}'
+    // mientras haya avisos chicos, lo que queda debajo de ellos no se tapa y la pantalla no se encoge: la lista que se
+    // desliza debajo de los avisos recibe un espacio al final de su propio deslizador (.pa-hueco; avHuecos, abajo), y al
+    // bajar hasta el fondo lo último («Ver más», las páginas, un botón al final) sube arriba de ellos (29-nov-2026: un aviso
+    // de Q Chat tapaba «Ver más» de la campanita). Antes la página entera les apartaba su lugar y las vistas de alto fijo
+    // se encogían (8-dic-2026, Fernando Cadengo: en Tesorería › Cobranza la tabla se achicaba mientras estaba el aviso;
+    // «Flota sin achicar»). SuperConta deja su propio lugar (sc_tab.js) y en un recorrido los avisos se esconden: ahí no
+    // se aparta nada.
     + '.pa-av{pointer-events:auto;box-sizing:border-box;max-width:100%;display:flex;flex-wrap:nowrap;align-items:center;gap:6px 8px;background:#1F3864;color:#fff;'
     + 'border-left:5px solid #F07A1E;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:8px 6px 8px 14px;'
     + 'font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;animation:pa-sube .18s ease-out}'
@@ -994,7 +994,7 @@
   function avAcomoda() {
     var c = document.getElementById('pa-avisos'); if (!c) return;
     c.style.bottom = '';
-    if (!c.firstChild) { avLugar(0); return; }
+    if (!c.firstChild) { avLugar(0); avHuecos(null); return; }
     var r = c.getBoundingClientRect(), alto = 0;
     var cosas = [];
     ['.ll-pill', '.reu-c'].forEach(function (s) {
@@ -1021,6 +1021,90 @@
     });
     if (alto) c.style.bottom = Math.round(alto) + 'px';
     avLugar(Math.round(innerHeight - c.getBoundingClientRect().top + 8));
+    avHuecos(c.getBoundingClientRect());
+  }
+  /* El espacio al final de lo que se desliza debajo de los avisos (8-dic-2026). Solo se busca lo que está debajo de ellos
+     (elementsFromPoint), aquí y en las pantallas en su marco: cada deslizador que llega hasta debajo de los avisos recibe
+     un espacio al final (::after, alto --pa-h) del tamaño de lo que tapan; nada cambia de tamaño. A uno que no se desliza
+     solo se le pone si debajo del aviso hay algo que se pica (si no, le saldría su barra sin hacer falta), y si al ponérselo
+     crece, se le quita. La página entera, solo si ya se desliza. Se quita con el último aviso. */
+  var CSS_HUECO = '.pa-hueco::after{content:"";display:block;flex:none;grid-column:1/-1;height:var(--pa-h,0px);pointer-events:none}'
+    + 'html.pa-hueco-doc>body::after{content:"";display:block;flex:none;grid-column:1/-1;height:var(--pa-hd,0px);pointer-events:none}';
+  var huecos = [], huecoNo = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function huecoCss(doc) {
+    if (doc.getElementById('pa-css-hueco')) return;
+    var st = doc.createElement('style'); st.id = 'pa-css-hueco'; st.textContent = CSS_HUECO; (doc.head || doc.documentElement).appendChild(st);
+  }
+  function huecoQuita(x) {
+    try {
+      if (x.doc) { x.el.classList.remove('pa-hueco-doc'); x.el.style.removeProperty('--pa-hd'); }
+      else { x.el.classList.remove('pa-hueco'); x.el.style.removeProperty('--pa-h'); }
+    } catch (e) { /* ya no está */ }
+  }
+  function avHuecos(r) {
+    var nuevos = [];
+    function pon(el, h, doc) {
+      h = Math.round(h);
+      if (h <= 0 || nuevos.some(function (x) { return x.el === el; })) return;
+      var vieja = huecos.filter(function (x) { return x.el === el; })[0];
+      var cls = doc ? 'pa-hueco-doc' : 'pa-hueco', v = doc ? '--pa-hd' : '--pa-h';
+      var alto0 = !doc && !vieja ? el.getBoundingClientRect().height : 0;
+      if (el.style.getPropertyValue(v) !== h + 'px') el.style.setProperty(v, h + 'px');
+      el.classList.add(cls);
+      // si al ponerle su espacio creció (su alto no está fijo), se le quita: crecería la pantalla
+      if (!doc && !vieja && Math.abs(el.getBoundingClientRect().height - alto0) > 1) {
+        el.classList.remove(cls); el.style.removeProperty(v); if (huecoNo) huecoNo.add(el); return;
+      }
+      nuevos.push({ el: el, doc: doc });
+    }
+    function quePica(e, win) {
+      try { return !!(e.closest && e.closest('a,button,input,select,textarea,label,summary,[role="button"],[onclick],[tabindex]')) || win.getComputedStyle(e).cursor === 'pointer'; }
+      catch (er) { return false; }
+    }
+    function busca(doc, win, x, y, dy) {
+      var pila; try { pila = doc.elementsFromPoint(x, y); } catch (e) { return; }
+      var e = null;
+      for (var i = 0; i < pila.length; i++) { if (!(pila[i].closest && pila[i].closest('#pa-avisos'))) { e = pila[i]; break; } }
+      if (!e) return;
+      huecoCss(doc);
+      var pica = quePica(e, win);
+      for (var p = e; p && p.nodeType === 1 && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+        if (huecoNo && huecoNo.has(p)) continue;
+        var cs = win.getComputedStyle(p);
+        if (!/(auto|scroll|overlay)/.test(cs.overflowY)) continue;
+        if (!/^(block|flow-root|list-item|grid|flex)$/.test(cs.display)) continue;
+        if (cs.display === 'flex' && !/^column/.test(cs.flexDirection)) continue;
+        if (!p.classList.contains('pa-hueco')) {
+          var antes = win.getComputedStyle(p, '::after').content;
+          if (antes && antes !== 'none' && antes !== 'normal') { if (huecoNo) huecoNo.add(p); continue; }
+        }
+        var extra = p.classList.contains('pa-hueco') ? (parseFloat(p.style.getPropertyValue('--pa-h')) || 0) : 0;
+        var sobra = p.scrollHeight - extra > p.clientHeight + 2;
+        if (!sobra && !pica) continue;
+        var q = p.getBoundingClientRect(), fin = Math.min(dy + q.bottom, innerHeight);
+        pon(p, fin - r.top + 8, false);
+      }
+      // la página entera, si ya se desliza (si no, encogería una vista de alto fijo)
+      var se = doc.scrollingElement || doc.documentElement, de = doc.documentElement;
+      var extraD = de.classList.contains('pa-hueco-doc') ? (parseFloat(de.style.getPropertyValue('--pa-hd')) || 0) : 0;
+      var bodyAfter = 'none'; try { bodyAfter = win.getComputedStyle(doc.body, '::after').content; } catch (er) { /* nada */ }
+      if (doc.body && se.scrollHeight - extraD > se.clientHeight + 2 && (de.classList.contains('pa-hueco-doc') || !bodyAfter || bodyAfter === 'none' || bodyAfter === 'normal'))
+        pon(de, Math.min(dy + win.innerHeight, innerHeight) - r.top + 8, true);
+      if (e.tagName === 'IFRAME') {
+        try {
+          if (marcoSeVe(e) && e.contentDocument) {
+            var fr = e.getBoundingClientRect();
+            busca(e.contentDocument, e.contentWindow, x - fr.left - e.clientLeft, y - fr.top - e.clientTop, dy + fr.top + e.clientTop);
+          }
+        } catch (er) { /* otro sitio */ }
+      }
+    }
+    if (r && !document.querySelector('.rc-capa') && document.body.getAttribute('data-view') !== 'sc') {
+      var ys = [r.top + 3, (r.top + r.bottom) / 2, r.bottom - 3], xs = [r.left + 6, (r.left + r.right) / 2, r.right - 6];
+      ys.forEach(function (y) { xs.forEach(function (x) { busca(document, window, x, y, 0); }); });
+    }
+    huecos.forEach(function (x) { if (!nuevos.some(function (n) { return n.el === x.el; })) huecoQuita(x); });
+    huecos = nuevos;
   }
   // el lugar que la página les deja abajo a los avisos chicos (html.pa-hay y --pa-alto; el CSS, en CSS_AVISOS)
   function avLugar(h) {
