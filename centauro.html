@@ -936,7 +936,8 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
   var EST = null, CONSULTA = false;
   var S = new URLSearchParams(location.search).get('s') || 'boveda';
-  if (['boveda', 'canceladas', '69b', 'reportes', 'declaraciones', 'riesgos', 'ficha', 'semaforo', 'devoluciones', 'certificados', 'comovamos'].indexOf(S) < 0) S = 'boveda';
+  var SECS = ['boveda', 'canceladas', '69b', 'reportes', 'declaraciones', 'riesgos', 'ficha', 'semaforo', 'devoluciones', 'certificados', 'comovamos'];
+  if (SECS.indexOf(S) < 0) S = 'boveda';
   var TIT = {
     comovamos: ['Cómo vamos', 'Lo que ha hecho el robot de Centauro con cada cliente, lo que le falta y por qué, lo que bajó cada día y cómo va avanzando.'],
     boveda: ['Bóveda XML', 'Las facturas de cada cliente, tal cual las entrega el SAT, para buscarlas, verlas y bajarlas.'],
@@ -976,6 +977,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
   function llaveRpc(fn, args) { return fn + '|' + JSON.stringify(args || {}); }
   function adelanta(fn, args) {
     try { var pr = Promise.resolve(P.sb.rpc(fn, args || {})); pr.catch(function () {}); ADEL[llaveRpc(fn, args)] = pr; } catch (e) {}
+    return llaveRpc(fn, args);
   }
   async function rpc(fn, args) {
     var k = llaveRpc(fn, args), a = ADEL[k]; if (a) delete ADEL[k];
@@ -5276,18 +5278,21 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
       '69b': [['sat_69b_lista'], ['sat_resumen']], declaraciones: [['cen_decl_clientes'], ['cen_decl_rev_resumen', { p: {} }]],
       ficha: [['cen_decl_ficha', { p: {} }]], devoluciones: [['cen_decl_dev', { p: {} }]], certificados: [['cen_cert_lista', { p: {} }]],
       comovamos: [['cen_decl_como_vamos', { p: {} }]] }[S] || [];
-    L.forEach(function (x) { adelanta(x[0], x[1]); });
+    var hechas = [];   // las llaves, para soltar lo que no se usó (8-dic-2026: también al abrir otra sección, cambia())
+    L.forEach(function (x) { hechas.push(adelanta(x[0], x[1])); });
     if (S === 'boveda') {
       var pide = null; try { pide = sessionStorage.getItem('cen-xml-abre'); } catch (e) { pide = null; }
-      if (!pide) try { adelanta('cen_xml_lista', { p: Object.assign(filtroB(), { max: 300, desde_n: 0 }) }); } catch (e) {}
+      if (!pide) try { hechas.push(adelanta('cen_xml_lista', { p: Object.assign(filtroB(), { max: 300, desde_n: 0 }) })); } catch (e) {}
     }
     // Canceladas SAT vs QUO: su lista, con lo que trae al abrir (si llega de la Cartera con un cliente, esa no se adelanta)
     if (S === 'canceladas') {
       var pc = null; try { pc = sessionStorage.getItem('cen-canc-abre'); } catch (e) { pc = null; }
-      if (!pc) try { adelanta('sat_lista', { p: { estado: C.estado, lugar: C.estado === 'corregida' ? '' : C.lugar, rfc: C.cli, lado: C.lado, max: 20000 } }); } catch (e) {}
+      if (!pc) try { hechas.push(adelanta('sat_lista', { p: { estado: C.estado, lugar: C.estado === 'corregida' ? '' : C.lugar, rfc: C.cli, lado: C.lado, max: 20000 } })); } catch (e) {}
     }
+    return hechas;
   }
   async function arranca() {
+    var s0 = null;   // la sección de la primera carga (mientras, el menú puede pedir otra: cambia(), abajo)
     try {
       if (!P) { $('cargando').textContent = 'Sin conexión con la base. Qué hacer: recarga la página.'; return; }
       var p = await P.listo; if (!p) return;
@@ -5300,14 +5305,101 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
       $('consulta').hidden = !CONSULTA;
       $('titulo').textContent = TIT[S][0]; $('desc').textContent = TIT[S][1];
       try { document.title = 'Portal PROFASE · Centauro · ' + TIT[S][0]; } catch (e) {}
-      await carga();
+      s0 = S;
+      VA[s0] = carga();
+      await VA[s0];
+      CARGADA[s0] = true; delete VA[s0];
       ADEL = {};   // lo adelantado solo vale para la primera carga
-      $('cargando').hidden = true; $('s-' + S).hidden = false;
-    } catch (e) { $('cargando').hidden = true; error(falla(e)); }
+      if (S === s0) { $('cargando').hidden = true; $('s-' + S).hidden = false; listo(); }
+    } catch (e) {
+      if (s0) delete VA[s0];
+      if (!s0 || S === s0) { $('cargando').hidden = true; error(falla(e)); listo(); }
+    }
+    if (PIDE && EST && EST.ve) { var q = PIDE; PIDE = null; cambia(q).catch(function () {}); }
   }
-  // al volver a la pestaña, lo último (cen_tab.js manda el aviso; sin relojes)
+  /* Un solo marco para todo Centauro (8-dic-2026; prompt «claude/CRM - Cartera, ~380 MB de memoria con los datos de verdad»
+     del 7-dic, autorizado por Héctor Daniel Nava: «Hazlo todo desde aquí, te autorizo»). Antes cada opción del menú abría su
+     propio marco de esta misma página: 11 marcos con los datos de verdad, ~39 mil elementos (el 38 % de todo lo abierto) y
+     cada uno con su copia del código, y eso es lo que traba la limpieza de memoria del navegador con todo abierto. Ahora
+     cen_tab.js abre esta página una vez y le pide la sección («cen-seccion»). Cada sección se queda con lo suyo (sus
+     filtros, lo pintado y hasta dónde bajaste) y lo que tenía encima (una ventana abierta, el panel de FILTROS) se aparta
+     mientras estás en otra y regresa contigo. La primera vez, «Cargando…», como al abrir su marco; al volver, lo último,
+     como «cen-refresca». Se ve igual que antes. */
+  var CARGADA = {}, VA = {}, SUBE = {}, ENCIMA = {}, PIDE = null;
+  function listo() { try { document.body.dataset.cenListo = S; } catch (e) { /* sin body */ } }
+  (function () { var st = document.createElement('style'); st.textContent = '.cen-aparte{display:none!important}'; document.head.appendChild(st); })();
+  // lo que cuelga del <body> fuera de la franja y de la página (las ventanas, el panel de FILTROS, un aviso chico)
+  function capas() {
+    var pag = document.querySelector('body > .wrap');
+    return [].filter.call(document.body.children, function (x) {
+      return x !== pag && !/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(x.tagName) && !x.classList.contains('band');
+    });
+  }
+  // si la sección en la que estás usa una capa que se apartó de otra (la ventana del XML o la del seguimiento son una
+  // para todas), es suya desde ese momento y se ve
+  var VIGIA = window.MutationObserver ? new MutationObserver(function (ms) {
+    ms.forEach(function (m) {
+      var x = m.target;
+      if (!x.classList || !x.classList.contains('cen-aparte') || x.dataset.cenDe === S) return;
+      var l = ENCIMA[x.dataset.cenDe] || []; if (l.indexOf(x) >= 0) l.splice(l.indexOf(x), 1);
+      x.classList.toggle('cen-aparte', false); delete x.dataset.cenDe;
+    });
+  }) : null;
+  function aparta(s) {
+    var l = [];
+    capas().forEach(function (x) {
+      if (x.hidden || x.classList.contains('cen-aparte') || getComputedStyle(x).display === 'none') return;
+      x.dataset.cenDe = s; x.classList.add('cen-aparte'); l.push(x);
+      if (VIGIA) VIGIA.observe(x, { attributes: true, attributeFilter: ['hidden', 'style', 'open'], childList: true });
+    });
+    ENCIMA[s] = l;
+  }
+  function regresa(s) {
+    (ENCIMA[s] || []).forEach(function (x) { if (x.dataset.cenDe === s) { x.classList.toggle('cen-aparte', false); delete x.dataset.cenDe; } });
+    delete ENCIMA[s];
+  }
+  async function cambia(s) {
+    if (SECS.indexOf(s) < 0) return;
+    if (!EST || !EST.ve) { PIDE = s; return; }   // todavía arrancando: en cuanto termine
+    if (EST.solo_semaforo) s = 'semaforo';      // 299: quien solo tiene el Semáforo
+    if (s === S) { if ($('xml').hidden) carga().catch(function () {}); return; }
+    var antes = S;
+    SUBE[antes] = window.scrollY || 0;
+    aparta(antes);
+    $('s-' + antes).hidden = true; $('error').hidden = true; $('aviso').hidden = true;
+    S = s;
+    try { delete document.body.dataset.cenListo; } catch (e) { /* nada */ }
+    $('titulo').textContent = TIT[S][0]; $('desc').textContent = TIT[S][1];
+    try { document.title = 'Portal PROFASE · Centauro · ' + TIT[S][0]; } catch (e) { /* nada */ }
+    // la dirección dice la sección (si se recarga el marco, abre en la que estás)
+    try { var u = new URLSearchParams(location.search); u.set('s', S); history.replaceState(history.state, '', location.pathname + '?' + u.toString() + location.hash); } catch (e) { /* nada */ }
+    try { if (P && typeof P.franjaAlDia === 'function') P.franjaAlDia(); } catch (e) { /* sin franja */ }
+    regresa(S);
+    if (CARGADA[s]) {
+      $('cargando').hidden = true; $('s-' + s).hidden = false;
+      try { window.scrollTo(0, SUBE[s] || 0); } catch (e) { /* nada */ }
+      if ($('xml').hidden) { try { await carga(); } catch (e) { /* como cen-refresca: lo de antes se queda */ } }
+    } else {
+      try { window.scrollTo(0, 0); } catch (e) { /* nada */ }
+      $('cargando').hidden = false;
+      try {
+        // lo primero de la sección sale junto (como al abrir su marco: adelantaSeccion); lo que no se usó se suelta al terminar
+        if (!VA[s]) { var ks = adelantaSeccion(); VA[s] = carga().finally(function () { ks.forEach(function (k) { delete ADEL[k]; }); }); }
+        await VA[s];
+        CARGADA[s] = true;
+        if (S === s) $('s-' + s).hidden = false;
+      } catch (e) { if (S === s) error(falla(e)); }
+      delete VA[s];
+      if (S === s) $('cargando').hidden = true;
+    }
+    if (S === s) listo();
+  }
+  window.__cenSeccion = function (s) { cambia(s).catch(function () {}); };
+  // al volver a la pestaña, lo último (cen_tab.js manda el aviso; sin relojes); y la sección que se escogió en el menú
   addEventListener('message', function (ev) {
-    if (ev.origin !== location.origin || !ev.data || ev.data.tipo !== 'cen-refresca' || !EST || !EST.ve || !$('xml').hidden) return;
+    if (ev.origin !== location.origin || !ev.data) return;
+    if (ev.data.tipo === 'cen-seccion') { window.__cenSeccion(String(ev.data.s || '')); return; }
+    if (ev.data.tipo !== 'cen-refresca' || !EST || !EST.ve || !$('xml').hidden) return;
     carga().catch(function () {});
   });
   arranca();
