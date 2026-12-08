@@ -263,6 +263,18 @@ td .acciones{flex-wrap:nowrap;justify-content:flex-end}
 @media (min-width:701px){td.w{min-width:210px}td.w.c2{min-width:170px}}
 tr.click{cursor:pointer}
 tr.click:hover td{background:var(--navy-soft)}
+/* 702: la palomita «Visto» de los pagos de la Comisión HDN (el renglón visto, en verde) */
+#t-com th.vto{width:1%;white-space:nowrap;text-align:center}
+#t-com td.vto{text-align:center;padding-left:12px;padding-right:6px}
+.vck{width:26px;height:26px;min-width:0;min-height:0;box-sizing:border-box;border-radius:7px;border:1.5px solid var(--line-strong);background:var(--surface);color:transparent;display:inline-flex;align-items:center;justify-content:center;padding:0;margin:0;font-size:15px;font-weight:700;line-height:1;vertical-align:middle;flex:none;box-shadow:none}
+button.vck{cursor:pointer}
+button.vck:hover{border-color:var(--ok)}
+.vck.si{background:var(--ok);border-color:var(--ok);color:var(--surface)}
+button.vck:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#t-com tr.visto td{background:var(--ok-soft)}
+.vq{display:none}
+#com-vistos{font-size:12.5px;padding:3px 10px}
+@media (pointer:coarse){.vck{width:34px;height:34px;font-size:18px}}
 .vacio{padding:20px 14px;color:var(--muted)}
 .suma{display:flex;gap:10px;align-items:baseline;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--line);font-weight:700}
 .suma .l{color:var(--muted);font-weight:600;font-size:12.5px;text-transform:uppercase;letter-spacing:.03em}
@@ -450,6 +462,11 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   table.resp td.w{grid-column:1/-1}
   table.resp td.ac{grid-column:1/-1}
   table.resp td.ac .acciones{justify-content:flex-start}
+  #t-com tr.visto{background:var(--ok-soft)}
+  #t-com tr.visto td{background:transparent}
+  #t-com td.vto{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px;padding:0}
+  #t-com td.vto::before{align-self:center}
+  .vq{display:inline;font-size:12px;color:var(--ok);overflow-wrap:anywhere}
   #t-phdn tr.sel{background:var(--navy-soft)}
   #t-dsel tr.sel{background:var(--navy-soft)}
   #t-dsel tr.sel td{background:transparent}
@@ -586,7 +603,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     </div>
     <div class="pilas cuenta tabs" id="c-cuenta" role="group" aria-label="Lo que forma la comisión"></div>
     <section class="card" aria-labelledby="h-com">
-      <header><div><h2 id="h-com">Pagos con comisión</h2><div class="sub" id="com-sub">&nbsp;</div></div></header>
+      <header><div><h2 id="h-com">Pagos con comisión</h2><div class="sub" id="com-sub">&nbsp;</div></div><span class="chip" id="com-vistos" role="status" hidden></span></header>
       <div class="ayuda" id="com-ayuda"></div>
       <!-- los pagos con comisión, los reembolsos y las deducciones -->
       <div id="c-blk-lista">
@@ -714,7 +731,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   var HOY = new Date(), A0 = HOY.getFullYear(), M0 = HOY.getMonth() + 1;
   var PER = { anio: A0, mes: M0 };                 // un solo mes para todas las pestañas
   var FAC = { rango: 'mes', desde: '', hasta: '', q: '', tab: 'disponible', filas: [], tot: {}, pide: 0, clave: '' };
-  var COM = { tab: 'pagos', d: null, pide: 0, clave: '' };
+  var COM = { tab: 'pagos', d: null, pide: 0, clave: '', v: null, vm: {}, vclave: '', vpide: 0 };   // v, vm: las palomitas «Visto» (702)
   var UTI_D = { tab: 'res', d: null, pide: 0, clave: '' };   // 5-nov-2026: la primera vez abre en el resultado del mes
   // 559 (27-nov-2026): «Utilidad QUO» es la misma pantalla con lo de Quo. UTI es la que se ve; NEG dice de cuál negocio es,
   // y en Quo cada llamada pasa por la única puerta de la base, cdir_quo(), con los mismos datos que la de DECOMSA
@@ -1570,12 +1587,54 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var n = ++COM.pide, k = perK();
     if (COM.clave === k && COM.d) pintaCom();
     cargaPHdn();
+    cargaVistos(false);
     try {
       var d = await rpc('cdir_mod_comisiones', { p_anio: PER.anio, p_mes: PER.mes });
       if (n !== COM.pide) return;
       COM.d = d; COM.clave = k; pintaCom();
     } catch (e) { if (n === COM.pide) error(falla(e, 'No se pudo leer el mes')); }
   }
+  /* ---------- 702 (Héctor Daniel Nava, 8-dic-2026): la palomita «Visto» de cada pago, para revisar con Eva contra el estado
+     de cuenta del banco. Solo de diciembre de 2026 en adelante; marcan Eva y Héctor Daniel Nava; el usuario de solo consulta la ve. Lo que marca uno
+     lo ven los tres: mientras se ve la lista se vuelve a leer cada 20 s. No cambia ningún número. ---------- */
+  function vistosMes() { return COM.v && COM.v.aplica && COM.vclave === perK() ? COM.v : null; }
+  function firmaV(v) { return v && v.aplica ? (v.vistos || []).map(function (x) { return x.aplicacion_id + ':' + x.nombre; }).join(',') : ''; }
+  function vTxt(x) { return x ? 'Visto por ' + x.nombre + ' · ' + fechaHora(x.cuando) : ''; }
+  async function cargaVistos(soloSiCambia) {
+    var k = perK(), n = ++COM.vpide;
+    try {
+      var v = await rpc('cdir_vistos', { p_anio: PER.anio, p_mes: PER.mes });
+      if (n !== COM.vpide || k !== perK()) return;
+      var antes = COM.vclave === k ? firmaV(COM.v) : null, m = {};
+      (v && v.vistos || []).forEach(function (x) { m[x.aplicacion_id] = x; });
+      COM.v = v; COM.vm = m; COM.vclave = k;
+      if (VISTA === 'com' && (!soloSiCambia || firmaV(v) !== antes)) pintaCom();
+    } catch (e) { if (n === COM.vpide) { COM.v = null; COM.vm = {}; } }   // sin palomitas, la lista sigue igual
+  }
+  function celdaV(p, V) {
+    var x = COM.vm[p.aplicacion_id], si = !!x, q = (p.folio || 'sin folio') + ' del ' + fecha(p.fecha);
+    var c = V.puede
+      ? '<button type="button" class="vck' + (si ? ' si' : '') + '" role="checkbox" aria-checked="' + si + '" data-visto="' + esc(p.aplicacion_id) + '" aria-label="Visto: pago del folio ' + esc(q) + '" title="' + esc(si ? vTxt(x) : 'Marcar como visto') + '">✓</button>'
+      : '<span class="vck' + (si ? ' si' : '') + '" role="img" aria-label="' + esc(si ? vTxt(x) : 'Sin ver') + '">✓</span>';
+    return '<td class="vto" data-l="Visto" data-orden="' + (si ? 1 : 0) + '">' + c + (si ? '<span class="vq">' + esc(x.nombre + ' · ' + fechaHora(x.cuando)) + '</span>' : '') + '</td>';
+  }
+  async function marcaVisto(b) {
+    if (b.getAttribute('aria-busy') === 'true') return;
+    var ap = +b.getAttribute('data-visto'), si = b.getAttribute('aria-checked') !== 'true', antes = COM.vm[ap], tr = b.closest('tr');
+    // al momento en la pantalla; si la base dice que no, se regresa
+    b.setAttribute('aria-busy', 'true'); b.setAttribute('aria-checked', String(si)); b.classList.toggle('si', si); if (tr) tr.classList.toggle('visto', si);
+    try {
+      var r = await rpc('cdir_visto', { p_aplicacion: ap, p_visto: si });
+      if (r && r.visto) COM.vm[ap] = { aplicacion_id: ap, nombre: r.nombre, cuando: r.cuando }; else delete COM.vm[ap];
+      if (COM.v) COM.v.vistos = Object.keys(COM.vm).map(function (k) { return COM.vm[k]; });
+    } catch (e) {
+      if (antes) COM.vm[ap] = antes; else delete COM.vm[ap];
+      avisa(falla(e, 'No se pudo marcar el pago'));
+    }
+    if (VISTA === 'com') pintaCom();
+  }
+  setInterval(function () { if (!document.hidden && VISTA === 'com' && COM.tab === 'pagos' && vistosMes()) cargaVistos(true); }, 20000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && VISTA === 'com' && vistosMes()) cargaVistos(true); });
   function fila(l, v, fuerte) { return '<span class="l' + (fuerte ? ' f' : '') + '">' + esc(l) + '</span><span class="v' + (fuerte ? ' f' : '') + '">' + dineroH(v) + '</span>'; }
   // 5-nov-2026: las cinco pilas de la comisión (sirven de pestañas), la barra de trabajo y lo de la pila escogida
   function pintaCom() {
@@ -1583,6 +1642,9 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var R = d.reembolsos || [], nr = R.filter(function (x) { return x.tipo === 1; }).length, nd = R.filter(function (x) { return x.tipo === 2; }).length;
     var np = (d.pagos || []).length, x = mesP(), pend = PHDN.d && PHDN.d.pendiente ? PHDN.d.pendiente : null, hay = !!COM.d, k = COM.tab;
     var est = x ? estP(x) : null, cl = function (n) { return hay && n != null ? dineroH(n) : '…'; };
+    var V = hay ? vistosMes() : null, nv = V ? (d.pagos || []).filter(function (p) { return COM.vm[p.aplicacion_id]; }).length : 0;
+    $('com-vistos').hidden = !(V && k === 'pagos' && np > 0);
+    if (V) { $('com-vistos').textContent = 'Vistos ' + nv + ' de ' + np; $('com-vistos').className = 'chip ' + (nv === np ? 'ok' : 'az'); }
     var cc = hay ? comCien(r.comision_hdn) : null, cien = cc != null && Number(cc) !== Number(r.comision_hdn);
     $('c-cuenta').innerHTML = pilaT({ attr: 'data-ct="pagos"', on: k === 'pagos', l: 'Comisión de los pagos', v: cl(r.comisiones), d: hay ? esc(plural(np, 'pago', 'pagos')) + ' de facturas incluidas' : '' })
       + pilaT({ attr: 'data-ct="reembolso"', on: k === 'reembolso', l: '+ Reembolsos', v: cl(r.reembolsos), d: hay ? esc(plural(nr, 'renglón', 'renglones')) + ' · suman' : '' })
@@ -1619,10 +1681,13 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var tb = $('t-com');
     if (COM.tab === 'pagos') {
       $('h-com').textContent = 'Pagos con comisión';
-      $('com-ayuda').textContent = 'Los pagos que entraron en ' + mes.toLowerCase() + ' de las facturas incluidas, con su comisión. Salen solos de los pagos que se registran en Tesorería.';
-      tb.tHead.innerHTML = '<tr><th>Folio</th><th>Fecha del pago</th><th>Razón social</th><th class="monto">Subtotal</th><th class="monto">Costos</th><th class="monto">Utilidad</th><th class="monto">Monto</th><th class="monto">Sin IVA</th><th class="monto">Comisión</th><th>Comentarios</th></tr>';
+      $('com-ayuda').textContent = 'Los pagos que entraron en ' + mes.toLowerCase() + ' de las facturas incluidas, con su comisión. Salen solos de los pagos que se registran en Tesorería.'
+        + (V ? (V.puede ? ' Palomea en «Visto» cada pago que ya revisaron contra el estado de cuenta del banco: su renglón se pinta de verde para todos los que ven esta pestaña.'
+                        : ' Los renglones en verde ya se revisaron contra el estado de cuenta del banco.') : '');
+      tb.tHead.innerHTML = '<tr>' + (V ? '<th class="vto">Visto</th>' : '') + '<th>Folio</th><th>Fecha del pago</th><th>Razón social</th><th class="monto">Subtotal</th><th class="monto">Costos</th><th class="monto">Utilidad</th><th class="monto">Monto</th><th class="monto">Sin IVA</th><th class="monto">Comisión</th><th>Comentarios</th></tr>';
       tb.tBodies[0].innerHTML = (d.pagos || []).map(function (p) {
-        return '<tr><td data-l="Folio"><strong>' + (esc(p.folio) || 'Sin folio') + '</strong></td><td data-l="Fecha del pago" style="white-space:nowrap">' + esc(fecha(p.fecha)) + '</td>'
+        var xv = V && COM.vm[p.aplicacion_id];
+        return '<tr' + (xv ? ' class="visto" title="' + esc(vTxt(xv)) + '"' : '') + '>' + (V ? celdaV(p, V) : '') + '<td data-l="Folio"><strong>' + (esc(p.folio) || 'Sin folio') + '</strong></td><td data-l="Fecha del pago" style="white-space:nowrap">' + esc(fecha(p.fecha)) + '</td>'
           + '<td class="w" data-l="Razón social"><span class="rs">' + esc(p.razon) + '</span></td><td class="monto" data-l="Subtotal">' + esc(dinero(p.sub)) + '</td>'
           + '<td class="monto" data-l="Costos">' + esc(dinero(p.costos)) + '</td><td class="monto" data-l="Utilidad">' + dineroH(p.utilidad) + '</td>'
           + '<td class="monto" data-l="Monto">' + esc(dinero(p.monto)) + (p.efectivo ? ' <span class="chip ojo">Efectivo</span>' : '') + '</td><td class="monto" data-l="Sin IVA">' + esc(dinero(p.monto_siva)) + '</td>'
@@ -3590,6 +3655,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   $('x-acu').onclick = function () { excelAcu(this); };   // 560
   document.addEventListener('click', function (ev) {
     var t = ev.target; if (!t.closest) return;
+    var vb = t.closest('button[data-visto]'); if (vb) { marcaVisto(vb); return; }   // 702
     var sc = t.closest('[data-sec]'); if (sc) { muestra(sc.getAttribute('data-sec')); return; }
     var ir = t.closest('[data-ir]'); if (ir) {
       var im = ir.getAttribute('data-irmes'); if (im && /^\d{4}-\d{2}$/.test(im)) { PER.anio = +im.slice(0, 4); PER.mes = +im.slice(5, 7); periodos(); }
