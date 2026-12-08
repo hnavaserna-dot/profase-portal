@@ -652,9 +652,16 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   function falla(e, que) { return window.PORTAL && PORTAL.falla ? PORTAL.falla(e, que) : (String((e && (e.message || e.error_description || e.msg)) || '').replace(/^.*?ERROR:\s*/, '') || 'No se pudo. Qué hacer: vuelve a intentar en un momento.'); }
   async function rpc(fn, args) { var r = await P.sb.rpc(fn, args || {}); if (r.error) throw r.error; return r.data; }
   // todo lo de Quo pasa por la función «qchat» (con la sesión de quien entró; la base decide su papel)
+  var QC_LEE = /^(lista|conv|metricas|tickets|ticket|tickets_abiertos|rutas|imagen|archivo|cuenta)$/;
   async function qc(accion, extra) {
     var b = { accion: accion }; Object.keys(extra || {}).forEach(function (k) { b[k] = extra[k]; });
     var r = await P.sb.functions.invoke('qchat', { body: b });
+    // (8-dic-2026, vigilante, caída 207) si el navegador no alcanzó la función (fn-red, un corte de red de un momento) y la
+    // acción solo lee, se vuelve a intentar una vez a los 1.5 s; lo que escribe o manda no se repite
+    if (r.error && !r.data && r.error.name === 'FunctionsFetchError' && QC_LEE.test(accion)) {
+      await new Promise(function (ok) { setTimeout(ok, 1500); });
+      r = await P.sb.functions.invoke('qchat', { body: b });
+    }
     var d = r.data;
     if (r.error && !d) { try { d = await r.error.context.json(); } catch (e) { d = null; } }
     // (4-dic-2026) con su código (quo-57014, quo-red…) para que la falla anotada diga qué fue
