@@ -1882,8 +1882,11 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
   function cierraExp() { if (!$('cv-velo').hidden) cierraCliente(); cierraMenus(); ACT = null; XP.sel = {}; $('exp-ficha').hidden = true; $('exp-lista').hidden = false; document.body.classList.remove('con-ficha'); pintaActs(); }
   async function recargaFicha() {
     if (!ACT) { if (SEC === 'exp') { try { CLIS = await rpc('exp_lista'); PROS = await rpc('exp_prospectos'); pintaLista(); } catch (e) {} } return refrescaTodo(); }
+    // (vigilante, 9-dic-2026) si mientras llega la ficha se cierra o se abre otra, esta vuelta ya no pinta nada
+    var A = ACT;
     try {
       var f = await rpc('exp_ficha', { p_grupo: ACT.g, p_empresa: ACT.e, p_prospecto: ACT.pr });
+      if (ACT !== A) return;
       if (f.ya_cliente) { ACT = { g: f.g, e: f.empresa, pr: null, sec: ACT.sec, dir: null }; return recargaFicha(); }
       ACT.f = f;
       // lo más nuevo de Quo de esta razón social (o de hasta 5 del grupo) para Cartera y Variaciones: el carril rápido (199)
@@ -1899,6 +1902,7 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
         // (384) lo que llegó de este cliente: por ahora solo la dirección (la base decide)
         ACT.pr ? null : rpc('llego_cliente', { p: { grupo: ACT.g, empresa: ACT.e, dias: ACT.llDias || 30 } }).catch(function () { return { ve: false }; })
       ]);
+      if (ACT !== A) return;
       ACT.av = r[1]; ACT.cx = r[2]; ACT.bz = r[3]; ACT.ll = r[4];
       if (ACT.av && !ACT.av.falla && (!ACT.mes || !(ACT.av.meses || []).some(function (m) { return m.p === ACT.mes; }))) ACT.mes = ((ACT.av.meses || [])[0] || {}).p || null;
       // lo escogido que ya no esté (se movió, se quitó o es de otra razón social) se suelta
@@ -1906,7 +1910,7 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
       if (ACT.dir && !xpCar(ACT.dir)) ACT.dir = null;
       pintaFicha(f, r[0]);
       if (!$('cv-velo').hidden) await pintaCliente();
-    } catch (e) { error(falla(e)); cierraExp(); }
+    } catch (e) { if (ACT !== A) return; error(falla(e)); cierraExp(); }
   }
 
   // La razón social: el buscador de las formas (js/buscador.js, una sola pieza): se escribe parte del nombre o el RFC
@@ -2067,9 +2071,9 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
     };
     pintaSec();
   }
-  function ctxDe() { var f = ACT.f; return { g: ACT.g, e: ACT.e, pr: ACT.pr, nombre: f.nombre, prNombre: f.nombre, despues: recargaFicha }; }
+  function ctxDe() { var f = ACT && ACT.f; if (!f) return null; return { g: ACT.g, e: ACT.e, pr: ACT.pr, nombre: f.nombre, prNombre: f.nombre, despues: recargaFicha }; }
   function nuevo(k) {
-    var ctx = ctxDe(), f = ACT.f;
+    var ctx = ctxDe(); if (!ctx) return avisa('Espera un momento: se está abriendo el expediente.'); var f = ACT.f;
     if (k === 'nota') formNota(null, ctx);
     else if (k === 'pend') formPend(null, ctx);
     else if (k === 'reu') calAbre(ACT.pr ? { nueva: 'cita', pr: ACT.pr } : { nueva: 'cita', g: ACT.g, e: ACT.e });
@@ -2089,6 +2093,7 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
 
   /* ---------- Cada sección (una a la vez) ---------- */
   function pintaSec() {
+    if (!ACT || !ACT.f) return;
     var f = ACT.f, pe = ACT.pe, k = ACT.sec, el = $('e-sec'), ctx = ctxDe(), pr = ACT.pr;
     if (k === 'av') { el.innerHTML = cvTarjeta(ACT.av); el.querySelectorAll('[data-cvm]').forEach(function (b) { b.onclick = function () { ACT.mes = b.getAttribute('data-cvm'); pintaSec(); pintaPilas(); }; }); return; }
     if (k === 'cx') {
@@ -2346,7 +2351,7 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
     });
     $('xp-todo').onchange = function () { var on = this.checked; xpFilas().forEach(function (x) { if (on) XP.sel[x.k] = true; else delete XP.sel[x.k]; }); xpPinta(); };
     if ($('xp-nc')) $('xp-nc').onclick = function () { formCarpeta(); };
-    if ($('xp-sube')) $('xp-sube').onclick = function () { formDoc(ctxDe()); };
+    if ($('xp-sube')) $('xp-sube').onclick = function () { var c = ctxDe(); if (c) formDoc(c); else avisa('Espera un momento: se está abriendo el expediente.'); };
     $('xp-x').onclick = function () { xpExcel(this); };
     // teclado (computadora): Ctrl o ⌘ + C, X, V y A; Esc suelta lo escogido
     $('xp').onkeydown = function (e) {
@@ -2365,7 +2370,7 @@ body.con-ficha .band .wrap{padding-top:10px;padding-bottom:10px}
     xp.ondrop = function (e) {
       xp.classList.remove('arrastra');
       if (!ESCRIBE || XP.arr || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
-      e.preventDefault(); formDoc(ctxDe(), Array.prototype.slice.call(e.dataTransfer.files));
+      e.preventDefault(); var c = ctxDe(); if (c) formDoc(c, Array.prototype.slice.call(e.dataTransfer.files)); else avisa('Espera un momento: se está abriendo el expediente.');
     };
     xpPinta();
   }
