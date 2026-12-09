@@ -1381,19 +1381,23 @@ async function cargaUuids(rfcs,par){
   rfcs.forEach(r=>{ if(!UUID_OK.has(r)) ['k|','p|'].forEach(t=>{ if(RANGO[t+r]) ids.push(t+r); }); });
   if(!ids.length) return false;
   const objs=await traeUuids(ids,id=>K_FIRMA[id],par);
-  let viejo=false; const listos=new Set();
+  let viejo=false; const listos=new Set(), cisListos=new Set();
   for(const id of ids){
     const u=objs[id], [a,b]=RANGO[id];
     // si los UUID ya son de una actualización más nueva que la del cliente, se recarga todo
     if(!u||u.length!==b-a){ viejo=true; continue; }
     for(let i=a;i<b;i++) ROWS[i].uuid=u[i-a]||'';
-    if(a<b) UIDX.delete(ROWS[a].cli);
+    if(a<b){ UIDX.delete(ROWS[a].cli); if(aplUsaUuid(ROWS[a].cli)) cisListos.add(ROWS[a].cli); }
     listos.add(id);
   }
   rfcs.forEach(r=>{ if(['k|','p|'].every(t=>!RANGO[t+r]||listos.has(t+r))) UUID_OK.add(r); });
   if(!ARMANDO) guardaYa();
   if(listos.size&&typeof satAplica==='function') satAplica();   // con los folios fiscales se reconocen las canceladas en el SAT
-  if(listos.size&&typeof aplLimpia==='function') aplLimpia();   // con los folios fiscales se reconoce lo que ya se decidió
+  // con los folios fiscales se reconoce lo que ya se decidió: solo se vuelven a armar las relaciones de las empresas cuyos
+  // folios llegaron y que los usan (aplUsaUuid; 9-dic-2026: antes se tiraban las de todas y la pantalla las rearmaba de un
+  // jalón, 2.4 s en la laptop). Las de cada empresa solo dependen de sus propios documentos; si satAplica() cambió alguna
+  // cancelada, ya las tiró todas.
+  if(listos.size&&typeof aplLimpiaCis==='function') aplLimpiaCis(cisListos);
   if(viejo) setTimeout(()=>arranca(true).catch(()=>{}),0);
   return true;
 }
@@ -2964,10 +2968,21 @@ function estatusDe(r){
 function aplicaMarcas(){
   if(!ROWS) return;
   ROWS.forEach(r=>{ const x=estatusDe(r); r.st=x.st; r.mk=x.m||null; r.rg=x.rg||null; r.por=x.por; r.mot=x.mot; });
-  aplLimpia();   // lo «Fuera del reporte» no se aplica: las relaciones se vuelven a armar
+  /* lo «Fuera del reporte» no se aplica: las relaciones se vuelven a armar. 9-dic-2026 («Comprobar real»; al volver a la
+     opción casi siempre llegan las mismas marcas): las de una empresa solo cambian si alguno de sus documentos entra o sale
+     de lo que se aplica (esFacApl / esDocApl), así que solo esas se tiran; las que no están armadas empiezan otra vez con lo
+     de ahora. Si los renglones son otros, todas, como siempre. El mismo resultado. */
+  if(APL.rows!==ROWS){ aplLimpia(); return; }
+  const cis=new Set();
+  for(const r of ROWS){ const R=APL.cache.get(r.cli);
+    if(!R){ cis.add(r.cli); continue; }
+    const f=esFacApl(r), d=!f&&esDocApl(r);
+    if(f!==R.fac.has(r)||d!==R.doc.has(r)) cis.add(r.cli); }
+  APL_IDX=null;   // la lista de cada empresa se hace otra vez con lo de ahora (la de las armadas que no cambiaron sale igual)
+  aplLimpiaCis(cis);
 }
 async function recargaMarcas(){
-  await cargaMarcas(); aplicaMarcas(); render();
+  await cargaMarcas(); aplicaMarcas(); await aplCalienta(); render();
   if(SEG.cu) SEG.cu();
   if(EXC&&document.getElementById('exc')) pintaExcluidos();
 }
@@ -2983,7 +2998,7 @@ function vigilaMarcas(){
   const revisa=async()=>{ if(!seVe()){ dormida=true; return; } if(!ESTC.ok) return;
     try{ const q=await SB.rpc('cartera_marcas_firma'); if(!q.error&&q.data&&q.data!==ESTC.firma) await recargaMarcas(); }catch(e){}
     // y lo que decidieron otros en las aplicaciones
-    try{ const q=await SB.rpc('cartera_apl_firma'); if(!q.error&&q.data&&q.data!==APL.firma){ await cargaApl(); render(); } }catch(e){} };
+    try{ const q=await SB.rpc('cartera_apl_firma'); if(!q.error&&q.data&&q.data!==APL.firma){ await cargaApl(); await aplCalienta(); render(); } }catch(e){} };
   VIG=setInterval(revisa,60000);
   document.addEventListener('visibilitychange',()=>{ if(!document.hidden) revisa(); });
 }
@@ -3874,9 +3889,10 @@ function cargaRevisadas(){
   if(REV_PIDE) return REV_PIDE;
   const rfcs=[...new Set(D.cli.map(c=>c&&c[2]).filter(Boolean))];
   // una vez por visita; si la base no contesta, la pila «Más de 1 año sin revisión» no sale (mejor nada que una cuenta mal)
-  REV_PIDE=SB.rpc('cartera_seg_revisadas',{p:{rfcs}}).then(q=>{
+  REV_PIDE=SB.rpc('cartera_seg_revisadas',{p:{rfcs}}).then(async q=>{
     if(!q||q.error||!q.data){ REV_ERR=true; }
     else REVISADAS=new Map(Object.entries(q.data).map(([k,v])=>[k,new Set(v)]));
+    await aplCalienta();   // lo que llega de fondo se pinta ya con las relaciones armadas por partes (9-dic-2026)
     if(S.vista==='res'&&document.getElementById('ov').hidden) render();
   }).catch(()=>{ REV_ERR=true; });
   return REV_PIDE;
@@ -3911,6 +3927,11 @@ function sinRevPrepara(){
       if(!SINREV_OTRA){ SINREV_OTRA=true; setTimeout(()=>{ if(SINREV_DE===de) vuelta(); },20000); return; }
       SINREV_ERR=true;
     } else SINREV_OK=true;
+    /* 9-dic-2026 («Comprobar real»: la pantalla se trababa 2.4 s al llegar los folios, justo al picar una pila): con los
+       folios cambian las relaciones de esas empresas y render() las armaba de un jalón; ahora se arman antes por partes
+       (aplCalienta, el mismo cálculo; también con la ventana de una empresa abierta) y luego se pinta lo mismo de siempre. */
+    await aplCalienta();
+    if(SINREV_DE!==de) return;
     if(S.vista==='res'&&document.getElementById('ov').hidden) render();
   };
   setTimeout(vuelta,0);
@@ -4387,7 +4408,30 @@ function aplDec(f,d){
 /* APL_EP: sube cada vez que se borra lo calculado (todo o de una empresa). aplCalienta() arma por partes (aplEmpPasos) y,
    si sube mientras, no guarda lo que armó con lo de antes: lo vuelve a armar (22-nov-2026, revisión nocturna). */
 let APL_EP=0;
+/* 9-dic-2026: también por empresa (APL_EPC). Cuando cambia solo lo de unas empresas (llegan sus folios, entra o sale algo
+   de lo que se aplica), solo ellas se tiran y vuelven a armar; lo que se está armando por partes de las demás sigue y se
+   guarda. aplEpDe(ci): cambia si se tiró todo o esa empresa. */
+const APL_EPC=new Map();
+const aplEpDe=ci=>APL_EP+'|'+(APL_EPC.get(ci)||0);
 function aplLimpia(){ APL.cache=new Map(); APL_IDX=null; APL.rows=ROWS; APL_EP++; }
+/* ¿Las relaciones de esta empresa dependen de sus folios fiscales? Solo si tiene algo decidido en las aplicaciones (lo
+   aplicado, quitado o «Agotar», APL.huella por RFC) o relaciones de sus XML (SAT.rel, lo «Confirmado (CFDI)»): sin eso,
+   con o sin folios salen exactamente las mismas (aplDec, yaAcep y lo confirmado son lo único de aplEmpPasos que los lee).
+   Si no se sabe todavía, sí. 9-dic-2026: la pila «Más de 1 año sin revisión» baja de fondo los folios de casi todas las
+   empresas, y casi ninguna tiene nada de eso. */
+function aplUsaUuid(ci){
+  try{
+    const c=D.cli[ci], rfc=c&&c[2]; if(!rfc) return true;
+    if(SAT.rel.has(rfc)) return true;
+    if(!APL.ok||!APL.huella) return true;
+    return APL.huella.has(String(rfc).toUpperCase());
+  }catch(e){ return true; }
+}
+function aplLimpiaCis(cis){
+  if(APL.rows!==ROWS){ aplLimpia(); return; }
+  if(!cis||!cis.size) return;
+  cis.forEach(ci=>{ APL_EPC.set(ci,(APL_EPC.get(ci)||0)+1); APL.cache.delete(ci); });
+}
 /* 17-nov-2026 (Fernando Cadengo: «los contadores se están quejando de que al guardar las sugerencias de aplicaciones, y
    quitarlo tardan»): cada «✓ Aplicar», «✕ Quitar», «Solo esta» o «Regresar a lo sugerido», y cada minuto que alguien más
    guardaba algo, borraba lo calculado de TODAS las empresas y la pantalla lo volvía a armar de un jalón (con una cartera
@@ -4418,13 +4462,27 @@ function aplLimpiaRfc(antes,ahora){
    dentro de una empresa (aplEmpPasos, el mismo cálculo, que se detiene en cada factura y cada tanto de relaciones). Si
    mientras tanto alguien la pide (render, su ventana), aplEmp la arma de un jalón como siempre y lo armado aquí se tira; si
    cambió algo (APL_EP), se vuelve a armar. El mismo resultado (extra/cartera_apl_rapida.py lo compara). */
-async function aplCalienta(){
+/* 9-dic-2026 («Comprobar real»: al volver a Depuración se trababa ~1 s): una sola vuelta a la vez (quien la pide mientras
+   corre espera la misma) y no termina hasta que estén todas: si mientras arma se tiran las de algunas empresas (o todas),
+   pasa otra vez por las que falten. Antes cada quien recorría su lista fija de empresas; si otra cosa tiraba todo a media
+   vuelta, la primera en terminar pintaba y render() armaba de un jalón las que habían quedado atrás. */
+let APL_CAL=null;
+function aplCalienta(){
+  // si algo fallara al armar por partes, quien pinta lo arma como siempre (aplEmp) y ahí sale el error
+  if(!APL_CAL){ const p=APL_CAL=aplCalientaYa().catch(()=>{}).finally(()=>{ if(APL_CAL===p) APL_CAL=null; }); }
+  return APL_CAL;
+}
+async function aplCalientaYa(){
   const M=window.PROFASE_MARCA, cede=(M&&M.cede)?M.cede:()=>Promise.resolve();
   let t=performance.now();
   const respira=async()=>{ if(performance.now()-t>=40){ await cede(); t=performance.now(); } };
-  for(const ci of [...aplIdx().keys()]){
-    await aplEmpEnPartes(ci,respira);
-    await respira();
+  for(let pasada=0;pasada<8;pasada++){
+    const faltan=[...aplIdx().keys()].filter(ci=>!APL.cache.has(ci));
+    if(!faltan.length) return;
+    for(const ci of faltan){
+      await aplEmpEnPartes(ci,respira);
+      await respira();
+    }
   }
 }
 /* las relaciones de una empresa por partes, cediendo el paso con respira() (la misma vuelta que hacía aplCalienta). Si
@@ -4434,8 +4492,8 @@ async function aplCalienta(){
    rangosEnPartes): el Excel también la usa. El mismo resultado. */
 async function aplEmpEnPartes(ci,respira){
   for(let vuelta=0;vuelta<3&&!APL.cache.has(ci)&&aplIdx().has(ci);vuelta++){
-    const ep=APL_EP, it=aplEmpPasos(ci, true); let s;
-    while(!(s=it.next()).done){ await respira(); if(ep!==APL_EP) break; }
+    const ep=aplEpDe(ci), it=aplEmpPasos(ci, true); let s;
+    while(!(s=it.next()).done){ await respira(); if(ep!==aplEpDe(ci)) break; }
     if(s.done) break;
   }
 }
@@ -4499,7 +4557,7 @@ function aplEmp(ci){
 }
 /* fondo: lo arma aplCalienta() por partes; al terminar solo lo guarda si nadie lo armó mientras y nada cambió */
 function* aplEmpPasos(ci, fondo){
-  const ep0=APL_EP, cache0=APL.cache;
+  const ep0=aplEpDe(ci), cache0=APL.cache;
   let R={fac:new Map(),doc:new Map()};
   const G=new Map();
   (aplIdx().get(ci)||[]).forEach(r=>{
@@ -4765,7 +4823,7 @@ function* aplEmpPasos(ci, fondo){
     F2.orden=relsOrden(F2.rels); if(!F2.apl.length) F2.apl=APL_VACIA; F2.prim=F2.apl[0]||F2.pc||F2.orden[0]||null; if(!(++nP&255)) yield; }
   for(const X of R.doc.values()){ X.orden=relsOrden(X.rels);
     X.prim=X.orden.find(x=>x.on&&x.parte.has(X.r))||X.orden.find(x=>x.pc&&x.pcParte.has(X.r))||X.orden[0]||null; if(!(++nP&255)) yield; }
-  if(fondo){ const ya=APL.cache.get(ci); if(ya) return ya; if(APL_EP!==ep0||APL.cache!==cache0) return R; }
+  if(fondo){ const ya=APL.cache.get(ci); if(ya) return ya; if(aplEpDe(ci)!==ep0||APL.cache!==cache0) return R; }
   APL.cache.set(ci,R);
   return R;
 }
