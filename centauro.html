@@ -1080,7 +1080,11 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
         ws.columns = head.map(function (_, i) { return { width: (h.anchos && h.anchos[i]) || 14 }; });
         var f0 = MK.encabezado(wb, ws, head.length, { titulo: h.titulo || titulo, lineas: (lineas || []).concat(['Exportado el ' + fechaHora(new Date().toISOString())]) });
         ws.getRow(f0).values = head; MK.cabecera(ws, f0, 1, head.length);
-        filas.forEach(function (r, i) { ws.getRow(f0 + 1 + i).values = r; });
+        // 9-dic-2026 (revisión nocturna; «Comprobar real»: el Excel de la Bóveda, 20 mil renglones, trababa la pantalla 1.3 s): los
+        // renglones van con la pieza común (MK.renglones): de 5,000 en adelante los arma y escribe el trabajador aparte; menos, aquí
+        // mismo, celda por celda como antes. El mismo archivo.
+        if (MK.renglones) MK.renglones(ws, { r0: f0 + 1, filas: filas });
+        else filas.forEach(function (r, i) { ws.getRow(f0 + 1 + i).values = r; });
         // 271: un renglón de totales de control con su fórmula a la vista (el PDF enseña el resultado)
         if (h.totales && filas.length) {
           var tr = [h.totalTxt || 'Total'];
@@ -1920,6 +1924,24 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
   /* 241: los XML de lo que filtras, en un ZIP acomodado en carpetas (RFC del cliente / año-mes / emitidas o recibidas),
      con la pieza común js/visor.js; se anota una sola vez en Accesos */
   var TOPE_ZIP = 20000, VZ = null;
+  /* 9-dic-2026 (revisión nocturna; «Comprobar real»: el Excel de la Bóveda tardaba 17.6 s, casi todo en pedir 20 páginas de mil
+     una tras otra): las páginas se piden de 3 en 3 y se juntan en su orden; se detiene en la primera que no viene llena o al
+     llegar al tope, como antes. La misma lista, en el mismo orden. */
+  async function paginasXml(f, tope, avance) {
+    var todas = [], fin = false, cuantos = tope;   // cuantos: los que dice la base (total), para no pedir páginas de más
+    while (!fin && todas.length < tope) {
+      var n = Math.max(1, Math.min(3, Math.ceil((Math.min(cuantos, tope) - todas.length) / 1000))), base = todas.length, ps = [];
+      for (var i = 0; i < n; i++) ps.push(rpc('cen_xml_lista', { p: Object.assign({}, f, { max: 1000, desde_n: base + i * 1000 }) }));
+      var rs = await Promise.all(ps);
+      if (rs[0] && typeof rs[0].total === 'number' && !rs[0].mas) cuantos = rs[0].total;
+      for (var j = 0; j < rs.length; j++) {
+        var fl = (rs[j] && rs[j].filas) || []; todas = todas.concat(fl);
+        if (fl.length < 1000 || todas.length >= tope) { fin = true; break; }
+      }
+      if (avance) avance(todas.length);
+    }
+    return todas;
+  }
   $('x-zip').onclick = async function () {
     var btn = this, todas = [], r, f = filtroB();
     if (!B.total) { avisa('No hay XML con estos filtros.'); return; }
@@ -1927,10 +1949,8 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     btn.disabled = true;
     var t0 = btn.textContent;
     try {
-      do {
-        btn.textContent = 'Juntando la lista… ' + todas.length.toLocaleString('es-MX');
-        r = await rpc('cen_xml_lista', { p: Object.assign({}, f, { max: 1000, desde_n: todas.length }) }); todas = todas.concat(r.filas || []);
-      } while ((r.filas || []).length === 1000 && todas.length < TOPE_ZIP);
+      btn.textContent = 'Juntando la lista… 0';
+      todas = await paginasXml(f, TOPE_ZIP, function (n) { btn.textContent = 'Juntando la lista… ' + n.toLocaleString('es-MX'); });
     } catch (e) { btn.disabled = false; btn.textContent = t0; error(falla(e)); return; }
     btn.disabled = false; btn.textContent = t0;
     if (!VZ) VZ = window.PROFASE_VISOR.nuevo({ trae: bytesXml, esPdf: function () { return false; }, nombre: function (d) { return d.nombre; }, aLaVez: 12 });
@@ -1951,8 +1971,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     var btn = this, todas = [], r;
     btn.disabled = true;
     try {
-      do { r = await rpc('cen_xml_lista', { p: Object.assign(filtroB(), { max: 1000, desde_n: todas.length }) }); todas = todas.concat(r.filas || []); }
-      while ((r.filas || []).length === 1000 && todas.length < 20000);
+      todas = await paginasXml(filtroB(), 20000);
     } catch (e) { btn.disabled = false; error(falla(e)); return; }
     btn.disabled = false;
     excel(btn, 'Bóveda XML', ['Cliente', 'RFC del cliente', 'Emitida o recibida', 'Tipo', 'Fecha', 'Serie y folio', 'UUID', 'RFC emisor', 'Emisor', 'RFC receptor', 'Receptor', 'Moneda', 'Subtotal', 'Total', 'Método de pago', 'Forma de pago', 'Uso del CFDI', 'Cancelada en el SAT', 'Relaciona'],
