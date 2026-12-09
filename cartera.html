@@ -1381,19 +1381,22 @@ async function cargaUuids(rfcs,par){
   rfcs.forEach(r=>{ if(!UUID_OK.has(r)) ['k|','p|'].forEach(t=>{ if(RANGO[t+r]) ids.push(t+r); }); });
   if(!ids.length) return false;
   const objs=await traeUuids(ids,id=>K_FIRMA[id],par);
-  let viejo=false; const listos=new Set();
+  let viejo=false; const listos=new Set(), cisListos=new Set();
   for(const id of ids){
     const u=objs[id], [a,b]=RANGO[id];
     // si los UUID ya son de una actualización más nueva que la del cliente, se recarga todo
     if(!u||u.length!==b-a){ viejo=true; continue; }
     for(let i=a;i<b;i++) ROWS[i].uuid=u[i-a]||'';
-    if(a<b) UIDX.delete(ROWS[a].cli);
+    if(a<b){ UIDX.delete(ROWS[a].cli); cisListos.add(ROWS[a].cli); }
     listos.add(id);
   }
   rfcs.forEach(r=>{ if(['k|','p|'].every(t=>!RANGO[t+r]||listos.has(t+r))) UUID_OK.add(r); });
   if(!ARMANDO) guardaYa();
   if(listos.size&&typeof satAplica==='function') satAplica();   // con los folios fiscales se reconocen las canceladas en el SAT
-  if(listos.size&&typeof aplLimpia==='function') aplLimpia();   // con los folios fiscales se reconoce lo que ya se decidió
+  // con los folios fiscales se reconoce lo que ya se decidió: solo se vuelven a armar las relaciones de las empresas cuyos
+  // folios llegaron (9-dic-2026, revisión nocturna; antes se tiraban las de todas). Las de cada empresa solo dependen de sus
+  // propios documentos (como en aplLimpiaRfc); si satAplica() cambió alguna cancelada, ya las tiró todas, como siempre.
+  if(listos.size&&typeof aplLimpiaCis==='function') aplLimpiaCis(cisListos);
   if(viejo) setTimeout(()=>arranca(true).catch(()=>{}),0);
   return true;
 }
@@ -3911,7 +3914,14 @@ function sinRevPrepara(){
       if(!SINREV_OTRA){ SINREV_OTRA=true; setTimeout(()=>{ if(SINREV_DE===de) vuelta(); },20000); return; }
       SINREV_ERR=true;
     } else SINREV_OK=true;
-    if(S.vista==='res'&&document.getElementById('ov').hidden) render();
+    /* 9-dic-2026 (revisión nocturna; «Comprobar real»: la pantalla se trababa 2.4 s al llegar los folios, justo al picar una
+       pila): con los folios llegan relaciones nuevas y render() las armaba de un jalón; ahora se arman antes por partes
+       (aplCalienta, el mismo cálculo) y luego se pinta lo mismo de siempre. */
+    if(S.vista==='res'&&document.getElementById('ov').hidden){
+      await aplCalienta();
+      if(SINREV_DE!==de) return;
+      if(S.vista==='res'&&document.getElementById('ov').hidden) render();
+    }
   };
   setTimeout(vuelta,0);
 }
@@ -4388,6 +4398,13 @@ function aplDec(f,d){
    si sube mientras, no guarda lo que armó con lo de antes: lo vuelve a armar (22-nov-2026, revisión nocturna). */
 let APL_EP=0;
 function aplLimpia(){ APL.cache=new Map(); APL_IDX=null; APL.rows=ROWS; APL_EP++; }
+/* solo las relaciones de estas empresas (por número de cliente); las demás siguen armadas (9-dic-2026) */
+function aplLimpiaCis(cis){
+  if(APL.rows!==ROWS){ aplLimpia(); return; }
+  if(!cis||!cis.size) return;
+  APL_EP++;
+  cis.forEach(ci=>APL.cache.delete(ci));
+}
 /* 17-nov-2026 (Fernando Cadengo: «los contadores se están quejando de que al guardar las sugerencias de aplicaciones, y
    quitarlo tardan»): cada «✓ Aplicar», «✕ Quitar», «Solo esta» o «Regresar a lo sugerido», y cada minuto que alguien más
    guardaba algo, borraba lo calculado de TODAS las empresas y la pantalla lo volvía a armar de un jalón (con una cartera
