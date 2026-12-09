@@ -2757,6 +2757,21 @@ td.sel input{width:18px;height:18px}
   function kDelAnio() { return ((COM && COM.comisiones) || []).filter(kAnio); }
   function kSuma(L, k) { return L.reduce(function (a, c) { return a + (Number(c[k]) || 0); }, 0); }
   function kEntregado(L) { return L.reduce(function (a, c) { return a + (c.estatus === 'entregado' ? Number(c.comision) || 0 : 0); }, 0); }
+  // 706 (Héctor Daniel Nava, 9-dic-2026: «a partir de noviembre 2026; los cierres en $100»): desde ese mes la comisión de cada
+  // mes cierra al cien más cercano. La base pone el redondeo en un solo depósito del mes («redondeo»; «comision» ya lo trae y
+  // «exacta» es el 20 % solo); aquí solo se dice y, al escoger, el redondeo cuenta solo si se escoge todo lo que falta del mes.
+  function kCien(m) { return !!(COM && COM.cien_desde) && String(m || '') >= String(COM.cien_desde).slice(0, 7); }
+  function kTotSel(ids) {
+    var tot = 0, L = (COM && COM.comisiones) || [];
+    L.forEach(function (c) {
+      if (ids.indexOf(c.id) < 0) return;
+      var rd = Number(c.redondeo) || 0;
+      var todo = !rd || L.every(function (y) { return y.mes !== c.mes || y.estatus !== 'por_entregar' || ids.indexOf(y.id) >= 0; });
+      tot += (Number(c.exacta != null ? c.exacta : c.comision) || 0) + (todo ? rd : 0);
+    });
+    return Math.round(tot * 100) / 100;
+  }
+  function kRedondeo(rd) { rd = Number(rd) || 0; return (rd > 0 ? '+' : '') + dinero(rd); }
   // los meses del año (y los de otros años con algo por entregar, para que nada se quede escondido)
   function kMeses() {
     var por = {};
@@ -2794,7 +2809,8 @@ td.sel input{width:18px;height:18px}
     anios.sort(function (a, b) { return b - a; });
     $('k-anio').innerHTML = anios.map(function (a) { return '<option value="' + a + '"' + (a === +COM.anio ? ' selected' : '') + '>' + a + '</option>'; }).join('');
     $('k-pie').textContent = 'La comisión es el ' + COM.pct + '% de cada pago de Juárez (con IVA) que se registra en Multinacional › Pagos, desde el ' + fecha(COM.desde)
-      + ', con la fecha del pago. Las notas de crédito y lo que no viene de Juárez no entran. Si el pago cambia antes de entregarla, su comisión se pone al día; si se borra, se quita. Nada se paga solo: «Marcar entregado» con la fecha en que se entregó el efectivo (fecha Amazon). Lo de antes del CRM viene del TAMAL, ya entregado.';
+      + ', con la fecha del pago. Las notas de crédito y lo que no viene de Juárez no entran. Si el pago cambia antes de entregarla, su comisión se pone al día; si se borra, se quita. Nada se paga solo: «Marcar entregado» con la fecha en que se entregó el efectivo (fecha Amazon). Lo de antes del CRM viene del TAMAL, ya entregado.'
+      + (COM.cien_desde ? ' Desde ' + nomMes(String(COM.cien_desde).slice(0, 7)) + ', la comisión de cada mes cierra en cientos: se redondea al cien más cercano (de $50 para arriba sube) y la diferencia no pasa al mes siguiente. El redondeo va en el depósito más grande de lo que falta por entregar del mes, para que se entregue con lo último del mes.' : '');
     var PA = COM.pagos_antes || [];
     $('k-antes').hidden = !PA.length;
     $('k-antes').innerHTML = PA.length ? '<strong>' + esc(plural(PA.length, 'pago de Juárez no hizo comisión', 'pagos de Juárez no hicieron comisión')) + ':</strong> '
@@ -2874,7 +2890,7 @@ td.sel input{width:18px;height:18px}
       return '<tr class="click" tabindex="0" data-kmes="' + esc(x.mes) + '">'
         + '<td class="w" data-l="Mes"><div class="rs">' + esc(mayus(nomMes(x.mes))) + '</div><div class="mut">' + esc(plural(x.X.length, 'depósito', 'depósitos')) + '</div></td>'
         + '<td class="monto" data-l="Pagó Juárez">' + esc(dinero(x.dep)) + '</td>'
-        + '<td class="monto" data-l="Comisión"><strong>' + esc(dinero(x.com)) + '</strong></td>'
+        + '<td class="monto" data-l="Comisión"><strong>' + esc(dinero(x.com)) + '</strong>' + (kCien(x.mes) ? '<div class="mut">Cierra en cientos</div>' : '') + '</td>'
         + '<td class="monto" data-l="Entregado">' + esc(dinero(x.ent)) + '</td>'
         + '<td class="monto" data-l="Por entregar">' + (x.falta > 0.004 ? '<span class="falta">' + esc(dinero(x.falta)) + '</span>' : '<span class="mut">—</span>') + '</td>'
         + '<td data-l="Avance">' + avanceMes(x) + '</td>'
@@ -2918,7 +2934,8 @@ td.sel input{width:18px;height:18px}
       + (c.sin_pago ? chip('Su pago se borró después de entregarla', 'na') : '')
       + (c.pago_monto != null ? chip('Su pago ahora es de ' + dinero(c.pago_monto), 'ojo') : '') + '</td>'
       + '<td class="monto" data-l="Monto">' + esc(dinero(c.deposito)) + '</td>'
-      + '<td class="monto" data-l="Comisión"><strong>' + esc(dinero(c.comision)) + '</strong>' + (dif ? '<div class="mut">' + dif + '</div>' : '') + '</td>'
+      + '<td class="monto" data-l="Comisión"><strong>' + esc(dinero(c.comision)) + '</strong>' + (dif ? '<div class="mut">' + dif + '</div>' : '')
+      + (Number(c.redondeo) ? '<div class="mut">' + esc('Con el redondeo al cien del mes: ' + kRedondeo(c.redondeo)) + '</div>' : '') + '</td>'
       + '<td data-l="Estatus">' + est + '</td></tr>';
   }
   function cabDep(sel) {
@@ -2961,16 +2978,15 @@ td.sel input{width:18px;height:18px}
     return Array.prototype.map.call((raiz || $('k-t')).querySelectorAll('input[data-id]:checked'), function (x) { return +x.getAttribute('data-id'); });
   }
   function cuentaSel() {
-    var ids = escogidos(), tot = 0, todos = $('k-t').querySelectorAll('input[data-id]');
-    (COM.comisiones || []).forEach(function (c) { if (ids.indexOf(c.id) >= 0) tot += +c.comision; });
+    var ids = escogidos(), tot = kTotSel(ids), todos = $('k-t').querySelectorAll('input[data-id]');
     $('k-sel-t').textContent = ids.length ? plural(ids.length, 'depósito escogido', 'depósitos escogidos') + ' · comisión ' + dinero(tot) : 'Escoge los depósitos cuya comisión se entregó';
     $('k-todos').checked = ids.length === todos.length && todos.length > 0;
     $('k-marca').disabled = !ids.length;
   }
   async function marcaEntregado(ids, despues) {
     if (!ids.length) { error('Escoge los depósitos cuya comisión se entregó.'); return; }
-    var tot = 0, meses = {};
-    (COM.comisiones || []).forEach(function (c) { if (ids.indexOf(c.id) >= 0) { tot += +c.comision; meses[c.mes] = 1; } });
+    var tot = kTotSel(ids), meses = {};
+    (COM.comisiones || []).forEach(function (c) { if (ids.indexOf(c.id) >= 0) meses[c.mes] = 1; });
     var ms = Object.keys(meses).sort();
     var r = await pregunta({ texto: '¿Se entregaron ' + dinero(tot) + ' de comisión de ' + kRango(ms).toLowerCase() + ' (' + plural(ids.length, 'depósito', 'depósitos') + ')?', si: 'Sí, entregado',
                              fecha: HOY, fechaL: '¿Qué día se entregó el efectivo? (fecha Amazon)', nota: 'Nota (opcional)' });
@@ -3009,7 +3025,7 @@ td.sel input{width:18px;height:18px}
   }
   function fichaMes(m) {
     var x = kMeses().filter(function (y) { return y.mes === m; })[0]; if (!x) return;
-    fichaDeps(mayus(nomMes(m)), 'Juárez depositó ' + dinero(x.dep) + ' · comisión ' + dinero(x.com), x.X, m);
+    fichaDeps(mayus(nomMes(m)), 'Juárez depositó ' + dinero(x.dep) + ' · comisión ' + dinero(x.com) + (kCien(m) ? ' (cierra en cientos)' : ''), x.X, m);
   }
   function fichaEntrega(f) {
     var x = kEntregas().filter(function (y) { return y.fecha === f; })[0]; if (!x) return;
@@ -3047,11 +3063,13 @@ td.sel input{width:18px;height:18px}
     try {
       var X = (COM.comisiones || []).filter(function (c) { return c.mes === m; }), dep = 0, com = 0, ent = 0;
       X.forEach(function (c) { dep += +c.deposito; com += +c.comision; if (c.estatus === 'entregado') ent += +c.comision; });
+      var RD = X.filter(function (c) { return Number(c.redondeo); })[0];   // 706: el redondeo al cien del mes, en su propio renglón
       var J = await window.PROFASE_MARCA.pdfJS(), doc = new J({ unit: 'pt', format: 'letter' }), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
       var Mn = nomMes(m).replace(/^./, function (x) { return x.toUpperCase(); });
       var y0 = await marcaMul(doc, 'COMISIONES', { empresa: empMul(), fecha: HOY, nombre: 'Comisiones de ' + Mn + ' · ' + COM.pct + '% de lo que pagó Juárez, a «' + COM.para + '»' });
       doc.autoTable(tablaMul({ head: [['Depósito', 'Folio', 'Monto (con IVA)', '%', 'Comisión', 'Para', 'Estatus', 'Fecha Amazon']],
-        body: X.map(function (c) { return [fecha(c.fecha), c.folio || '', dinero(c.deposito), String(+c.pct) + '%', dinero(c.comision), c.para, c.estatus === 'entregado' ? 'Entregado' : 'Por entregar', c.amazon ? fecha(c.amazon) : '']; }),
+        body: X.map(function (c) { return [fecha(c.fecha), c.folio || '', dinero(c.deposito), String(+c.pct) + '%', dinero(c.exacta != null ? c.exacta : c.comision), c.para, c.estatus === 'entregado' ? 'Entregado' : 'Por entregar', c.amazon ? fecha(c.amazon) : '']; })
+          .concat(RD ? [['Redondeo al cien', '', '', '', kRedondeo(RD.redondeo), RD.para, RD.estatus === 'entregado' ? 'Entregado' : 'Por entregar', RD.amazon ? fecha(RD.amazon) : '']] : []),
         startY: y0, derecha: [2, 3, 4], columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } }));
       var y = doc.lastAutoTable.finalY + 14; if (y + 66 > H - 40) { doc.addPage(); y = 96; }
       [['Pagó Juárez', dep], ['Comisión', com], ['Entregado', ent], ['Por entregar', com - ent]].forEach(function (x, i) {
