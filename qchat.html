@@ -708,8 +708,14 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     if (c.resuelto_por === 'ticket') return chip('Pasó a desarrollo' + (c.ticket ? ' · ' + c.ticket : ''), 'na');
     // (4-dic-2026, Héctor Daniel Nava: «Esto NO es no se solucionó») quedó pendiente de nuestro lado: no es «Sin resolver»
     if (c.pide_folio) return chip('Atendió una persona', '') + ' ' + chip('Pendiente de nuestro lado', 'na') + ' ' + chip('Falta su folio', 'mal');
-    var t = c.resuelto_por === 'ia' ? 'Resolvió la asistente' : c.resuelto_por === 'llamada' ? 'Con llamada' : 'Atendió una persona';
-    return chip(t, c.resuelto_por === 'ia' ? 'ok' : '') + (c.resuelta === false ? ' ' + chip('Sin resolver', 'mal') : '') + (c.calificacion === 1 ? ' ' + chip('Le sirvió', 'ok') : c.calificacion === 0 ? ' ' + chip('No le sirvió', 'mal') : '');
+    // (9-dic-2026, Héctor Daniel Nava: «revisa si verdaderamente la asistente resolvió») sin persona ya no es «Resolvió la
+    // asistente» a secas: lo confirmó el cliente, se cerró sola (no sabemos) o nadie le contestó (la asistente no estaba)
+    if (c.resuelto_por === 'ia') {
+      var ic = IA_COMO[iaComo(c)];
+      return chip(ic[0], ic[1]) + (c.resuelta === false ? ' ' + chip('Sin resolver', 'mal') : '') + (c.calificacion === 0 ? ' ' + chip('No le sirvió', 'mal') : '');
+    }
+    var t = c.resuelto_por === 'llamada' ? 'Con llamada' : 'Atendió una persona';
+    return chip(t, '') + (c.resuelta === false ? ' ' + chip('Sin resolver', 'mal') : '') + (c.calificacion === 1 ? ' ' + chip('Le sirvió', 'ok') : c.calificacion === 0 ? ' ' + chip('No le sirvió', 'mal') : '');
   }
   // cómo va la ayuda en vivo: en la lista viene solo el estado; en la conversación abierta, con su detalle
   function evDe(c) { var e = c && c.envivo; return typeof e === 'string' ? e : (e && e.estado) || ''; }
@@ -758,7 +764,10 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     ['leyo', 'Ya leyó y se fue', function (c) { return c.estado === 'atencion' && !!c.leyo_se_fue; }, 'verde'],
     ['mias', 'Mías', function (c) { return c.estado === 'atencion' && YO && c.agente === YO.usuario; }, 'naranja'],
     ['llamada_ab', 'Con llamada', function (c) { return abierta(c) && !!c.llamada; }, 'violeta', 'Abiertas con llamada'],
-    ['sola', 'Resolvió la asistente', function (c) { return !abierta(c) && c.resuelto_por === 'ia'; }, 'verde'],
+    // (9-dic-2026) lo que se cerró sin persona, en tres: «Resolvió la asistente» contaba todo eso como resuelto
+    ['ia_conf', 'Lo confirmó el cliente', function (c) { return !abierta(c) && c.resuelto_por === 'ia' && iaComo(c) === 'confirmo'; }, 'verde'],
+    ['ia_sinconf', 'Sin confirmar', function (c) { return !abierta(c) && c.resuelto_por === 'ia' && iaComo(c) === 'sin_confirmar'; }, 'ambar'],
+    ['ia_sinasis', 'Sin asistente', function (c) { return !abierta(c) && c.resuelto_por === 'ia' && iaComo(c) === 'sin_asistente'; }, 'rojo'],
     ['persona', 'Atendió una persona', function (c) { return !abierta(c) && c.resuelto_por !== 'ia' && c.resuelto_por !== 'ticket'; }, 'azul'],
     ['ticket', 'Pasó a desarrollo', function (c) { return !abierta(c) && c.resuelto_por === 'ticket'; }, 'naranja'],
     ['sin', 'Sin resolver', function (c) { return !abierta(c) && (c.resuelta === false || c.calificacion === 0); }, 'ambar'],
@@ -769,11 +778,15 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   // los dos bloques de abajo: primero las que suman (con su % del bloque) y luego las que son «de esas»
   var KGRUPOS = [
     { id: 'kpis-ab', t: 'Abiertas · en qué van', de: 'abiertas', suman: ['fila', 'ia', 'atencion'], dentro: ['contestar', 'leyo', 'mias', 'llamada_ab'] },
-    { id: 'kpis-ce', t: 'Cerradas · cómo terminaron', de: 'cerradas', suman: ['sola', 'persona', 'ticket'], dentro: ['sin', 'folio', 'llamada_ce'] }
+    { id: 'kpis-ce', t: 'Cerradas · cómo terminaron', de: 'cerradas', suman: ['ia_conf', 'ia_sinconf', 'ia_sinasis', 'persona', 'ticket'], dentro: ['sin', 'folio', 'llamada_ce'] }
   ];
   var KDESC = { contestar: 'De «En atención»', leyo: 'De «En atención»', mias: 'De «En atención»', llamada_ab: 'La pidieron o ya están en ella',
-    sin: 'No se resolvió o no le sirvió', folio: 'Quedó pendiente de nuestro lado: dale su folio', llamada_ce: 'Hubo llamada' };
+    sin: 'No se resolvió o no le sirvió', ia_conf: 'Con la asistente: calificó bien o cerró diciendo que ya quedó',
+    ia_sinconf: 'Con la asistente: se cerró sola, no sabemos si quedó', ia_sinasis: 'La asistente no estaba y nadie le contestó', folio: 'Quedó pendiente de nuestro lado: dale su folio', llamada_ce: 'Hubo llamada' };
   function vista(k) { return VISTAS.filter(function (v) { return v[0] === k; })[0]; }
+  // cómo terminó una cerrada sin persona (la base lo manda en ia_como; si no viene, «sin confirmar»)
+  var IA_COMO = { confirmo: ['Lo confirmó el cliente', 'ok'], sin_confirmar: ['Asistente · sin confirmar', 'ojo'], sin_asistente: ['Sin asistente: nadie contestó', 'mal'] };
+  function iaComo(c) { return IA_COMO[c.ia_como] ? c.ia_como : 'sin_confirmar'; }
 
   /* ---------- el periodo: por día o por mes, y «Todas las fechas» ----------
      Héctor Daniel Nava, 28-nov-2026, 14:27: ‹ mes año ›, «Este mes» y «Todas las fechas». 3-dic-2026, 11:12, con la captura
@@ -952,7 +965,8 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       + (puede() ? '<span>Tienes: <b>' + F0.format(y.activas || 0) + '</b> en atención</span>' : '')
       + '<span>' + (h.abierto ? 'En horario de atención' + (h.cierra ? ' (cierra a las ' + esc(hora(h.cierra)) + ')' : '') : 'Fuera del horario de atención' + (h.abre ? ' (abre ' + esc(cuando(h.abre)) + ')' : '')) + '</span>'
       + (DATOS && DATOS.config && DATOS.config.ia === false ? '<span>' + chip('La asistente está apagada', 'mal') + '</span>' : '')
-      + (puede() && on ? '<span class="largo">' + (yoAvisos() ? 'Puedes cerrar esta pantalla: sigues disponible mientras tengas los avisos prendidos en este equipo y sea horario de atención; te avisamos al celular o a la computadora.'
+      + (puede() && on ? '<span class="largo">' + (sup() ? 'Estás disponible mientras tengas esta pantalla abierta: si la cierras, en 2 minutos dejas de estarlo (como supervisas, los avisos no te dejan disponible). Al volver a abrir Q Chat entras como no disponible.'
+          : yoAvisos() ? 'Puedes cerrar esta pantalla: sigues disponible mientras tengas los avisos prendidos en este equipo y sea horario de atención; te avisamos al celular o a la computadora.'
           : 'Si cierras esta pantalla, en 2 minutos dejas de estar disponible. Para seguir disponible con ella cerrada, prende los avisos (te lo pide el CRM).') + '</span>' : '');
     $('b-disp').hidden = !puede();
     $('b-rap').hidden = !sup();
@@ -1104,8 +1118,9 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   // lo que hace la pantalla al llegar la primera lista (al abrir o cuando llegó después, al reintentar sola)
   async function trasPrimera() {
     $('cargando').hidden = true;
-    // quien se dejó «Disponible» en este equipo y no lo está en Quo (la página se recargó): se vuelve a poner
-    try { if (puede() && localStorage.getItem('profase-qch-disp') === '1' && DATOS.yo && !DATOS.yo.disponible) await disponible(true); } catch (e) {}
+    // quien se dejó «Disponible» en este equipo y no lo está en Quo (la página se recargó): se vuelve a poner.
+    // Quien supervisa, nunca solo (Fernando Cadengo, 9-dic-2026: «solo si yo lo quiero me pongo como disponible»)
+    try { if (puede() && !sup() && localStorage.getItem('profase-qch-disp') === '1' && DATOS.yo && !DATOS.yo.disponible) await disponible(true); } catch (e) {}
   }
   setInterval(function () {
     if (!YO) return;
@@ -2105,7 +2120,14 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       titulo: 'Eficiencia · ' + (m.desde && m.desde === m.hasta ? 'del ' + fecha(m.desde) : 'del ' + fecha(m.desde) + ' al ' + fecha(m.hasta)),
       pilas: [
         { k: 't', t: 'Conversaciones', n: tot, tono: 'azul' },
-        { k: 'ia', t: 'Resolvió la asistente sola', n: m.solo_ia || 0, d: pct(m.solo_ia || 0, tot) + ' del total', tono: 'verde' },
+        // (9-dic-2026) sin persona, en tres: solo «Lo confirmó el cliente» es resuelto de verdad
+      ].concat(m.ia_confirmo == null ? [
+        { k: 'ia', t: 'Resolvió la asistente sola', n: m.solo_ia || 0, d: pct(m.solo_ia || 0, tot) + ' del total', tono: 'verde' }
+      ] : [
+        { k: 'ia', t: 'Asistente · lo confirmó el cliente', n: m.ia_confirmo || 0, d: pct(m.ia_confirmo || 0, tot) + ' del total', tono: 'verde' },
+        { k: 'iasc', t: 'Asistente · sin confirmar', n: m.ia_sin_confirmar || 0, d: 'se cerró sola: no sabemos', tono: 'ambar' },
+        { k: 'iasa', t: 'Sin asistente', n: m.ia_sin_asistente || 0, d: 'nadie le contestó', tono: 'rojo' }
+      ]).concat([
         { k: 'p', t: 'Atendió una persona', n: m.con_persona || 0, d: pct(m.con_persona || 0, tot) + ' del total', tono: 'violeta' },
         { k: 'l', t: 'Con llamada', n: m.llamadas || 0, tono: 'azul' },
         { k: 'e', t: 'Espera promedio en la fila', n: 0, txt: dur(m.espera_prom), d: 'la más larga: ' + dur(m.espera_max), tono: 'ambar' },
@@ -2122,7 +2144,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
           d: (m.tickets_estado || {}).dias_prom != null ? 'en ' + String((m.tickets_estado || {}).dias_prom).replace('.', ',') + ' días en promedio' : 'de los que se abrieron en el periodo', tono: 'verde' },
         { k: 'tkp', t: 'Tickets por trabajar', n: ((m.tickets_estado || {}).revisar || 0) + ((m.tickets_estado || {}).proceso || 0), d: 'por revisar o en proceso', tono: 'ambar' },
         { k: 'fh', t: 'Llegaron fuera de horario', n: m.fuera_horario || 0, tono: 'gris' }
-      ],
+      ]),
       alPicar: function () {}
     });
     $('e-ag').innerHTML = (m.por_agente || []).map(function (a) {
@@ -2526,7 +2548,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       L.forEach(function (c, i) {
         ws.getRow(f0 + 1 + i).values = [fechaHora(c.creada), c.cliente || c.usuario || '', c.cuenta || '', SIS_TXT[c.sistema] || c.sistema, EST_TXT[c.estado] || c.estado, c.tema || '',
           c.espera_seg != null ? Math.round(c.espera_seg / 60) : '', c.agente_nombre || (c.resuelto_por === 'ia' ? 'La asistente' : ''),
-          c.resuelto_por === 'ia' ? 'La asistente' : c.resuelto_por === 'llamada' ? 'Con llamada' : c.resuelto_por ? 'Una persona' : '',
+          c.resuelto_por === 'ia' ? 'La asistente · ' + IA_COMO[iaComo(c)][0].toLowerCase() : c.resuelto_por === 'llamada' ? 'Con llamada' : c.resuelto_por ? 'Una persona' : '',
           c.resuelta === true ? 'Sí' : c.resuelta === false ? 'No' : c.pendiente ? 'Pendiente de nuestro lado' : '', c.calificacion === 1 ? 'Sí' : c.calificacion === 0 ? 'No' : '', c.llamada ? 'Sí' : ''];
       });
       if (L.length) MK.cuerpo(ws, f0 + 1, f0 + L.length, 1, head.length);
@@ -2728,7 +2750,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
         MK.impresion(ws, { repetir: f0 });
       }
       var min = function (s) { return s == null ? '' : Math.round(s / 6) / 10; };
-      hoja('Resumen', ['Qué', 'Cuánto'], [['Conversaciones', m.total || 0], ['Resolvió la asistente sola', m.solo_ia || 0], ['Atendió una persona', m.con_persona || 0], ['Con llamada', m.llamadas || 0],
+      hoja('Resumen', ['Qué', 'Cuánto'], [['Conversaciones', m.total || 0], ['Resolvió la asistente sola', m.solo_ia || 0], ['  Lo confirmó el cliente', m.ia_confirmo || 0], ['  Sin confirmar', m.ia_sin_confirmar || 0], ['  Sin asistente', m.ia_sin_asistente || 0], ['Atendió una persona', m.con_persona || 0], ['Con llamada', m.llamadas || 0],
         ['Espera promedio en la fila (min)', min(m.espera_prom)], ['Espera más larga (min)', min(m.espera_max)], ['Atendidos en menos de 2 min', m.menos_2min || 0], ['Atendidos', m.atendidas || 0],
         ['Primera respuesta promedio (min)', min(m.primera_prom)], ['Duración promedio con persona (min)', min(m.duracion_prom)], ['Calificaron', m.calificadas || 0], ['Les sirvió', m.bien || 0],
         ['Sin resolver', m.sin_resolver || 0], ['Pendientes de nuestro lado', m.pendientes || 0], ['De esas, sin folio todavía', m.pide_folio || 0], ['Se fueron de la fila sin que los atendieran', m.abandonos || 0], ['Se quedaron sin respuesta nuestra', m.sin_respuesta || 0],
@@ -2752,7 +2774,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   function como() {
     $('dlg-c').innerHTML = '<h3 id="dlg-t">Cómo funciona Q Chat</h3>'
       + '<p><b>1. La asistente.</b> El cliente escribe desde su sistema (la burbuja de abajo a la derecha) y primero le contesta la asistente de Quo: dudas contables y fiscales, cómo se usa el sistema y lo que su usuario ya ve. Se le dice desde el principio que es una asistente.</p>'
-      + '<p><b>2. La fila.</b> Siempre después de tres «No me resolvió» (antes, solo si la asistente está apagada), pasa a la fila por orden de llegada y ve cuántas personas tiene adelante. A quien está «Disponible» le toca el siguiente, uno a la vez: al terminar uno, le llega el que sigue. Fuera del horario se queda en la fila y se le avisa.</p>'
+      + '<p><b>2. La fila.</b> Siempre después de tres «No me resolvió» (antes, solo si la asistente está apagada), pasa a la fila por orden de llegada y ve cuántas personas tiene adelante. A quien está «Disponible» le toca el siguiente, uno a la vez: al terminar uno, le llega el que sigue. Fuera del horario se queda en la fila y se le avisa. Quien supervisa siempre entra como no disponible y solo le llegan de la fila si pica «Ponerme disponible», mientras tenga Q Chat abierto.</p>'
       + '<p><b>3. La llamada.</b> Si tampoco por chat se resolvió en tres intentos, el cliente puede pedir llamada y se abre sola en la pantalla de quien lo atiende: «Te toca una llamada · Entrar». Tiene 2 minutos para entrar; si no, pasa al siguiente disponible y el cliente no pierde su lugar. Quien atiende también puede proponerla («Mejor por llamada»). Es la misma videollamada del portal, con la marca de Quo para el cliente. Ya no hay teléfono de atención.</p>'
       + '<p><b>4. Pasar a ticket.</b> Si no se resuelve en el chat, quien atiende pica «Pasar a ticket» y escoge qué es: <b>Operación</b> (lo de su cuenta: activar un RFC, una migración atorada, sus folios, un alta, un dato), que le llega a Héctor Daniel Nava y Claude lo resuelve desde la nube con su «sí»; o <b>falla</b> o <b>mejora</b> (cambiar el sistema), que le llega a Fernando Cadengo y lo trabaja en «Tickets» (con «Copiar para mi Claude»). La conversación se cierra como «Ticket» y al cliente le decimos su folio. Al cerrarlo, la nota para el cliente es obligatoria: le llega en su sistema y por correo.</p>'
       + '<p><b>La asistente también te ayuda.</b> Al pasar a una persona deja un resumen de lo que ya platicó con el cliente (sale arriba de la conversación). Al contestar tienes las respuestas rápidas (un toque y el texto se pone en el cuadro) y «Sugerir respuesta», un borrador que revisas antes de mandar. El cliente puede mandar capturas de pantalla: se ven en la plática y el CRM no las guarda.</p>'
