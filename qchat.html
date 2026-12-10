@@ -1762,16 +1762,27 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
         // que ya quedó!») si en la conversación se habla de un folio (T-…), lo sugerido es «Queda pendiente de nuestro lado» (primero y
         // en naranja) y «Sí, se resolvió» deja de ser el verde; las mismas cuatro salidas, nada se cierra solo
         var folio = ''; for (var fi = ms.length - 1; fi >= 0 && !folio; fi--) { var fm = /\bT-\d{3,}\b/i.exec(ms[fi].texto || ''); if (fm) folio = fm[0].toUpperCase(); }
+        // (10-dic-2026, Héctor Daniel Nava, «sí así es», del Q Chat del 9-dic: dos se cerraron «Resuelta», con «¡Qué gusto que ya
+        // quedó!», cuando una se fue a medias —«me tengo que ir, regreso»— y la otra era la 3.ª vez de un caso sin resolver) si su
+        // cuenta tiene un folio abierto (tk_cuenta), lo sugerido es «Queda pendiente de nuestro lado»; si lo último lo escribió el
+        // cliente, «El cliente ya no contestó». Cada una con su porqué; las mismas cuatro salidas y nada se cierra solo
+        var tkc = (!folio && !cvc.pide_folio && CV.tk_cuenta) || [], cliUlt = !folio && !cvc.pide_folio && !tkc.length && !!ult && ult.de === 'cliente';
         var cierra = function () {
-          var siRes = ['Sí, se resolvió', folio && !cvc.pide_folio ? '' : 'ok', async function () { CV = await qc('cerrar', { id: id, resuelta: true }); fin(); }],
-              pend = ['Queda pendiente de nuestro lado: darle folio', 'acento', function () { setTimeout(function () { pasaDesarrollo(cvc); }, 0); }];
-          pregunta(cvc.pide_folio ? 'Pide su folio' : folio ? 'Se habló del folio ' + folio : '¿Se resolvió lo que pedía?',
+          var pendPrimero = !cvc.pide_folio && !!(folio || tkc.length);
+          var siRes = ['Sí, se resolvió', pendPrimero || cliUlt ? '' : 'ok', async function () { CV = await qc('cerrar', { id: id, resuelta: true }); fin(); }],
+              pend = ['Queda pendiente de nuestro lado: darle folio', cliUlt ? '' : 'acento', function () { setTimeout(function () { pasaDesarrollo(cvc); }, 0); }],
+              noCon = ['El cliente ya no contestó', cliUlt ? 'acento' : '', async function () { CV = await qc('cerrar', { id: id, como: 'no_contesto' }); fin(); }],
+              noRes = ['No se resolvió', 'peligro', async function () { CV = await qc('cerrar', { id: id, resuelta: false }); fin(); }];
+          var ultTxt = cliUlt ? String(ult.texto || '').replace(/\s+/g, ' ').trim() : '';
+          if (ultTxt.length > 90) ultTxt = ultTxt.slice(0, 89) + '…';
+          pregunta(cvc.pide_folio ? 'Pide su folio' : folio ? 'Se habló del folio ' + folio : tkc.length ? 'Su cuenta tiene un caso abierto'
+            : cliUlt ? 'Lo último lo escribió el cliente' : '¿Se resolvió lo que pedía?',
           cvc.pide_folio ? 'Dijo que queda pendiente de nuestro lado: dale su folio y le avisamos cuando quede.'
             : folio ? 'En la conversación se habla del folio ' + folio + '. Si sigue abierto, queda pendiente de nuestro lado: ciérrala con su folio, sin «¡Qué gusto que ya quedó!». Si ya quedó, «Sí, se resolvió».'
+            : tkc.length ? 'Su cuenta tiene abierto ' + (tkc.length === 1 ? 'el folio ' + tkc[0] : 'los folios ' + tkc.join(', ')) + '. Si esto es parte de lo mismo, queda pendiente de nuestro lado: ciérrala con su folio, sin «¡Qué gusto que ya quedó!». Si ya quedó, «Sí, se resolvió».'
+            : cliUlt ? 'Su último mensaje' + (ultTxt ? ': «' + ultTxt + '»' : ' fue un archivo o una captura') + '. Si se fue sin terminar, es «El cliente ya no contestó» (sin «¡Qué gusto que ya quedó!»). Si ya quedó, «Sí, se resolvió»; si falta algo de nuestro lado, dale su folio.'
             : 'Al terminar, al cliente le sale «¿Te sirvió?» y te toca el siguiente de la fila. Si falta algo de nuestro lado, no es «No se resolvió»: dale su folio. Si ya no contestó, es «El cliente ya no contestó».',
-          (folio && !cvc.pide_folio ? [pend, siRes] : [siRes, pend]).concat([
-           ['El cliente ya no contestó', '', async function () { CV = await qc('cerrar', { id: id, como: 'no_contesto' }); fin(); }],
-           ['No se resolvió', 'peligro', async function () { CV = await qc('cerrar', { id: id, resuelta: false }); fin(); }]])); };
+          cliUlt ? [noCon, siRes, pend, noRes] : pendPrimero ? [pend, siRes, noCon, noRes] : [siRes, pend, noCon, noRes]); };
         var prometio = !(CV.ticket || cvc.ticket_id) && ms.some(function (m) { return m.de === 'persona' && QCH_PROMETE.test(m.texto || ''); });
         var ticket = function () { if (!prometio) { cierra(); return; }
           pregunta('¿Le levantas su ticket?', 'Le escribiste que le levantas un ticket o un reporte y esta conversación no tiene ninguno. Si cierras sin levantarlo, nadie lo va a seguir.',
