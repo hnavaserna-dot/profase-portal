@@ -2181,8 +2181,11 @@ function abreModal(){
   if(SEG.rfc!==rfc){ SEG.ok=false; SEG.rfc=rfc; }
   canAbre(rfc);   // «Canceladas» (311): lo de esta empresa, si hace falta
   cargaSeg(rfc).then(ok=>{ if(ok&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); });
-  (UUID_OK.has(rfc)?Promise.resolve():cargaUuids([rfc])).then(()=>cargaRelSat(ci0)).then(cambio=>{
-    if(cambio) render(); else if(S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{});
+  // (10-dic-2026, revisión nocturna) con sus folios ya bajados y sus relaciones ya traídas (cargaRelSat da null: no hizo
+  // nada), no cambió nada desde la pintada de abajo: ya no se vuelve a pintar la ficha completa en la misma tarea
+  const uOk=UUID_OK.has(rfc);
+  (uOk?Promise.resolve():cargaUuids([rfc])).then(()=>cargaRelSat(ci0)).then(cambio=>{
+    if(cambio) render(); else if((cambio!==null||!uOk)&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{});
   // la ficha de la empresa es una página completa (5-nov-2026, nueva vista que pidió Fernando): «‹ Empresas» regresa
   const ov=document.getElementById('ov'); ov.classList.add('pag'); ov.scrollTop=0;
   pintaModal();
@@ -3786,7 +3789,8 @@ async function cargaRelSat(ci,soloApl){
   const todo=llave(deCli);
   if(soloApl&&todo.us.length&&SAT.relDe.get(rfc)===todo.k) return false;
   const pide=soloApl?llave(deCli.filter(r=>esFacApl(r)||esDocApl(r))):todo, us=pide.us, k=(soloApl?'a|':'')+pide.k;
-  if(!us.length||SAT.relDe.get(rfc)===k) return false;
+  // null (no falso): no se hizo nada, ni se pidió ni cambió algo (10-dic-2026: abreModal ya no vuelve a pintar por eso)
+  if(!us.length||SAT.relDe.get(rfc)===k) return null;
   // solo_con_algo (351): la respuesta trae solo los folios cancelados o con relaciones (los demás no cambian nada aquí)
   let q; try{ q=await SB.rpc('cartera_sat',{p:{rfc,uuids:us,solo_con_algo:true}}); }catch(e){ q={error:e}; }
   if(!q||q.error||!q.data) return false;
@@ -4042,7 +4046,11 @@ function canTrae(rfc){
 // al abrir una empresa: si no viene en el resumen (puede traer solo lo de Sincronizados) o abre en «Canceladas», se trae
 function canAbre(rfc){
   if(!CAN.ok||(CAN.emp.has(rfc)&&S.tab!=='can')) return;
-  canTrae(rfc).then(d=>{ if(d&&S.cliente!=null&&D.cli[S.cliente]&&D.cli[S.cliente][2]===rfc) pintaModal(); });
+  // (10-dic-2026, revisión nocturna) si ya estaban, quien la llama pinta enseguida con ellas (abreModal, «Volver a intentar»):
+  // volver a pintar aquí era otra vuelta completa de la ficha en la misma tarea (al abrir una empresa ya vista, 3 vueltas:
+  // 0.55 s trabada en la laptop con los datos de verdad). Lo que se ve, igual.
+  const ya=CAN.det.has(rfc);
+  canTrae(rfc).then(d=>{ if(!ya&&d&&S.cliente!=null&&D.cli[S.cliente]&&D.cli[S.cliente][2]===rfc) pintaModal(); });
 }
 // el resumen de una empresa: de sus documentos, si ya llegaron; si no, del resumen de todas
 function canRes(rfc){
