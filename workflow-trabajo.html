@@ -555,6 +555,9 @@ tr.fila:hover td{background:var(--navy-soft)}
   // 474: quien coordina la operación (ini_coordino(), la lista de 461; hoy Elisa Mata) quita el PDF que el CRM marcó como de
   // otra razón social o de otro mes y sube el correcto en una tarea rechazada o con un PDF marcado (la base lo vuelve a revisar)
   var COORD = false;
+  // 719 (Fernando Cadengo, 10-dic-2026): y termina directo (y sube) las tareas de meses anteriores con un hallazgo abierto de
+  // Workflow › Auditoría SAT vs WF, aunque no sea responsable ni autorice (la lista la da la base: wf_coord_cierra_mias)
+  var CIERRA = {};
   var A = [], POR_ID = {}, ASIG = {}, ASIGU = {}, mostrar = PAGINA, ABIERTA = null, DOCS = {};
   // 441: también el timbrado de nómina (los recibos y la lista de raya de Quo Nominita); la base lo decide igual (env_preparar)
   var ENV = { visible: false, modo: 'apagado' }, ENVIABLES = { 22: 1, 19: 1, 37: 1, 129: 1, 151: 1, 152: 1, 153: 1, 149: 1, 155: 1, 156: 1, 164: 1 }, ENVD = {}, ENV_IDS = [], ENV_TODOS = [];
@@ -634,9 +637,12 @@ tr.fila:hover td{background:var(--navy-soft)}
         // 415: las actividades que ve solo para consultar («También consulta»: el Cálculo de impuestos del cliente de su DyP…)
         RREAL === 'contador' && !CONSULTA ? P.sb.rpc('wf_tc_mis_acts').then(null, nada) : Promise.resolve({ data: [] }),
         // 474: ¿coordina la operación? (solo a los contadores; la dirección y los gerentes ya pueden todo)
-        RREAL === 'contador' && !CONSULTA ? P.sb.rpc('ini_coordino').then(null, nada) : Promise.resolve({ data: false })]);
+        RREAL === 'contador' && !CONSULTA ? P.sb.rpc('ini_coordino').then(null, nada) : Promise.resolve({ data: false }),
+        // 719: las que termina quien coordina (a los demás, vacía)
+        RREAL === 'contador' && !CONSULTA ? P.sb.rpc('wf_coord_cierra_mias').then(null, nada) : Promise.resolve({ data: [] })]);
       var v = R0[1], es = R0[2], ce = R0[3], cm = R0[4], de = R0[5], pe = R0[6], ra = R0[7], au = R0[8], tc = R0[9], co = R0[10];
       COORD = !co.error && co.data === true;
+      CIERRA = {}; if (COORD && !R0[11].error && Array.isArray(R0[11].data)) R0[11].data.forEach(function (x) { CIERRA[+x] = 1; });
       AUDS = {}; if (!au.error && Array.isArray(au.data)) au.data.forEach(function (x) { AUDS[x] = 1; });
       HAY_AUD = Object.keys(AUDS).length > 0;
       TCS = {}; if (!tc.error && Array.isArray(tc.data)) tc.data.forEach(function (x) { TCS[+x] = 1; });
@@ -1087,12 +1093,15 @@ tr.fila:hover td{background:var(--navy-soft)}
   window.__verAud = function () { verVista('aud'); };
   window.__verTc = function () { verVista('tc'); };
   // 474: quien coordina sube en una tarea rechazada (o, al pintar los documentos, en una con un PDF marcado: candPinta)
-  function coordSube(a) { return COORD && !CONSULTA && !soloVer(a) && a.estatus === 3; }
+  function coordSube(a) { return COORD && !CONSULTA && !soloVer(a) && (a.estatus === 3 || !!CIERRA[a.id]); }
+  // 719: quien coordina termina (solo terminar) una tarea de un mes anterior con hallazgo abierto de la Auditoría
+  function coordCierra(a) { return COORD && !CONSULTA && !soloVer(a) && !!CIERRA[a.id] && a.estatus !== 2 && a.estatus !== 6; }
   function cierra2(a) { return a.aut_nombre ? soyAut(a) : soyResp(a); }   // quien termina o rechaza (además de gerentes y dirección)
   // las mismas reglas que la base (portal/sql/44_wf_trabajo_ajustes.sql); la base es la que manda
   function puedeEstatus(a, e) {
     if (CONSULTA) return false;
     if (jefe()) return true;
+    if (e === 2 && coordCierra(a)) return true;
     if (a.estatus === 6) return false;
     if ((a.estatus === 2 || a.estatus === 3) && !cierra2(a)) return false;
     if (e === 2 || e === 3) return cierra2(a);
@@ -2313,7 +2322,7 @@ tr.fila:hover td{background:var(--navy-soft)}
   /* La bitácora completa (11-nov-2026): los cambios de estatus, los comentarios, los documentos y los envíos, juntos y del
      más nuevo al más viejo; cada parte llega por su lado y se vuelve a pintar */
   async function pintaBit(a) {
-    var r; try { r = await P.sb.from('wf_bitacora').select('estatus,quien,cuando').eq('act', a.id).order('cuando', { ascending: false }); } catch (e) { r = { error: e }; }
+    var r; try { r = await P.sb.from('wf_bitacora').select('estatus,quien,cuando,origen,nota').eq('act', a.id).order('cuando', { ascending: false }); } catch (e) { r = { error: e }; }
     if (ABIERTA !== a.id || BIT.act !== a.id) return;
     BIT.est = (r && r.data) || [];
     bitPinta(a);
@@ -2321,7 +2330,7 @@ tr.fila:hover td{background:var(--navy-soft)}
   function bitPinta(a) {
     if (ABIERTA !== a.id || BIT.act !== a.id || !$('bit-in')) return;
     var L = [];
-    (BIT.est || []).forEach(function (b) { L.push({ t: b.cuando, tipo: 'Estatus', h: chipEst(b.estatus) + '<span class="q">' + (esc(b.quien) || 'Sin dato') + '</span>' }); });
+    (BIT.est || []).forEach(function (b) { L.push({ t: b.cuando, tipo: 'Estatus', h: chipEst(b.estatus) + '<span class="q">' + (esc(b.quien) || 'Sin dato') + '</span>' + (b.nota ? '<span class="c" style="flex-basis:100%">' + esc(b.nota) + '</span>' : '') }); });
     (BIT.com || []).forEach(function (c) { L.push({ t: c.tsISO, tipo: 'Comentario', h: '<span class="q">' + esc(c.porNombre || '') + '</span><span class="c" style="flex-basis:100%">«' + esc(String(c.texto || '').slice(0, 160)) + (String(c.texto || '').length > 160 ? '…' : '') + '»</span>' }); });
     (BIT.docs || []).forEach(function (d) { if (d.fecha) L.push({ t: d.fecha, tipo: 'Documento', h: '<span class="q">Subió «' + esc(d.nombre) + '»</span>' + (d.subio ? '<span class="c">' + esc(d.subio) + '</span>' : '') }); });
     (BIT.env || []).forEach(function (e) { L.push({ t: e.creado, tipo: 'Envío', h: '<span class="q">' + esc(e.estado === 'enviado' ? 'Se mandó al cliente' : e.estado === 'prueba' ? 'Prueba de envío' : 'No se pudo mandar') + '</span><span class="c">' + esc(e.quien || '') + '</span>' }); });
