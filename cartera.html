@@ -2606,6 +2606,10 @@ function pintaModal(){
   const act=document.activeElement, foco=act&&m.contains(act)&&act.id?act.id:null;
   let pos=null; try{ pos=foco&&act.selectionStart!=null?act.selectionStart:null; }catch(e){ pos=null; }
   const ov=document.getElementById('ov'), scrO=ov.scrollTop;
+  // (10-dic-2026, revisión nocturna) el ancho de la lista de antes (la pantalla ya está acomodada: leerlo no obliga a maquetar),
+  // para acomodar las columnas de la nueva antes de que el navegador la maquete; si no coincide, ResizeObserver lo corrige antes
+  // de pintar. Así la ficha se maqueta una vez y no dos (con los datos de verdad, ~0.11 s menos de traba al volver a pintarla).
+  const vieja=m.querySelector('.mlist'), W0=vieja&&vieja.isConnected?vieja.clientWidth:0;
   const c=D.cli[S.cliente];
   const ambos=docsCliente().filter(r=>pasaMF(r));   // los dos lados: la radiografía y los totales de la ficha
   const base=docsCliente().filter(r=>LADO[S.lado].includes(r.mod));
@@ -2636,7 +2640,7 @@ function pintaModal(){
   }
   body.appendChild(lista);
   m.appendChild(body);
-  vigilaLista(lista);
+  vigilaLista(lista,W0);
   if(VF&&VF.f) VF.f.pinta();
   ov.scrollTop=scrO;
   // al abrir un detalle, que se vea completo
@@ -2649,14 +2653,15 @@ function pintaModal(){
    las retenciones), luego p3; si aún no cabe y la lista se desliza sola, se desliza de lado con el nombre fijo; si no
    (celular), se esconden también las p2. Se vuelve a medir cuando la lista cambia de ancho (ventana, detalle, zoom). */
 let RO_LISTA=null;
-function vigilaLista(lista){
+function vigilaLista(lista,W0){
   if(RO_LISTA){ RO_LISTA.disconnect(); RO_LISTA=null; }
-  acomodaLista(lista);
-  if(window.ResizeObserver){ let w0=lista.clientWidth; RO_LISTA=new ResizeObserver(()=>{ const w=lista.clientWidth; if(w!==w0){ w0=w; acomodaLista(lista); } }); RO_LISTA.observe(lista); }
+  // W0: el ancho que tenía la lista de antes (pintaModal); sin él, se mide la nueva como siempre
+  const ya=W0>0&&window.ResizeObserver?acomodaLista(lista,W0):(acomodaLista(lista),false);
+  if(window.ResizeObserver){ let w0=ya?W0:lista.clientWidth; RO_LISTA=new ResizeObserver(()=>{ const w=lista.clientWidth; if(w!==w0){ w0=w; acomodaLista(lista); } }); RO_LISTA.observe(lista); }
 }
-function acomodaLista(lista){
-  const hd=lista.querySelector('.dhead')||lista.querySelector('.drow'); if(!hd) return;
-  const W=lista.clientWidth; if(!W) return;
+function acomodaLista(lista,W0){
+  const hd=lista.querySelector('.dhead')||lista.querySelector('.drow'); if(!hd) return false;
+  const W=W0>0?W0:lista.clientWidth; if(!W) return false;
   const cs=getComputedStyle(hd), gap=parseFloat(cs.columnGap)||12;
   const pad=(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0);
   const nivel=x=>x.classList.contains('p4')||x.classList.contains('rt')?1:x.classList.contains('p3')?2:x.classList.contains('p2')?3:9;
@@ -2676,6 +2681,7 @@ function acomodaLista(lista){
   lista.classList.toggle('ancha',ancha);
   lista.classList.toggle('tablebox',ancha);   // se desliza de lado a propósito, como una tabla (la prueba de pantallas lo reconoce)
   if(ancha) lista.style.setProperty('--fila',Math.ceil(fila)+'px'); else lista.style.removeProperty('--fila');
+  return true;
 }
 /* el renglón TOTAL de la lista de la ventana: suma todo lo que pasa los filtros (también lo que no cabe en los 500 que se
    ven), con las mismas columnas que la lista; clientes y proveedores en renglones aparte para no mezclar lo que nos deben
