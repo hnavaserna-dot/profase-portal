@@ -17,6 +17,9 @@
    - Rápido: al abrir una ficha con PDF ya se prepara la marca (pdf-lib) y se traen los PDF chicos; al pasar el mouse
      o tocar «Ver» o «Bajar» se adelanta la descarga; lo ya traído se guarda mientras la página está abierta, así que
      «Ver» y luego «Bajar» no lo vuelven a pedir.
+   - Acercar (Fernando Cadengo, 10-dic-2026: «también el PDF»): las hojas que se dibujan con PDF.js (celular, iPad) traen
+     abajo la barrita de js/acercar.js (− / + / Ajustar / ?), dos dedos, doble toque y Ctrl con la rueda; el lector del
+     navegador (computadora) trae su propio zoom. La página que usa este módulo carga también js/acercar.js.
    - Quién ve qué no cambia: cada archivo se pide con la sesión de quien entró y la base decide (wf_docs, cubeta wfdocs).
      Cada vista y cada descarga se siguen anotando en Accesos (la página lo hace con P.registrar).
 
@@ -499,21 +502,38 @@
       function dibuja(h) {
         if (h.dataset.lista || vieja()) return;
         h.dataset.lista = '1';
-        var n = +h.dataset.n;
+        // cada vez que se dibuja lleva su número: al acercar se vuelve a dibujar más nítida y la de antes ya no se pone
+        var n = +h.dataset.n, mia = h.__vez = (h.__vez || 0) + 1;
         (n === 1 ? Promise.resolve(p1) : pdf.getPage(n)).then(function (pg) {
-          if (vieja()) return;
+          if (vieja() || mia !== h.__vez) return;
           var v = pg.getViewport({ scale: 1 }), ancho = Math.max(200, h.clientWidth || caja.clientWidth - 24);
           var dpr = Math.min(window.devicePixelRatio || 1, 2), esc2 = ancho / v.width * dpr;
+          // acercada, la hoja no pasa de unos 12 millones de puntos (el iPhone no dibuja más grande)
+          var area = v.width * v.height * esc2 * esc2; if (area > 1.2e7) esc2 *= Math.sqrt(1.2e7 / area);
           var vp = pg.getViewport({ scale: esc2 }), cv = c.D.createElement('canvas');
           cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
           cv.setAttribute('aria-label', 'Hoja ' + n);
           h.style.aspectRatio = v.width + ' / ' + v.height;
           return pg.render({ canvasContext: cv.getContext('2d', { alpha: false }), viewport: vp }).promise.then(function () {
-            if (!vieja()) h.insertBefore(cv, h.firstChild);
+            if (vieja() || mia !== h.__vez) return;
+            var antes = h.querySelector('canvas');
+            if (antes) h.replaceChild(cv, antes); else h.insertBefore(cv, h.firstChild);
           });
-        }).catch(function () { delete h.dataset.lista; });
+        }).catch(function () { if (mia === h.__vez) delete h.dataset.lista; });
       }
       dibuja(hojas[0]);
+      // acercar las hojas (js/acercar.js; Fernando Cadengo, 10-dic-2026: «también el PDF»): − / + / Ajustar abajo, dos dedos,
+      // doble toque y Ctrl con la rueda; al acercar se vuelven a dibujar nítidas las que se ven (las demás, al llegar a ellas)
+      var ZA = c.W.PROFASE_ACERCAR || window.PROFASE_ACERCAR;
+      if (ZA) c.zm = ZA.hojas(caja, { barraEn: c.cuerpo, que: 'el documento', hojas: function () { return hojas; },
+        redibuja: function () {
+          var C = caja.getBoundingClientRect();
+          hojas.forEach(function (h) {
+            delete h.dataset.lista;
+            var r = h.getBoundingClientRect();
+            if (r.bottom > C.top - 600 && r.top < C.bottom + 600) dibuja(h);
+          });
+        } });
       if ('IntersectionObserver' in c.W) {
         c.obs = new c.W.IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) dibuja(e.target); }); }, { root: caja, rootMargin: '600px 0px' });
         hojas.forEach(function (h) { c.obs.observe(h); });
