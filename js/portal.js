@@ -3011,7 +3011,7 @@
       } catch (e) { /* abajo, a la base */ }
     }
     var arriba = !!m && yoCasa() === window, e = null;
-    var q = leeTexto(col, id);
+    var q = GUARDA_DOCS[k] ? leeGuardado(col, id) : leeTexto(col, id);
     if (m) {
       try {
         e = new (yoCasa().Object)(); e.uid = uid; e.t = Date.now(); e.listo = false;
@@ -3155,6 +3155,32 @@
      base ya le dio y la huella la calcula la base con su sesión. Solo las colecciones de GUARDA_COLS. */
   // (18-nov-2026, revisión nocturna) también var_eventos: los avisos de Variaciones (más de 12 mil, ~3 MB), que solo crecen
   var GUARDA_COLS = { var_com: 1, var_est: 1, var_eventos: 1 };
+  /* (10-dic-2026, revisión nocturna) Lo mismo para los documentos grandes que cambian pocas veces al día (GUARDA_DOCS): las
+     balanzas de Variaciones / Movimientos (datos/var_0, ~4.4 MB, que la actualización pone cada 3 horas) se bajaban completas
+     cada vez que se abría la pantalla (~1 s en la laptop con los datos de verdad). Ahora lo que la base ya le entregó a esta
+     persona se guarda aquí con su versión y su hora (el mismo almacén, por persona); al leerlo (P.leeDoc) se le pregunta a la
+     base solo la versión y la hora y, si son las mismas, se usa lo guardado; si no, o si no hay nada guardado, se baja completo
+     como siempre y se guarda. La pregunta va con la sesión de quien entró: las reglas de la base siguen decidiendo qué ve. */
+  var GUARDA_DOCS = { 'datos/var_0': 1 };
+  async function leeGuardado(col, id) {
+    var uid = uidCols(), k = uid + '|doc|' + col + '/' + id, g = null;
+    if (!uid) return leeTexto(col, id);
+    try { if (await duenoCols(uid)) g = await almacenCols().lee(k); } catch (e) { g = null; }
+    if (g && g.ver != null && g.upd != null && typeof g.txt === 'string') {
+      try {
+        var r = await sb.from('docs').select('version,updated_at').eq('col', col).eq('id', id).maybeSingle();
+        if (!r.error && r.data && r.data.version === g.ver && r.data.updated_at === g.upd && uidCols() === uid) {
+          return { hay: true, version: g.ver, upd: g.upd, txt: g.txt };
+        }
+      } catch (e) { /* abajo: completo, como siempre */ }
+    }
+    var f = await leeTexto(col, id);
+    if (f && f.hay && f.version != null && f.upd != null && typeof f.txt === 'string') {
+      // se guarda un momento después, sin competir con lo que la pantalla está pintando
+      setTimeout(function () { if (uidCols() === uid) almacenCols().pon(k, { ver: f.version, upd: f.upd, txt: f.txt, t: Date.now() }); }, 1500);
+    }
+    return f;
+  }
   var SUBTLE = null;
   try { if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') SUBTLE = crypto.subtle; } catch (e) { SUBTLE = null; }
   async function huella(txt) {
