@@ -698,7 +698,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   /* ---------- lo que se ve de cada conversación ---------- */
   function comoVa(c) {
     var pr = presencia(c) ? ' ' + presencia(c) : '';
-    if (c.estado === 'ia') return chip('Con la asistente', 'az') + pr;
+    if (c.estado === 'ia') return chip('Con la asistente', 'az') + (c.ia_fallo ? ' ' + chip('La asistente falló', 'mal') : '') + pr;
     if (c.estado === 'fila') return chip('En la fila', 'mal') + (c.fuera_horario ? ' ' + chip('Fuera de horario', '') : '') + pr;
     if (c.estado === 'atencion') return chip(c.sin_contestar ? 'Espera tu respuesta' : c.leyo_se_fue ? 'Ya leyó y se fue' : 'En atención', c.sin_contestar ? 'na' : c.leyo_se_fue ? 'ok' : 'ojo') + pr
       + (c.pide_folio ? ' ' + chip('Pide su folio', 'na') : '')
@@ -759,6 +759,9 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     ['fila', 'En la fila', function (c) { return c.estado === 'fila'; }, 'rojo'],
     ['ia', 'Con la asistente ahora', function (c) { return c.estado === 'ia'; }, 'violeta'],
     ['atencion', 'En atención', function (c) { return c.estado === 'atencion'; }, 'azul'],
+    // (10-dic-2026, Fernando Cadengo: «que llegue un aviso y haya un botón para tomar el chat»; «1b, 2b, sí, así es») la
+    // asistente no pudo contestar dos veces seguidas (en horario): soporte la toma con «Tomar el chat»; sigue la regla de 3
+    ['ia_fallo', 'La asistente falló', function (c) { return c.estado === 'ia' && !!c.ia_fallo; }, 'rojo'],
     ['contestar', 'Esperan respuesta', function (c) { return c.estado === 'atencion' && c.sin_contestar; }, 'ambar'],
     // (26-nov-2026) leyó lo último que le escribimos (✓✓ azul) y ya no está en el chat: si ya quedó, se puede terminar
     ['leyo', 'Ya leyó y se fue', function (c) { return c.estado === 'atencion' && !!c.leyo_se_fue; }, 'verde'],
@@ -777,10 +780,10 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
   ];
   // los dos bloques de abajo: primero las que suman (con su % del bloque) y luego las que son «de esas»
   var KGRUPOS = [
-    { id: 'kpis-ab', t: 'Abiertas · en qué van', de: 'abiertas', suman: ['fila', 'ia', 'atencion'], dentro: ['contestar', 'leyo', 'mias', 'llamada_ab'] },
+    { id: 'kpis-ab', t: 'Abiertas · en qué van', de: 'abiertas', suman: ['fila', 'ia', 'atencion'], dentro: ['ia_fallo', 'contestar', 'leyo', 'mias', 'llamada_ab'] },
     { id: 'kpis-ce', t: 'Cerradas · cómo terminaron', de: 'cerradas', suman: ['ia_conf', 'ia_sinconf', 'ia_sinasis', 'persona', 'ticket'], dentro: ['sin', 'folio', 'llamada_ce'] }
   ];
-  var KDESC = { contestar: 'De «En atención»', leyo: 'De «En atención»', mias: 'De «En atención»', llamada_ab: 'La pidieron o ya están en ella',
+  var KDESC = { ia_fallo: 'De «Con la asistente»: no pudo contestar dos veces; tómala', contestar: 'De «En atención»', leyo: 'De «En atención»', mias: 'De «En atención»', llamada_ab: 'La pidieron o ya están en ella',
     sin: 'No se resolvió o no le sirvió', ia_conf: 'Con la asistente: calificó bien o cerró diciendo que ya quedó',
     ia_sinconf: 'Con la asistente: se cerró sola, no sabemos si quedó', ia_sinasis: 'La asistente no estaba y nadie le contestó', folio: 'Quedó pendiente de nuestro lado: dale su folio', llamada_ce: 'Hubo llamada' };
   function vista(k) { return VISTAS.filter(function (v) { return v[0] === k; })[0]; }
@@ -923,7 +926,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     function pila(k, extra) {
       var v = vista(k), n = N[k];
       var p = { k: k, t: v[1], n: n, tono: v[3], on: VISTA === k,
-        tag: (k === 'mias' && n) || (k === 'fila' && n && libre) || (k === 'leyo' && YO && b.some(function (c) { return v[2](c) && c.agente === YO.usuario; })) ? 'Te toca' : '' };
+        tag: (k === 'mias' && n) || (k === 'fila' && n && libre) || (k === 'ia_fallo' && n && puede()) || (k === 'leyo' && YO && b.some(function (c) { return v[2](c) && c.agente === YO.usuario; })) ? 'Te toca' : '' };
       for (var x in extra) p[x] = extra[x];
       return p;
     }
@@ -1186,8 +1189,10 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
     var va0 = $('cv-arch-va'); if (va0 && va0.dataset.conv && va0.dataset.conv !== String(CV.conv.id)) { va0.hidden = true; va0.textContent = ''; va0.dataset.conv = ''; }
     var c = CV.conv, mia = puede() && c.estado === 'atencion' && c.agente === YO.usuario, sup = YO && YO.papel === 'supervisa' && !CONSULTA;
     var a = [];
-    if (puede() && (c.estado === 'fila' || (sup && c.estado !== 'cerrada' && c.agente !== YO.usuario)))
-      a.push('<button class="btn acento" type="button" data-a="tomar">' + (c.estado === 'fila' ? 'Tomarla' : 'Tomarla yo') + '</button>');
+    // (10-dic-2026) la que la asistente no pudo contestar dos veces seguidas: «Tomar el chat», también para quien atiende
+    var falla = c.estado === 'ia' && !!c.ia_fallo;
+    if (puede() && (c.estado === 'fila' || falla || (sup && c.estado !== 'cerrada' && c.agente !== YO.usuario)))
+      a.push('<button class="btn acento" type="button" data-a="tomar">' + (falla ? 'Tomar el chat' : c.estado === 'fila' ? 'Tomarla' : 'Tomarla yo') + '</button>');
     if (mia) {
       var s = salaDe(c.id);
       if (s) a.push('<button class="btn ok" type="button" data-a="entrar">Entrar a la llamada' + (s.esperando ? ' (espera ' + s.esperando + ')' : '') + '</button>', '<button class="btn" type="button" data-a="fin-llamada">Terminar la llamada</button>');
@@ -2793,6 +2798,7 @@ details.bit ul{margin:6px 0 0;padding-left:18px}
       + '<p><b>A tiempo.</b> Lo que te toca de la fila: tienes 5 minutos para contestar; si no, pasa a la siguiente persona disponible (el cliente no pierde su lugar) y dejas de estar «Disponible». Si un cliente lleva 10 minutos esperando respuesta, te avisa la campanita (y a quien supervisa). Una conversación nunca se cierra sola si el cliente espera respuesta nuestra; si el que dejó de contestar es el cliente, a las 12 horas se cierra con su «¿Te sirvió?». Si el cliente no ve lo que le contestaste en 10 minutos, le llega un correo.</p>'
       + '<p><b>Un cliente que no puede entrar.</b> Si no le llegó su código, no sabe su usuario u olvidó su contraseña (o necesita una persona nueva, otro sistema o una nueva cuenta maestra), no tiene la burbuja: en «Tickets a desarrollo» pica <b>Nuevo ticket</b> y escoge «Acceso» (antes, que busque en Correo no deseado o Spam). Pide su RFC, su nombre completo, su correo dos veces, qué necesita y cómo confirmaste que es él. Quo encuentra su cuenta y su usuario; le llega a Fernando Cadengo y a Héctor Daniel Nava, lo toma el primero en la pila «Accesos» y lo resuelve su Claude con el folio. Cuando quede, te avisa la campanita: dile al cliente lo que dice la nota.</p>'
       + '<p><b>Un cliente que te buscó por fuera</b> (9-dic-2026). Si te habló por teléfono, WhatsApp, correo o en persona, pica <b>Nuevo ticket</b> y escoge Operación, Falla o Mejora: el sistema, su RFC (si no lo sabe, el nombre de su empresa), quién se comunicó, su correo si lo dio, por dónde, título y qué pasa. Operación le llega a Héctor Daniel Nava; falla o mejora, a Fernando Cadengo. Si Quo lo encuentra en su cuenta con ese mismo correo, al quedar le llega el correo de «Ya quedó»; si no, la campanita te avisa para que le digas la nota.</p>'
+      + '<p><b>La asistente falló</b> (10-dic-2026). Si la asistente no pudo contestarle a un cliente dos veces seguidas, en horario de soporte, te llega el aviso a la campanita y al celular y su conversación sale en la pila «La asistente falló». Ábrela y pica <b>Tomar el chat</b>. Si nadie la toma, sigue con la asistente y, a los 3 «No me resolvió», pasa a la fila como siempre.</p>'
       + '<p><b>Si a otro cliente le pasa lo mismo.</b> Al pasar a desarrollo salen los tickets abiertos de su sistema: «Ligar a este» lo suma al que ya existe y, cuando queda, les avisa a todos.</p>'
       + '<p><b>Su cuenta.</b> Solo con su permiso (por 24 horas y solo para ver); cada vez que se ve queda en la bitácora.</p>'
       + '<p><b>La ayuda en vivo.</b> Si hace falta ver lo que el cliente tiene en pantalla, pica «Pedir ver su pantalla» (o él la ofrece desde su burbuja). Con su «sí» ves su pantalla de Quo en vivo, con la plática a un lado: sus contraseñas van tapadas, «Señalar» le marca dónde picar y «Mover» solo si él lo deja. Lo que timbre, cancele, borre, mande o pague se le pregunta antes, cada vez. Nadie entra a la cuenta de un cliente sin él y nada se graba.</p>'
