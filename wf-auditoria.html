@@ -241,7 +241,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       <input type="search" id="f-q" placeholder="Razón social, grupo, RFC, responsable o qué pasó" autocomplete="off" aria-label="Buscar">
       <button class="btn" type="button" data-excel id="x-lista">Excel</button>
     </div>
-    <div hidden><select id="f-tipo" aria-label="Qué es"></select><select id="f-mes" aria-label="Mes"></select><select id="f-resp" aria-label="Responsable"></select><select id="f-orden" aria-label="Ordenar por"></select><select id="f-pmes" aria-label="Mes contable" hidden></select></div>
+    <div hidden><select id="f-tipo" aria-label="Qué es"></select><select id="f-cat" aria-label="Categoría"></select><select id="f-mes" aria-label="Mes"></select><select id="f-resp" aria-label="Responsable"></select><select id="f-orden" aria-label="Ordenar por"></select><select id="f-pmes" aria-label="Mes contable" hidden></select></div>
     <section id="kpis" aria-label="Qué ver"></section>
     <section class="caja" id="caja-lista">
       <header><div><h2 id="t-lista">Abiertos</h2><div class="sub" id="t-sub"></div></div></header>
@@ -276,7 +276,7 @@ button,select,input,textarea{font:inherit;color:inherit}
 (function () {
   'use strict';
   var P = window.PORTAL, $ = function (id) { return document.getElementById(id); };
-  var DATOS = null, CONSULTA = false, VISTA = 'abierto', TIPO = '', MES = '', RESP = '', Q = '', SEL = null, PAG = null, BAR = null, LISTA = [], COLA = [], VI = null;
+  var DATOS = null, CONSULTA = false, VISTA = 'abierto', TIPO = '', CAT = '', MES = '', RESP = '', Q = '', SEL = null, PAG = null, BAR = null, LISTA = [], COLA = [], VI = null;
   // el orden de la lista (Héctor Daniel Nava, 19-nov-2026): sin escoger, como lo trae la revisión; al picar un encabezado,
   // de la A a la Z (d = 1) y otra vez de la Z a la A (d = -1). En el celular, lo mismo desde FILTROS › ORDENAR.
   var ORDEN = { k: '', d: 1 };
@@ -316,6 +316,18 @@ button,select,input,textarea{font:inherit;color:inherit}
     nomina_sin_sat: 'Nómina terminada en el WorkFlow; faltan recibos en el SAT', canceladas_activas: 'Canceladas en el SAT; siguen vigentes en QUO',
     imss_negativa: 'Opinión del IMSS negativa', ceros_espera: 'DyP en ceros; esperando al cliente',
     tarde: 'Presentada en el SAT después de su fecha; con recargos' };
+  // la categoría de cada hallazgo (Fernando Cadengo, 10-dic-2026: «a este excel… salga de esta forma con categoria por cada hallazgo
+  // encontrado»; «1b, al final, también en FILTROS; sí, así es»): va al final del Excel y en FILTROS. «Obligación en el SAT sin tarea»
+  // es DyP si le falta la «Presentar DYP» del mes; si solo le falta la DIOT o la anual, es «Obligación no presentada CSF»
+  var CAT_T = { opinion_negativa: 'OPINIÓN CUMPLIMIENTO SAT', imss_negativa: 'OPINIÓN CUMPLIMIENTO IMSS',
+    wf_sin_sat: 'DyP', acuse_otro: 'DyP', por_vencer: 'DyP', vencida: 'DyP', sin_terminar: 'DyP', rev_xml: 'DyP', ceros_espera: 'DyP', tarde: 'DyP',
+    oblig_sin_tarea: 'OBLIGACIÓN NO PRESENTADA CSF',
+    linea_por_vencer: 'LÍNEA PAGADA', linea_vencida: 'LÍNEA PAGADA', linea_sin_pago: 'LÍNEA PAGADA', linea_comprobante: 'LÍNEA PAGADA',
+    canceladas_activas: 'REPORTE FACTURAS CANCELADAS', nomina_sin_sat: 'NÓMINA' };
+  function catDe(h) {
+    if (h.tipo === 'oblig_sin_tarea' && h.diag_clave !== 'obl_anual' && /presentar dyp/i.test((h.diagnostico || '') + ' ' + (h.wf_dice || ''))) return 'DyP';
+    return CAT_T[h.tipo] || 'OTRO';
+  }
   // «Cómo va» de lo que todavía no es un error (POR_ATENDER): qué falta, en palabras (antes, «Por atender» para los tres)
   var FALTA = { por_vencer: 'Por presentar', sin_terminar: 'Por cerrar en el WorkFlow', linea_por_vencer: 'Por pagar' };
   var TONO_T = { wf_sin_sat: 'rojo', acuse_otro: 'naranja', opinion_negativa: 'ambar', por_vencer: 'ambar', vencida: 'rojo', sin_terminar: 'azul', rev_xml: 'naranja', oblig_sin_tarea: 'ambar',
@@ -492,14 +504,14 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (BAR || !window.PROFASE_PILAS) return;
     var d = window.PROFASE_FILTROS && window.PROFASE_FILTROS.deSelect;
     BAR = PROFASE_PILAS.barra($('wa-bar'), { caja: true, buscar: $('f-q'),
-      filtros: d ? { grupos: [{ t: 'HALLAZGOS', campos: [d($('f-tipo'), { t: 'QUÉ PASÓ' }), d($('f-mes'), { t: 'MES' }), d($('f-resp'), { t: 'RESPONSABLE' })] },
+      filtros: d ? { grupos: [{ t: 'HALLAZGOS', campos: [d($('f-tipo'), { t: 'QUÉ PASÓ' }), d($('f-cat'), { t: 'CATEGORÍA' }), d($('f-mes'), { t: 'MES' }), d($('f-resp'), { t: 'RESPONSABLE' })] },
           // 453: el mes de «Por persona» (solo sale a quien lo ve: la dirección y los gerentes)
           { t: 'POR PERSONA', campos: [d($('f-pmes'), { t: 'MES CONTABLE', defecto: function () { return PERS_DEF; } })] },
           { t: 'ORDENAR', campos: [d($('f-orden'), { t: 'ORDENAR POR',
             // ordenar no es un filtro: lo escogido siempre es «lo suyo» (defecto), así no sale como etiqueta arriba de la lista
             // ni la empuja hacia abajo al picar un encabezado; el orden se lee en las flechas y abajo del título de la lista
             defecto: function () { return $('f-orden').value; } })] }],
-        limpiar: function () { ['f-tipo', 'f-mes', 'f-resp'].forEach(function (id) { var x = $(id); if (x.value) { x.value = ''; x.dispatchEvent(new Event('change', { bubbles: true })); } });
+        limpiar: function () { ['f-tipo', 'f-cat', 'f-mes', 'f-resp'].forEach(function (id) { var x = $(id); if (x.value) { x.value = ''; x.dispatchEvent(new Event('change', { bubbles: true })); } });
           var pm = $('f-pmes'); if (pm.value !== PERS_DEF) { pm.value = PERS_DEF; pm.dispatchEvent(new Event('change', { bubbles: true })); } },
         resultados: function () { return 'Ver ' + LISTA.length + (LISTA.length === 1 ? ' hallazgo' : ' hallazgos'); } } : null,
       botones: [$('x-lista')], mas: [[
@@ -525,14 +537,17 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (BAR && BAR.f) BAR.f.pinta();
   }
   function pintaFiltros() {
-    var t = {}, m = {}, r = {};
+    var t = {}, m = {}, r = {}, c = {};
     items().forEach(function (h) {
       t[h.tipo] = (t[h.tipo] || 0) + 1;
+      c[catDe(h)] = (c[catDe(h)] || 0) + 1;
       if (h.mes) m[per(h)] = (m[per(h)] || 0) + 1;
       [h.resp, h.aut].forEach(function (x) { if (x) r[x] = (r[x] || 0) + 1; });
     });
     $('f-tipo').innerHTML = '<option value="">Todo</option>' + Object.keys(TIPOS).filter(function (k) { return t[k]; })
       .map(function (k) { return '<option value="' + k + '"' + (TIPO === k ? ' selected' : '') + '>' + esc(CORTO[k]) + ' (' + t[k] + ')</option>'; }).join('');
+    $('f-cat').innerHTML = '<option value="">Todas</option>' + Object.keys(c).sort(function (a, b) { return a.localeCompare(b, 'es'); })
+      .map(function (k) { return '<option value="' + esc(k) + '"' + (CAT === k ? ' selected' : '') + '>' + esc(k) + ' (' + c[k] + ')</option>'; }).join('');
     $('f-mes').innerHTML = '<option value="">Todos los meses</option>' + Object.keys(m).sort().reverse()
       .map(function (k) { var p = k.split('-'); return '<option value="' + k + '"' + (MES === k ? ' selected' : '') + '>' + esc(MESES_L[+p[1] - 1] + ' ' + p[0]) + ' (' + m[k] + ')</option>'; }).join('');
     $('f-resp').innerHTML = '<option value="">Todos</option>' + Object.keys(r).sort(function (a, b) { return a.localeCompare(b, 'es'); })
@@ -548,10 +563,11 @@ button,select,input,textarea{font:inherit;color:inherit}
     return ordena(items().filter(function (h) {
       if (!fn(h)) return false;
       if (TIPO && h.tipo !== TIPO) return false;
+      if (CAT && catDe(h) !== CAT) return false;
       if (MES && per(h) !== MES) return false;
       if (RESP && h.resp !== RESP && h.aut !== RESP) return false;
       if (!q.length) return true;
-      var t = norm([h.rs, h.rfc, h.grupo, h.resp, h.aut, h.quien, h.actividad, h.diagnostico, TIPOS[h.tipo] || ''].join(' '));
+      var t = norm([h.rs, h.rfc, h.grupo, h.resp, h.aut, h.quien, h.actividad, h.diagnostico, TIPOS[h.tipo] || '', catDe(h)].join(' '));
       return q.every(function (w) { return t.indexOf(w) >= 0; });
     }));
   }
@@ -578,7 +594,7 @@ button,select,input,textarea{font:inherit;color:inherit}
         + '<td>' + como(h) + (h.mio && abierto(h) ? ' ' + chip('Te toca', 'na') : '') + '</td></tr>';
     }).join('');
     $('lista-vacia').hidden = l.length > 0;
-    $('lista-vacia').textContent = (Q || TIPO || MES || RESP) ? 'Nada coincide con tu búsqueda.'
+    $('lista-vacia').textContent = (Q || TIPO || CAT || MES || RESP) ? 'Nada coincide con tu búsqueda.'
       : VISTA === 'toca' ? 'No tienes nada pendiente aquí.' : VISTA === 'corregido' ? 'En los últimos 90 días no se ha corregido nada.' : 'Todo cuadra con el SAT: no hay nada abierto.';
   }
 
@@ -717,9 +733,9 @@ button,select,input,textarea{font:inherit;color:inherit}
     try {
       var L = filtradas(), titulo = 'Auditoría SAT vs WF · ' + vista(VISTA)[1], oo = deOrden(ORDEN.k);
       var PR = principales(L), cuesta = sumaCosto(L, PR);   // 480: lo de un mismo mes, una sola vez
-      var head = ['Cliente', 'RFC', 'Grupo', 'Mes', 'Vence en el SAT', 'Qué pasó', 'Cómo va', 'Le costó al cliente', 'Recargos', 'Actualización', 'Multa', 'Tarea', 'Responsable', 'Autoriza', 'Qué dice el SAT', 'Qué dice el WorkFlow', 'Diagnóstico', 'Qué hacer', 'Quién', 'Si no se corrige', 'Desde'];
+      var head = ['Cliente', 'RFC', 'Grupo', 'Mes', 'Vence en el SAT', 'Qué pasó', 'Cómo va', 'Le costó al cliente', 'Recargos', 'Actualización', 'Multa', 'Tarea', 'Responsable', 'Autoriza', 'Qué dice el SAT', 'Qué dice el WorkFlow', 'Diagnóstico', 'Qué hacer', 'Quién', 'Si no se corrige', 'Desde', 'Categoría'];
       var MK = window.PROFASE_MARCA, EX = await MK.excelJS(), wb = MK.libro(EX, titulo), ws = wb.addWorksheet('Auditoría SAT vs WF');
-      ws.columns = [30, 15, 20, 16, 14, 26, 18, 16, 13, 13, 11, 28, 22, 22, 50, 60, 50, 50, 20, 40, 12].map(function (w) { return { width: w }; });
+      ws.columns = [30, 15, 20, 16, 14, 26, 18, 16, 13, 13, 11, 28, 22, 22, 50, 60, 50, 50, 20, 40, 12, 32].map(function (w) { return { width: w }; });
       var f0 = MK.encabezado(wb, ws, head.length, { titulo: titulo, lineas: [L.length + (L.length === 1 ? ' hallazgo' : ' hallazgos') + (cuesta > 0 ? ' · ' + pesos(cuesta) + ' en recargos y actualización' : '') + (Q ? ' · búsqueda: ' + Q : '') + (oo ? ' · ordenado por ' + oo[1] + ', ' + (ORDEN.d > 0 ? oo[2] : oo[3]) : ''), 'Exportado el ' + fechaHora(new Date().toISOString())] });
       ws.getRow(f0).values = head; MK.cabecera(ws, f0, 1, head.length);
       L.forEach(function (h, i) {
@@ -727,7 +743,7 @@ button,select,input,textarea{font:inherit;color:inherit}
         var c = costoDe(h) && PR[h.id] ? h.costo : null, otro = costoDe(h) && !PR[h.id];
         r.values = [h.rs || h.rfc, h.rfc, h.grupo || '', mesTxt(h), vp && vp.length === 3 ? new Date(Date.UTC(+vp[0], +vp[1] - 1, +vp[2])) : '', TIPOS[h.tipo] || '', comoTxt(h),
           c ? +c.total : otro ? 'Ya cuenta en otro renglón de este mes' : '', c ? +c.recargos : '', c ? +c.actualizacion : '', c ? +c.multa : '',
-          h.actividad || 'Del cliente', h.resp || '', h.aut || '', h.sat_dice || '', h.wf_dice || '', h.diagnostico || '', h.que_hacer || '', h.quien || '', h.consecuencia || '', fecha(h.creado)];
+          h.actividad || 'Del cliente', h.resp || '', h.aut || '', h.sat_dice || '', h.wf_dice || '', h.diagnostico || '', h.que_hacer || '', h.quien || '', h.consecuencia || '', fecha(h.creado), catDe(h)];
         r.getCell(5).numFmt = 'dd/mm/yyyy';
         [8, 9, 10, 11].forEach(function (k) { r.getCell(k).numFmt = '"$"#,##0.00'; });
         [15, 16, 17, 18, 20].forEach(function (c) { r.getCell(c).alignment = { wrapText: true, vertical: 'top' }; });
@@ -807,6 +823,7 @@ button,select,input,textarea{font:inherit;color:inherit}
   }
   $('f-q').addEventListener('input', function () { Q = this.value; if (PAG) PAG.inicio(); pinta(); });
   $('f-tipo').onchange = function () { TIPO = this.value; if (PAG) PAG.inicio(); pinta(); };
+  $('f-cat').onchange = function () { CAT = this.value; if (PAG) PAG.inicio(); pinta(); };
   $('f-mes').onchange = function () { MES = this.value; if (PAG) PAG.inicio(); pinta(); };
   $('f-resp').onchange = function () { RESP = this.value; if (PAG) PAG.inicio(); pinta(); };
   $('f-orden').onchange = function () { var p = String(this.value || '').split(':'); ponOrden(p[0], +p[1]); };
@@ -825,7 +842,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (!m || !DATOS) return false;
     var id = +m[1], h = items().filter(function (x) { return x.id === id; })[0];
     if (!h) return false;
-    VISTA = vista(VISTA)[2](h) ? VISTA : abierto(h) ? 'abierto' : 'corregido'; TIPO = MES = RESP = Q = ''; $('f-q').value = '';
+    VISTA = vista(VISTA)[2](h) ? VISTA : abierto(h) ? 'abierto' : 'corregido'; TIPO = CAT = MES = RESP = Q = ''; $('f-q').value = '';
     pintaFiltros(); pinta(); COLA = LISTA.map(function (x) { return x.id; }); ficha(id);
     return true;
   };
