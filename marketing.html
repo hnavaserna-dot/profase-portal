@@ -928,6 +928,30 @@ button,select,input,textarea{font:inherit;color:inherit}
         correo: ((a.usuarios || [])[0] || {}).correo || '' };
     }).sort(function (x, y) { return String(y.fecha).localeCompare(String(x.fecha)); });
   }
+  // Los intentos de registro a la prueba gratis (Quo los cuenta desde el 09/12/2026: base/sql/99_qs_registro_anuncio.sql de
+  // quocontabilita-crm; encargo de Marketing del 9-dic-2026, «si dale; necesitamos vender!»): cuántos empezaron a llenar, cuántos
+  // picaron «Empezar» y dónde se detuvieron, de anuncios y de lo demás. Solo conteos: nunca nombres, correos ni RFC.
+  var INT_DESDE = '2026-12-09';
+  var MOT_INT = { nombre: 'faltó el nombre', correo: 'correo mal escrito', rfc: 'RFC mal escrito', sistemas: 'no escogió qué probar',
+    privacidad: 'no aceptó el aviso de privacidad', casilla_no_cargo: 'la casilla contra robots no cargó',
+    casilla_esperando: 'la casilla contra robots seguía revisando', sin_respuesta: 'no hubo respuesta de la base',
+    no_robot: 'la base: no pasó la casilla contra robots', no_trampa: 'la base: cayó en la trampa contra robots',
+    no_correo: 'la base: correo mal escrito', no_correo_desechable: 'la base: correo de los que se borran solos',
+    no_muchas: 'la base: demasiados registros desde el mismo lugar', no_cerrado: 'la base: el registro estaba cerrado' };
+  function motInt(k) { return MOT_INT[k] || (k.indexOf('no_') === 0 ? 'la base: ' + k.slice(3).replace(/_/g, ' ') : k.replace(/_/g, ' ')); }
+  function intentos(r) {
+    var o = { empezo: 0, envio: 0, empezoA: 0, envioA: 0, paran: {}, paranA: 0, pasaSin: 0 };
+    ((QUO && QUO.registro_intentos && QUO.registro_intentos.renglones) || []).forEach(function (x) {
+      var f = String(x[0] || ''), m = String(x[2] || ''), an = x[3] === true, n = +x[4] || 0;
+      if ((r.desde && f < r.desde) || f > r.hasta) return;
+      if (m === 'empezo') { o.empezo += n; if (an) o.empezoA += n; return; }
+      if (m === 'envio') { o.envio += n; if (an) o.envioA += n; return; }
+      if (m === 'pasa_sin_casilla') { o.pasaSin += n; return; }
+      if (m === 'base_no') return;   // la base dice su propio motivo (los «no_…»)
+      o.paran[m] = (o.paran[m] || 0) + n; if (an) o.paranA += n;
+    });
+    return o;
+  }
   function pintaRes() {
     if (soloQuo('res', 'PROFASE no vende en línea ni tiene registros a la prueba gratis: Resultados es solo de Sistemas Quo. Para verlo, escoge «Todos» o «Quo» en FILTROS.')) return;
     perResLlena();
@@ -950,12 +974,15 @@ button,select,input,textarea{font:inherit;color:inherit}
     var pag = base.filter(function (x) { return x.est[0] === 'paga'; }).length, cob = 0, cobP = 0;
     todos.forEach(function (x) { if (!RSIS || x.sis.indexOf(RSIS) >= 0) { cob += x.pagoPer.real; cobP += x.pagoPer.prueba; } });
     var gasto = (tot('google_ads', 'gasto') || 0) + (tot('meta_ads', 'gasto') || 0), gastoAds = gasto;
+    var it = intentos(r), itDesde = 'Se cuenta desde el ' + fechaC(INT_DESDE);
     var sol = ((QUO && QUO.solicitudes) || []).filter(function (s) { var f = diaDe(s.creado || s.fecha || ''); return (!r.desde || f >= r.desde) && f <= r.hasta; }).length;
     var pasos = [
       { t: 'Vistas en redes', v: hayMetricool() ? n0(vistas) : '—', i: 'Facebook e Instagram, con lo promocionado', sin: !hayMetricool() },
       { t: 'Interacciones', v: hayMetricool() ? n0(inter) : '—', i: vistas ? pct(inter, vistas) + ' de las vistas' : 'Reacciones, comentarios, compartidos y clics', sin: !hayMetricool() },
       { t: 'Clics en anuncios', v: conAds ? n0(clics) : '—', i: conAds ? (clics && gastoAds ? dinero(gastoAds / clics) + ' por clic' : 'Meta y Google Ads') : 'Sin anuncios conectados', sin: !conAds },
       { t: 'Visitas a la página', v: conectada('web') ? n0(vis) : '—', i: conectada('web') ? 'quosistemas.com' : 'Falta «Verificar» la página en Metricool', sin: !conectada('web') },
+      { t: 'Empezaron a llenar el registro', v: QUO ? n0(it.empezo) : '…', i: it.empezo ? n0(it.empezoA) + ' de anuncios · ' + itDesde.toLowerCase() : itDesde },
+      { t: 'Picaron «Empezar»', v: QUO ? n0(it.envio) : '…', i: it.envio ? n0(it.envioA) + ' de anuncios · ' + itDesde.toLowerCase() : itDesde },
       { t: 'Registros a la prueba gratis', v: QUO ? n0(reg) : '…', i: conectada('web') && vis ? pct(reg, vis) + ' de las visitas' : 'Cuentas que se registraron solas', prin: true },
       { t: 'Solicitudes de la página', v: QUO ? n0(sol) : '…', i: 'Demostraciones y preguntas' },
       { t: 'Ya entraron', v: QUO ? n0(ent) : '…', i: reg ? pct(ent, reg) + ' de los registros' : 'Usaron su cuenta' },
@@ -976,6 +1003,11 @@ button,select,input,textarea{font:inherit;color:inherit}
       var cobAntes = antes.reduce(function (t, a) { return t + pagadoDe(a, r.desde, r.hasta).real; }, 0);
       if (nAntes || cobAntes) lec.push('Aparte, y sin contar aquí: ' + (nAntes ? n0(nAntes) + (nAntes === 1 ? ' cuenta de antes llegó' : ' cuentas de antes llegaron') + ' en este periodo (de Gold, de la Facturita de antes o dadas de alta a mano)' : 'las cuentas de antes (Gold, la Facturita de antes o a mano)')
         + (cobAntes ? (nAntes ? ' y las cuentas de antes pagaron ' : ' pagaron ') + dinero(cobAntes) + ' en línea' : '') + '.');
+      var parar = Object.keys(it.paran).sort(function (a, b) { return it.paran[b] - it.paran[a]; });
+      if (parar.length) lec.push('Intentos que se detuvieron (' + itDesde.toLowerCase() + '): ' + parar.map(function (k) { return motInt(k) + ', ' + n0(it.paran[k]); }).join('; ')
+        + '. De anuncios: ' + n0(it.paranA) + '.');
+      if (it.pasaSin) lec.push(n0(it.pasaSin) + (it.pasaSin === 1 ? ' registro de Facebook o Instagram pasó' : ' registros de Facebook o Instagram pasaron')
+        + ' sin la casilla contra robots porque su navegador no la dio (con los topes de la base).');
       if (base.length && !base.some(function (x) { return x.canal; })) lec.push('Ninguno de estos registros trae de qué red llegó (la página lo guarda desde el 24 de noviembre; si el navegador no deja, sale «Sin dato»).');
       if (pruebaStripe({ suscripciones: [].concat.apply([], todos.map(function (x) { return susDe(x.a); })) })) lec.push('Los cobros de Stripe en modo de prueba van aparte: todavía no es dinero de verdad.');
     }
