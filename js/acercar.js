@@ -27,7 +27,7 @@
   if (window.PROFASE_ACERCAR) return;
   var ID = 'acercar-1';   // el recorrido de la primera vez (recorrido_visto)
   var CSS = '.pz-caja{touch-action:none;overflow:hidden!important;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}'
-    + '.pz-envuelve{position:relative;display:block;width:-webkit-fit-content;width:fit-content;max-width:100%;margin:0 auto}'
+    + '.pz-envuelve{position:relative;display:block;width:-webkit-fit-content;width:fit-content;max-width:100%;min-width:min(100%,300px);margin:0 auto}'   // (11-dic-2026) que la barra quepa aunque la foto sea angosta (la captura de Q Chat)
     + '.pz-img{transform-origin:0 0;cursor:zoom-in;-webkit-user-drag:none}'
     + '.pz-cerca .pz-img{cursor:grab}.pz-mueve .pz-img{cursor:grabbing}'
     + '.pz-anima .pz-img{transition:transform .18s ease-out}'
