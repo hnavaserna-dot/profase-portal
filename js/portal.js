@@ -3390,6 +3390,22 @@
       return ok;
     } catch (er) { return false; }
   };
+  /* La misma precarga para un documento grande de GUARDA_DOCS (revisión nocturna del 12-dic-2026): las balanzas de Variaciones
+     (datos/var_0, ~4.4 MB) se guardaban hasta que se abría la pantalla, así que la primera vez de cada navegador (y la de
+     «Comprobar real») la pantalla esperaba ~1 s a que bajaran (laptop 2.2 s, meta 2 s). Ahora la vista, en un rato libre, hace lo
+     mismo que haría la pantalla al abrir (leeGuardado: si ya está guardado, solo pregunta su versión y su hora; si no, lo baja una
+     vez y lo guarda) y la pantalla abre con lo que ya está aquí, comprobando la versión con la base como siempre. Las mismas
+     reglas (la sesión de quien entró), el mismo documento y la misma pantalla; solo cambia cuándo baja. */
+  P.precargaDoc = async function (col, id) {
+    var uid = uidCols();
+    if (!GUARDA_DOCS[col + '/' + id] || !uid || !SUBTLE || !precargaToca()) return false;
+    try {
+      var llave = 'profase-docpre:' + uid + ':' + col + '/' + id;
+      try { var t0 = +localStorage.getItem(llave) || 0; if (Date.now() - t0 < PRECARGA_CADA) return false; localStorage.setItem(llave, String(Date.now())); } catch (er) { /* sin almacenamiento */ }
+      var f = await leeGuardado(col, id);
+      return !!(f && f.hay);
+    } catch (er) { return false; }
+  };
   function fotoTxt(fila) {
     var leido = false, obj;
     return { id: fila.id, exists: true, data: function () {
