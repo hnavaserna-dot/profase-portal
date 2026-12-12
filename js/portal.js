@@ -3162,44 +3162,25 @@
      base solo la versión y la hora y, si son las mismas, se usa lo guardado; si no, o si no hay nada guardado, se baja completo
      como siempre y se guarda. La pregunta va con la sesión de quien entró: las reglas de la base siguen decidiendo qué ve. */
   var GUARDA_DOCS = { 'datos/var_0': 1 };
-  /* (12-dic-2026, revisión nocturna) Sin nada guardado en este navegador, el documento se pedía hasta después de abrir y revisar
-     el almacén (de quién es, borrarlo si es de otra persona…): en la laptop lenta de «Comprobar real» eso lo retrasaba 0.7 s,
-     porque esas vueltas esperan a que la pantalla termine lo que está armando. Ahora una marca chica en este navegador
-     (GUARDA_MARCA, por persona y documento) dice si ya se guardó: sin marca se pide completo de una vez, como antes de guardar
-     nada; con marca, la pregunta de la versión va al mismo tiempo que lo guardado se lee del almacén. Si la marca y el almacén no
-     coinciden (alguien borró uno de los dos), se baja completo como siempre. El mismo documento, de la base, con las mismas reglas. */
-  var GUARDA_MARCA = 'profase-guardadoc:';
-  function marcaDoc(k, pon) {
-    try { if (pon === undefined) return localStorage.getItem(GUARDA_MARCA + k) !== null; localStorage.setItem(GUARDA_MARCA + k, '1'); } catch (e) { return pon === undefined ? null : false; }
-    return true;
-  }
   async function leeGuardado(col, id) {
-    var uid = uidCols(), k = uid + '|doc|' + col + '/' + id, g = null, f = null;
+    var uid = uidCols(), k = uid + '|doc|' + col + '/' + id, g = null;
     if (!uid) return leeTexto(col, id);
-    var marca = marcaDoc(k);   // true: ya se guardó aquí; false: no; null: este navegador no deja saberlo (como antes)
-    if (marca !== false) {
-      // Promise.resolve: la consulta sale ya (sola, la de supabase no sale hasta que alguien la espera)
-      var pv = marca ? Promise.resolve(sb.from('docs').select('version,updated_at').eq('col', col).eq('id', id).maybeSingle()) : null;
-      try { if (await duenoCols(uid)) g = await almacenCols().lee(k); } catch (e) { g = null; }
-      if (g && g.ver != null && g.upd != null && typeof g.txt === 'string') {
-        try {
-          var r = await (pv || sb.from('docs').select('version,updated_at').eq('col', col).eq('id', id).maybeSingle());
-          if (!r.error && r.data && r.data.version === g.ver && r.data.updated_at === g.upd && uidCols() === uid) {
-            return { hay: true, version: g.ver, upd: g.upd, txt: g.txt };
-          }
-        } catch (e) { /* abajo: completo, como siempre */ }
-      } else if (pv) { pv.then(function () {}, function () {}); }
+    try { if (await duenoCols(uid)) g = await almacenCols().lee(k); } catch (e) { g = null; }
+    if (g && g.ver != null && g.upd != null && typeof g.txt === 'string') {
+      try {
+        var r = await sb.from('docs').select('version,updated_at').eq('col', col).eq('id', id).maybeSingle();
+        if (!r.error && r.data && r.data.version === g.ver && r.data.updated_at === g.upd && uidCols() === uid) {
+          return { hay: true, version: g.ver, upd: g.upd, txt: g.txt };
+        }
+      } catch (e) { /* abajo: completo, como siempre */ }
     }
-    f = await leeTexto(col, id);
+    /* (12-dic-2026, revisión nocturna) Se probó pedirlo de una vez cuando no hay nada guardado (sin esperar a revisar el almacén):
+       en la laptop lenta de «Comprobar real» las balanzas llegaban antes que lo capturado de Variaciones y la tabla se pintaba dos
+       veces (6.5 s en lugar de 3.2 s). Se regresó a esperar al almacén; lo que sí quedó es la precarga de la vista (P.precargaDoc). */
+    var f = await leeTexto(col, id);
     if (f && f.hay && f.version != null && f.upd != null && typeof f.txt === 'string') {
-      // se guarda un momento después, sin competir con lo que la pantalla está pintando (y después de revisar de quién es el almacén)
-      setTimeout(function () {
-        if (uidCols() !== uid) return;
-        Promise.resolve(duenoCols(uid)).then(function () {
-          if (uidCols() !== uid) return undefined;
-          return almacenCols().pon(k, { ver: f.version, upd: f.upd, txt: f.txt, t: Date.now() });
-        }).then(function (ok) { if (ok !== undefined) marcaDoc(k, true); }, function () {});
-      }, 1500);
+      // se guarda un momento después, sin competir con lo que la pantalla está pintando
+      setTimeout(function () { if (uidCols() === uid) almacenCols().pon(k, { ver: f.version, upd: f.upd, txt: f.txt, t: Date.now() }); }, 1500);
     }
     return f;
   }
