@@ -2163,6 +2163,7 @@ function tablaEmpresas(rows){
 /* abre la ventana de una empresa (desde la lista, desde «Excluidos» o desde un aviso); sus filtros se quedan puestos */
 function abreCliente(ci,o){
   quitaVF();
+  SIGUE=!!(o&&o.sigue);   // abierta con «Empezar por la primera empresa» o ‹ ›: lo del SAT de la siguiente se pide de fondo (relSigue)
   S.cliente=ci; S.tab=o.tab||'todos'; S.lado=o.lado||'todos'; S.doc=null; S.dsort=null; S.sel=new Set();
   S.rxf=null; S.pq=null; S.gab=null; S.cnf={1:'todas',2:'todas'}; S.cnk=null; canPgInicio();   // lo de la radiografía, los pendientes, los grupos abiertos y los bloques de «Canceladas» son de cada empresa
   // desde una pila «Por depurar» (5-nov-2026): la ficha abre directo en eso
@@ -2185,7 +2186,8 @@ function abreModal(){
   // nada), no cambió nada desde la pintada de abajo: ya no se vuelve a pintar la ficha completa en la misma tarea
   const uOk=UUID_OK.has(rfc);
   (uOk?Promise.resolve():cargaUuids([rfc])).then(()=>cargaRelSat(ci0)).then(cambio=>{
-    if(cambio) render(); else if((cambio!==null||!uOk)&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{});
+    if(cambio) render(); else if((cambio!==null||!uOk)&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{})
+    .then(()=>relSigue(ci0));
   // la ficha de la empresa es una página completa (5-nov-2026, nueva vista que pidió Fernando): «‹ Empresas» regresa
   const ov=document.getElementById('ov'); ov.classList.add('pag'); ov.scrollTop=0;
   pintaModal();
@@ -2313,7 +2315,7 @@ function navFicha(){
   if(ix>=0&&EMP_ORDEN.length>1){
     const pg=el('div','fpg');
     const ve=k=>{ const ci=EMP_ORDEN[k]; if(ci==null) return; const tab=['apl','can'].includes(S.tab)?'todos':S.tab;
-      abreCliente(ci,S.pend&&S.pend!=='pap'?{pend:S.pend,lado:S.lado}:{tab,lado:S.lado}); };
+      abreCliente(ci,S.pend&&S.pend!=='pap'?{pend:S.pend,lado:S.lado,sigue:true}:{tab,lado:S.lado,sigue:true}); };
     const a=el('button','mx','‹'); a.type='button'; a.id='car-ant'; a.title='Empresa anterior'; a.setAttribute('aria-label','Empresa anterior');
     a.disabled=ix===0; a.onclick=()=>ve(ix-1); pg.appendChild(a);
     const dep=S.pend&&S.pend!=='pap'?PEND_DEF.find(x=>x.k===S.pend):null;
@@ -3787,6 +3789,43 @@ function filasDe(ci){
   if(FCLI_DE!==ROWS){ FCLI=new Map(); for(const r of ROWS){ let a=FCLI.get(r.cli); if(!a) FCLI.set(r.cli,a=[]); a.push(r); } FCLI_DE=ROWS; }
   return FCLI.get(ci)||[];
 }
+/* «Empresa siguiente ›» sin esperar a Centauro (13-dic-2026, revisión nocturna). «Comprobar real» midió «Empezar a revisar»
+   en 5.0 s: casi todo es cartera_sat (4.8 s) leyendo en frío la bóveda de XML de esa empresa. Cuando la ficha se abrió para
+   revisar una por una («Empezar por la primera empresa» o ‹ ›), en cuanto llega lo del SAT de esta empresa y 1.5 s después
+   (si sigue abierta), se pide de fondo lo de la siguiente: sus folios fiscales (la pieza común los guarda, sin ponerlos
+   todavía) y su respuesta de cartera_sat, tal cual (RELQ). Al llegar a ella, cargaRelSat usa esa respuesta si es de los mismos
+   folios y de hace menos de 3 minutos, y la pone en el mismo momento de siempre: la ficha enseña lo mismo, solo que ya no
+   espera. Una a la vez (si todavía va la de antes, esta espera su turno). Abrir una empresa desde la lista no pide nada de más. */
+let SIGUE=false, RELQ_EN=null;   // RELQ_EN: la que se está pidiendo de fondo (su promesa), o null
+const RELQ=new Map(), RELQ_VIVE=3*60e3;   // rfc → {k: la llave de sus folios, p: la respuesta de cartera_sat, t}
+function relSigue(ci0){
+  if(!SIGUE) return;
+  const ix=EMP_ORDEN.indexOf(ci0), sig=ix>=0?EMP_ORDEN[ix+1]:null;
+  if(sig==null) return;
+  setTimeout(()=>{ if(SIGUE&&S.cliente===ci0) adelantaRelSat(sig); },1500);
+}
+function adelantaRelSat(ci){
+  const va=(RELQ_EN||Promise.resolve()).then(()=>relTrae(ci)).catch(()=>{});
+  RELQ_EN=va; va.then(()=>{ if(RELQ_EN===va) RELQ_EN=null; });
+  return va;
+}
+async function relTrae(ci){
+  if(ci==null||!D.cli[ci]||S.cliente==null) return;
+  const rfc=D.cli[ci][2], ya=RELQ.get(rfc);
+  if(ya&&Date.now()-ya.t<RELQ_VIVE) return;
+  const rows0=ROWS, ids=UUID_OK.has(rfc)?[]:['k|','p|'].map(t=>t+rfc).filter(id=>RANGO[id]);
+  const objs=ids.length?await traeUuids(ids,id=>K_FIRMA[id],1):{};
+  if(ROWS!==rows0||!D.cli[ci]||D.cli[ci][2]!==rfc) return;
+  // los folios como quedarán al abrirla (cargaUuids los pone igual), para pedir lo mismo que pediría cargaRelSat
+  const pon=new Map();
+  ids.forEach(id=>{ const u=objs[id], [a,b]=RANGO[id]; if(!u||u.length!==b-a) return; for(let i=a;i<b;i++) pon.set(ROWS[i],u[i-a]||''); });
+  const lst=[]; for(const r of filasDe(ci)){ const u=pon.has(r)?pon.get(r):r.uuid; if(u&&r.mod!==TER) lst.push(u.toUpperCase()); }
+  const us=[...new Set(lst)].slice(0,20000), k=us.length+'|'+(us[0]||'')+'|'+(us[us.length-1]||'');
+  if(!us.length||SAT.relDe.get(rfc)===k) return;
+  const p=Promise.resolve().then(()=>SB.rpc('cartera_sat',{p:{rfc,uuids:us,solo_con_algo:true}})).catch(e=>({error:e}));
+  RELQ.set(rfc,{k,p,t:Date.now()});
+  await p;
+}
 async function cargaRelSat(ci,soloApl){
   if(ci==null||!D.cli[ci]) return false;
   const rfc=D.cli[ci][2];
@@ -3798,7 +3837,10 @@ async function cargaRelSat(ci,soloApl){
   // null (no falso): no se hizo nada, ni se pidió ni cambió algo (10-dic-2026: abreModal ya no vuelve a pintar por eso)
   if(!us.length||SAT.relDe.get(rfc)===k) return null;
   // solo_con_algo (351): la respuesta trae solo los folios cancelados o con relaciones (los demás no cambian nada aquí)
-  let q; try{ q=await SB.rpc('cartera_sat',{p:{rfc,uuids:us,solo_con_algo:true}}); }catch(e){ q={error:e}; }
+  // (13-dic-2026) si ya se pidió de fondo con los mismos folios (relSigue), se usa esa respuesta; si falló, se pide como siempre
+  let q=null; const pre=soloApl?null:RELQ.get(rfc);
+  if(pre){ RELQ.delete(rfc); if(pre.k===k&&Date.now()-pre.t<RELQ_VIVE){ q=await pre.p; if(!q||q.error||!q.data) q=null; } }
+  if(!q){ try{ q=await SB.rpc('cartera_sat',{p:{rfc,uuids:us,solo_con_algo:true}}); }catch(e){ q={error:e}; } }
   if(!q||q.error||!q.data) return false;
   const m=new Map(), sust=new Map(), add=(a,b)=>{ a=String(a||'').toUpperCase(); b=String(b||'').toUpperCase(); if(!a||!b) return;
     (m.get(a)||m.set(a,new Set()).get(a)).add(b); (m.get(b)||m.set(b,new Set()).get(b)).add(a); };
@@ -3987,7 +4029,7 @@ function pintaPend(host){
       S.pend=S.pend===k?null:k; S.doc=null; render(); },
     boton:prim?{t:'Empezar por la primera empresa',n:null,alPicar:()=>{
       if(S.pend!==prim){ S.pend=prim; render(); }
-      if(EMP_ORDEN.length) abreCliente(EMP_ORDEN[0],{pend:prim}); }}:null,
+      if(EMP_ORDEN.length) abreCliente(EMP_ORDEN[0],{pend:prim,sigue:true}); }}:null,
     nota:prim?'La ficha abre directo en lo pendiente; «Empresa siguiente ›» te lleva a la que sigue.':'Nada por depurar con estos filtros.'
   });
 }
