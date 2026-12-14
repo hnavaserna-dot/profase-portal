@@ -3773,7 +3773,22 @@
      al abrir el Calendario, Eventos o RH › Colaboradores). Se guarda en la vista de arriba (mismo sitio, misma sesión y
      mismo usuario) y vale lo mismo, 10 minutos; se copia al marco (nunca se usa una promesa de otro marco). */
   function fotosCasa() { try { if (window.top && window.top !== window && window.top.location.origin === location.origin) return window.top; } catch (e) {} return window; }
-  P.fotosOlvida = function () { FOTOS.t = 0; FOTOS.todas = null; try { fotosCasa().__profaseFotos = null; fotosCasa().__profaseFotosVa = null; } catch (e) {} };
+  P.fotosOlvida = function () { FOTOS.t = 0; FOTOS.todas = null; try { fotosCasa().__profaseFotos = null; fotosCasa().__profaseFotosVa = null; fotosCasa().__profaseFotosFirmas = null; } catch (e) {} };
+  /* Revisión nocturna del 14-dic-2026 (RH › Colaboradores, «Comprobar real»: 22 fotos de 0.3 a 1.4 s cada una, después de
+     listar y firmar). A los 10 minutos la lista se vuelve a pedir, como siempre, pero ya no se vuelve a firmar lo que no
+     cambió: la foto que sigue igual en la cubeta (la misma fecha y huella que da la lista) conserva su liga mientras le queden
+     más de 5 de sus 6 horas menos 1, y el navegador la enseña de lo que ya bajó en vez de bajarla otra vez. La que cambió o es
+     nueva se firma de nuevo (liga nueva, foto nueva, igual que antes); la que se quitó deja de salir; sin fecha ni huella se
+     firma como antes. Se guarda solo en la vista de arriba, en memoria, del mismo usuario (nunca en el navegador). */
+  function fotoVer(f) {
+    var md = (f && f.metadata) || {};
+    var v = String((f && f.updated_at) || '') + '|' + String(md.eTag || md.lastModified || '');
+    return v === '|' ? '' : v;
+  }
+  function fotosFirmas() {
+    try { var c = fotosCasa().__profaseFotosFirmas; if (c && c.yo === P.uid && c.de) return c.de; } catch (e) {}
+    return {};
+  }
   async function todasLasFotos() {
     if (FOTOS.todas && Date.now() - FOTOS.t < 600000) return FOTOS.todas;
     try {
@@ -3804,16 +3819,28 @@
     if (!FOTOS.p) FOTOS.p = (async function () {
       var l = await sb.storage.from('fotos').list('', { limit: 1000 });
       if (l.error || !Array.isArray(l.data)) return null;
-      var rutas = l.data.map(function (f) { return f && f.name; }).filter(function (n) { return n && /^[0-9a-f-]{36}\.jpg$/i.test(n); });
-      var m = {};
-      if (rutas.length) {
-        var s = await sb.storage.from('fotos').createSignedUrls(rutas, 6 * 3600);
+      var vers = {};
+      var rutas = l.data.filter(function (f) { return f && f.name && /^[0-9a-f-]{36}\.jpg$/i.test(f.name); })
+        .map(function (f) { vers[f.name] = fotoVer(f); return f.name; });
+      var m = {}, antes = fotosFirmas(), firmas = {}, firmar = [], ahora = Date.now();
+      rutas.forEach(function (r) {
+        var k = r.replace(/\.jpg$/i, '').toLowerCase(), a = antes[k];
+        if (a && vers[r] && a.v === vers[r] && typeof a.u === 'string' && ahora - a.t >= 0 && ahora - a.t < 5 * 3600000) { m[k] = a.u; firmas[k] = a; }
+        else firmar.push(r);
+      });
+      if (firmar.length) {
+        var t = Date.now(), s = await sb.storage.from('fotos').createSignedUrls(firmar, 6 * 3600);
         if (s.error) return null;
         var base = SB_URL + '/storage/v1/object/sign/fotos/';
         (s.data || []).forEach(function (x) {
-          if (x && !x.error && typeof x.signedUrl === 'string' && x.signedUrl.indexOf(base) === 0 && x.path) m[String(x.path).replace(/\.jpg$/i, '').toLowerCase()] = x.signedUrl;
+          if (x && !x.error && typeof x.signedUrl === 'string' && x.signedUrl.indexOf(base) === 0 && x.path) {
+            var k = String(x.path).replace(/\.jpg$/i, '').toLowerCase();
+            m[k] = x.signedUrl;
+            firmas[k] = { u: x.signedUrl, v: vers[x.path] || vers[String(x.path)] || '', t: t };
+          }
         });
       }
+      try { fotosCasa().__profaseFotosFirmas = { yo: P.uid, de: firmas }; } catch (e) {}
       return m;
     })();
     try {
