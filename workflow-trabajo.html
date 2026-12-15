@@ -2384,7 +2384,7 @@ tr.fila:hover td{background:var(--navy-soft)}
      base dice si es del cliente y del mes de la tarea (wf_doc_lee: una sola regla, la misma de la nube). La base no deja
      terminar con un PDF de otra razón social o de otro mes, ni la DyP, la anual o la opinión sin su documento correcto
      (disparador wf_act_candado); aquí solo se ve y se avisa antes. ---------- */
-  var CAND = {};
+  var CAND = {}, CAND_YA = {};
   async function textoPdf(bytes) {
     var L = await window.PROFASE_VISOR.pdfjs();
     var doc = await L.getDocument({ data: bytes, isEvalSupported: false }).promise, out = [];
@@ -2473,10 +2473,11 @@ tr.fila:hover td{background:var(--navy-soft)}
       try { var r = await P.sb.rpc('wf_cand_excepcion_pon', { p_act: a.id, p_motivo: ($('cand-exc-m').value || '').trim() }); if (r.error) throw r.error; candPinta(a, L); }
       catch (e) { be.disabled = false; msg(falla(e), false); }
     };
-    // los que faltan de leer se leen aquí mismo (una vez) y se vuelve a pintar
-    var falta = CONSULTA ? [] : candFaltan(c, L);
-    if (falta.length && !c._leyendo) {
-      c._leyendo = true;
+    // los que faltan de leer se leen aquí mismo (una vez por documento mientras la página está abierta: si la base no lo
+    // pudo anotar, ya no se vuelve a bajar y a pedir en cada vuelta; lo lee la nube) y se vuelve a pintar
+    var falta = CONSULTA ? [] : candFaltan(c, L).filter(function (d) { return !CAND_YA[d.id]; });
+    if (falta.length) {
+      falta.forEach(function (d) { CAND_YA[d.id] = 1; });
       for (var i = 0; i < falta.length; i++) {
         try { await candLee(falta[i].id, await candBytes(falta[i])); } catch (e) { /* la nube lo lee */ }
       }
@@ -2497,7 +2498,23 @@ tr.fila:hover td{background:var(--navy-soft)}
   // 1.º y 3.º intento con la sesión (download); el 2.º con una liga firmada de 60 s y fetch, por si la red o el
   // navegador detienen la primera forma (la base decide igual quién puede: la liga solo se da a quien ve el archivo)
   function falla2(e) { return e ? String(e.message || e.error || e.name || e) + (e.statusCode || e.status ? ' (' + (e.statusCode || e.status) + ')' : '') : ''; }
+  /* Lo ya traído de la cubeta no se vuelve a pedir (revisión nocturna del 15-dic-2026): la precarga y «Ver» (js/visor.js) y la
+     lectura contra el SAT (candBytes, abajo) pedían cada uno el mismo PDF al abrir la ficha. Aquí se guarda, por documento, lo
+     que trajo la cubeta (los 4 últimos; un documento nunca cambia: lo nuevo lleva otro número) y cada quien recibe su copia
+     (PDF.js y el sello se quedan con el arreglo que se les da). Si falla, no se guarda y el siguiente intento va a la cubeta. */
+  var CRUDOS = {}, CRUDOS_ORDEN = [], CRUDOS_MAX = 4;
+  function crudoSuelta(k) { delete CRUDOS[k]; CRUDOS_ORDEN = CRUDOS_ORDEN.filter(function (x) { return x !== k; }); }
   async function archivo(d, intento) {
+    var k = 'd' + d.id, g = CRUDOS[k];
+    if (!g) {
+      g = archivoCubeta(d, intento);
+      CRUDOS[k] = g; CRUDOS_ORDEN.push(k);
+      while (CRUDOS_ORDEN.length > CRUDOS_MAX) crudoSuelta(CRUDOS_ORDEN[0]);
+      g.catch(function () { if (CRUDOS[k] === g) crudoSuelta(k); });
+    }
+    return (await g).slice();
+  }
+  async function archivoCubeta(d, intento) {
     if (intento === 2) {
       var s = await P.sb.storage.from('wfdocs').createSignedUrl(String(d.id), 60);
       if (s.error || !s.data || !s.data.signedUrl) throw new Error('liga: ' + (falla2(s.error) || 'sin liga'));
