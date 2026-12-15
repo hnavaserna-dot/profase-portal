@@ -927,6 +927,11 @@ tr.total-row td{border-top:1px solid var(--line);font-weight:700;color:var(--ink
 /* ---------- Clientes Quo (21-nov-2026): la pantalla principal de QUO ---------- */
 #cq-root{min-width:0}
 .cq-mu{color:var(--tenue);font-size:.62rem;line-height:1.5}
+/* la cuenta con sus tres números (15-dic-2026): «Cuenta 27» primero y lo demás chico, al lado; ctaHtml() */
+.cta{overflow-wrap:anywhere}
+.cta-n{white-space:nowrap}
+.cta-mas{margin-left:6px;color:var(--tenue);font-size:.62rem;font-weight:500;line-height:1.5}
+.cta-p{white-space:nowrap}
 .cq-sis{display:inline-block;padding:2px 8px;margin:1px 3px 1px 0;border-radius:999px;border:1px solid var(--line);font-size:.6rem;font-weight:650;color:var(--ink);white-space:nowrap}
 .cq-aviso{margin:0 0 14px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-size:.7rem;line-height:1.55}
 .cq-aviso.mal{background:var(--bad-bg);border-color:var(--bad-bd);color:var(--bad)}
@@ -2653,12 +2658,23 @@ function CATEGORIAS_PAGOS(){
   ];
 }
 function categoriaPago(id){ return CATEGORIAS_PAGOS().find(function(x){ return x.id===id; }); }
-/** La lupa de Pagos busca en todo el cliente y en el movimiento. */
+/** La cuenta de Quo de una membresía, con su número (15-dic-2026): la misma liga de Clientes Quo (a mano, por RFC o por correo).
+    null si lo de Quo todavía no llega o no está ligada. */
+let CTA_MEM={k:'', idx:null};
+function ctaDeCliente(c){
+  if(!c || !CQ.d) return null;
+  const k=CQ.hora+'|'+clientes.length;
+  if(CTA_MEM.k!==k){ CTA_MEM={k:k, idx:cqIndice()}; }
+  const l=cqLiga(c, CTA_MEM.idx); return l.a?l.a.id:null;
+}
+/** La lupa de Pagos busca en todo el cliente y en el movimiento; también por el número de su cuenta (15-dic-2026). */
 function pasaLupaPago(x){
   const q=normTexto(filtroPagos.q);
   if(!q) return true;
-  const p=x.p;
-  const t=((x.c?textoCliente(x.c):'sin asignar')+' '+[p.facturaFolio,p.metodo,p.periodo,p.comentario,
+  const p=x.p, cta=ctaDeCliente(x.c), num=ctaBuscaNum(filtroPagos.q);
+  if(num && cta && ctaCoincide(cta, num)) return true;
+  if(num && num.k) return false;
+  const t=((x.c?textoCliente(x.c):'sin asignar')+' '+(cta?ctaBusca(cta):'')+' '+[p.facturaFolio,p.metodo,p.periodo,p.comentario,
             p.referencia,p.pagadoPor,p.facturaRazon,p.comprobanteNombre,
             fechaLarga(p.fecha),money(p.monto)].filter(Boolean).join(' '))
           .normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -3047,8 +3063,9 @@ function vistaPagos(){
     h+='<td class="cel-fl"><span class="flecha" aria-hidden="true">&#9654;</span></td>';
     h+='<td class="num f-pago">'+fechaLarga(p.fecha)+'</td>';
     if(c){
+      const cta=ctaDeCliente(c);   // su cuenta de Quo con sus tres números (15-dic-2026)
       h+='<td class="cliente-cell" style="min-width:230px"><b>'+esc(c.nombre)+'</b>'+
-         '<small>Comprador &middot; '+esc(servicioTexto(c))+'</small></td>';
+         '<small>Comprador &middot; '+esc(servicioTexto(c))+'</small>'+(cta?'<small>'+ctaHtml(cta)+'</small>':'')+'</td>';
     } else {
       const r=clasificarMonto(p.monto);
       h+='<td class="cliente-cell suelto" style="min-width:230px">'+
@@ -5045,7 +5062,7 @@ function cqTexto(r){
   const t=[r.nombre, r.grupo];
   if(r.c) t.push(r.c.rfc, r.c.correoPlataforma, r.c.correoContacto, r.c.contacto, servicioTexto(r.c));
   (r.otras||[]).forEach(function(o){ t.push(o.nombre, o.c.rfc, o.c.correoPlataforma, o.c.correoContacto, o.c.contacto); });
-  if(r.a){ t.push(r.a.nombre); (r.a.rfcs||[]).concat(r.a.rfcs_facturita||[]).forEach(function(x){ t.push(x.rfc, x.nombre); }); (r.a.usuarios||[]).forEach(function(u){ t.push(u.usuario, u.nombre, u.correo); }); }
+  if(r.a){ t.push(r.a.nombre, ctaBusca(r.a.id)); (r.a.rfcs||[]).concat(r.a.rfcs_facturita||[]).forEach(function(x){ t.push(x.rfc, x.nombre); }); (r.a.usuarios||[]).forEach(function(u){ t.push(u.usuario, u.nombre, u.correo); }); }
   if(r.x) t.push(r.x.folio, r.x.rfc, r.x.correo);
   if(r.s) t.push(r.s.nombre, r.s.correo, r.s.empresa, r.s.rfcs);
   return cqNorm(t.join(' '));
@@ -5062,13 +5079,18 @@ function cqCuentaDe(r){
 }
 function cqVisibles(filas){
   const q=cqNorm(CQ.q).split(/\s+/).filter(Boolean), f=CQ.f;
+  // por número (15-dic-2026): «27», «gold 5155» o «grupo 88» encuentran la cuenta por su número de Contabilita, el de cualquiera
+  // de sus maestras de Gold o su grupo de la Facturita de antes, exacto; si ninguna lo tiene, se busca como texto
+  let num=ctaBuscaNum(CQ.q);
+  if(num && !filas.some(function(r){ return r.a && ctaCoincide(r.a.id, num); })) num=null;
   return filas.filter(function(r){
     if(CQ.pila && r.p.indexOf(CQ.pila)<0) return false;
     if(f.cartera.length && f.cartera.indexOf(r.cartera)<0) return false;
     if(f.estado.length && f.estado.indexOf(r.est)<0) return false;
     if(f.sistema.length && !cqSisDe(r).some(function(s){ return f.sistema.indexOf(s)>=0; })) return false;
     if(f.cuenta.length && !cqCuentaDe(r).some(function(s){ return f.cuenta.indexOf(s)>=0; })) return false;
-    if(q.length){ const t=cqTexto(r); if(!q.every(function(w){ return t.indexOf(w)>=0; })) return false; }
+    if(num){ if(!r.a || !ctaCoincide(r.a.id, num)) return false; }
+    else if(q.length){ const t=cqTexto(r); if(!q.every(function(w){ return t.indexOf(w)>=0; })) return false; }
     return true;
   }).sort(function(a, b){
     if(CQ.pila==='pagaron'){ const fa=String((a.upr&&a.upr.fecha)||''), fb=String((b.upr&&b.upr.fecha)||''); if(fa!==fb) return fb.localeCompare(fa); }
@@ -5119,7 +5141,7 @@ function cqArmaBarra(){
               mk('Cómo se lee esta pantalla', cqComoSeLee)].filter(Boolean)];
   CQ.ui=window.PROFASE_PILAS.barra(document.getElementById('cq-barra'), {
     caja:true,
-    buscar:{ id:'cq-q', placeholder:'Cliente, RFC, correo, usuario o grupo', alEscribir:function(q){ CQ.q=q; if(CQ.pg) CQ.pg.inicio(); cqPinta(); } },
+    buscar:{ id:'cq-q', placeholder:'Cliente, número de cuenta (Contabilita, Gold o Facturita de antes), RFC o correo', alEscribir:function(q){ CQ.q=q; if(CQ.pg) CQ.pg.inicio(); cqPinta(); } },
     filtros:{ grupos:[{ t:'CLIENTES', campos:[
         { k:'cartera', t:'CARTERA', tipo:'varios', lista:true, opciones:function(){ return [{v:'externo',t:'EXTERNOS'},{v:'interno',t:'INTERNOS'},{v:'sinligar',t:'SIN LIGAR'},{v:'prospecto',t:'PROSPECTOS'}]; },
           valor:function(){ return CQ.f.cartera; }, pon:function(v){ CQ.f.cartera=v; } },
@@ -5224,6 +5246,87 @@ function cqDeDonde(a){
   if(o.indexOf('gold')>=0) return 'Viene de Quo Gold';
   return 'Su plan lo dio el equipo de Quo';
 }
+
+/* ---------- La cuenta con sus tres números (Fernando Cadengo, 15-dic-2026, orden de las cuentas 3 de 5: «Cuenta 27») ----------
+   Una sola pieza para todas las pestañas de Clientes Quo: el número de Contabilita (qc_cuentas.id) siempre primero y, chicos y
+   al lado, sus cuentas maestras de Gold, su grupo de la Facturita de antes, sus sistemas, su tipo y de dónde vino. Lo que no
+   tiene, no sale. El tipo sale de «Tipos de cuenta» y solo se ve donde quien entró ya lo ve ahí; qué ve o hace cada tipo no se
+   decide aquí (alto). Nunca se enseña una cuenta solo con su número de Gold: ctaGold() la lleva a su cuenta de aquí. */
+const CTA_ORIGEN={gold:'vino de Gold', traida:'vino de la Facturita de antes', registro:'se registró en línea', mano:'alta a mano'};
+const CTA_TIPO={externa:'Externo', cliente_despacho:'Interno con cuenta', nuestra:'Cuenta nuestra'};
+function ctaVal(x){ const v=x==null?'':String(x).trim(); return v; }
+// la fila de «Tipos de cuenta» de una cuenta (solo si ya se trajo: lo ve la dirección)
+function ctaTipoFila(n){
+  try{ if(typeof CQK==='undefined' || !CQK.d) return null; }catch(e){ return null; }
+  return (CQK.d.filas||[]).find(function(x){ return x.k==='c' && Number(x.cuenta)===n; })||null;
+}
+function ctaNuestra(n, a){
+  if(a && cqEsCasa(a)) return true;
+  try{ return typeof CQK!=='undefined' && !!CQK.d && (CQK.d.nuestras||[]).some(function(x){ return Number(x.cuenta)===n; }); }catch(e){ return false; }
+}
+/** Los datos de la cuenta id (de lo que ya trajo Clientes Quo). o: {nombre, gold:[…], grupo, origen, activa} de quien la llama,
+    por si lo de Quo todavía no llega. */
+function ctaDatos(id, o){
+  o=o||{};
+  const n=Number(id), ok=isFinite(n) && n>0, a=ok?cqCuenta(n):null, k=ok?ctaTipoFila(n):null;
+  const gold=[];
+  [].concat(o.gold||[], ok?cqGoldDe(n).map(function(g){ return g.cuenta_quo; }):[]).forEach(function(x){
+    const v=ctaVal(x); if(v && gold.indexOf(v)<0) gold.push(v); });
+  gold.sort(function(x, y){ return (Number(x)-Number(y)) || x.localeCompare(y); });
+  const grupo=ctaVal(a&&a.quo_fac_grupo)||ctaVal(o.grupo);
+  const nuestra=ok && ctaNuestra(n, a);
+  let origen=(k&&k.origen)||o.origen||'';
+  if(!origen && a){ const l=cqOrigenes(a); origen=gold.length?'gold':grupo?'traida':l.indexOf('registro')>=0?'registro':l.indexOf('traida')>=0?'traida':l.indexOf('gold')>=0?'gold':''; }
+  return { id:ok?n:null, nombre:(a&&a.nombre)||o.nombre||'', activa:a?a.activa!==false:o.activa!==false, gold:gold, grupo:grupo,
+    sis:a?CQ_SIS.map(function(s){ return {l:s[2], si:!!a[s[0]], t:s[1]}; }):null,
+    tipo:nuestra?'nuestra':(k&&k.tipo)||'', propuesto:!nuestra && !!k && !k.confirmado,
+    origen:nuestra?'':origen };
+}
+function ctaSisTxt(d){ return d.sis?d.sis.map(function(s){ return s.l+' '+(s.si?'✔':'✘'); }).join(' '):''; }
+function ctaSisTitulo(d){ return d.sis?d.sis.map(function(s){ return s.t+': '+(s.si?'sí':'no'); }).join(' · '):''; }
+/** Lo chico de al lado, en orden: Gold, Facturita de antes, sistemas, tipo y de dónde vino */
+function ctaPartes(d){
+  const p=[];
+  if(d.gold.length) p.push('Gold: '+d.gold.join(', '));
+  if(d.grupo) p.push('Facturita de antes: grupo '+d.grupo);
+  if(d.sis) p.push(ctaSisTxt(d));
+  if(d.tipo && CTA_TIPO[d.tipo]) p.push(CTA_TIPO[d.tipo]+(d.propuesto?' (sin confirmar)':''));
+  if(d.origen && CTA_ORIGEN[d.origen]) p.push(CTA_ORIGEN[d.origen]);
+  if(!d.activa) p.push('suspendida');
+  return p;
+}
+/** En texto (Excel, títulos de ventanas y el buscador): «Cuenta 27 · nombre · Gold: 5155, 5160 · …». o.corto: solo número y nombre. */
+function ctaTxt(id, o){
+  o=o||{}; const d=ctaDatos(id, o);
+  if(!d.id) return o.nombre||'Sin cuenta en Quo';
+  return ['Cuenta '+d.id].concat(d.nombre?[d.nombre]:[], o.corto?[]:ctaPartes(d)).join(' · ');
+}
+/** En la pantalla: «Cuenta 27» en negritas, el nombre y lo demás chico al lado. o.sinNombre: cuando el renglón ya lo dice. */
+function ctaHtml(id, o){
+  o=o||{}; const d=ctaDatos(id, o);
+  if(!d.id) return '<span class="cq-mu">'+esc(o.nombre||'Sin cuenta en Quo')+'</span>';
+  const p=ctaPartes(d), si=d.sis?ctaSisTxt(d):'';
+  return '<span class="cta"><b class="cta-n">Cuenta '+esc(d.id)+'</b>'+(d.nombre&&!o.sinNombre?' · '+esc(d.nombre):'')
+    +(p.length?'<span class="cta-mas">'+p.map(function(x){ return '<span class="cta-p"'+(x===si?' title="'+esc(ctaSisTitulo(d))+'"':'')+'>'+esc(x)+'</span>'; }).join(' · ')+'</span>':'')+'</span>';
+}
+/** De una cuenta maestra de Gold a su cuenta de aquí (null si no se pasó) */
+function ctaDeGold(g){ const v=ctaVal(g); const x=v?((CQ.d&&CQ.d.gold)||[]).find(function(y){ return ctaVal(y.cuenta_quo)===v; }):null; return x?x.cuenta_id:null; }
+/** Una maestra de Gold dicha siempre con su cuenta de aquí */
+function ctaGoldTxt(g){ const v=ctaVal(g); if(!v) return ''; const c=ctaDeGold(v); return 'Gold '+v+(c?' · es la Cuenta '+c:' · todavía sin cuenta en Contabilita'); }
+/** Buscar por número (15-dic-2026): «27», «cuenta 27», «gold 5155», «grupo 88» o «facturita 88». null si no es un número. */
+function ctaBuscaNum(q){
+  const m=cqNorm(q).replace(/[#:]/g, ' ').replace(/\s+/g, ' ').trim().match(/^(?:(cuenta|contabilita|gold|grupo|facturita(?: de antes)?)\s*)?(\d{1,9})$/);
+  if(!m) return null;
+  return {k:!m[1]?'':m[1]==='gold'?'g':(m[1]==='grupo'||m[1].indexOf('facturita')===0)?'f':'c', n:String(Number(m[2]))};
+}
+/** ¿La cuenta id tiene ese número (el de Contabilita, el de alguna maestra de Gold o su grupo de la Facturita de antes)? */
+function ctaCoincide(id, b){
+  if(!b) return false; const d=ctaDatos(id); if(!d.id) return false;
+  const c=String(d.id)===b.n, g=d.gold.some(function(x){ return String(Number(x))===b.n; }), f=!!d.grupo && String(Number(d.grupo))===b.n;
+  return b.k==='c'?c:b.k==='g'?g:b.k==='f'?f:(c||g||f);
+}
+/** Para el texto del buscador: sus números con su nombre («cuenta 27 gold 5155 grupo 88») */
+function ctaBusca(id){ const d=ctaDatos(id); return d.id?['cuenta '+d.id, d.gold.length?'gold '+d.gold.join(' gold '):'', d.grupo?'grupo '+d.grupo+' facturita '+d.grupo:''].join(' '):''; }
 function cqPagado(r){
   if(r.tipo!=='membresia' && r.tipo!=='cuenta') return null;
   const hay=[];
@@ -5298,7 +5401,9 @@ function cqPintaTabla(){
       : '<span class="cq-mu">Prospecto · solicitud de la página</span>';
     const nu=r.a ? (r.a.usuarios||[]).length : null;
     return '<tr data-k="'+esc(r.k)+'" tabindex="0" title="Abrir su ficha">'
-      +'<td><b>'+esc(r.nombre||'Sin nombre')+'</b><div>'+sub+'</div></td>'
+      // la cuenta con sus tres números primero (15-dic-2026); la membresía, si se llama distinto, abajo
+      +'<td>'+(r.a?'<div>'+ctaHtml(r.a.id)+'</div>'+(r.nombre&&cqNorm(r.nombre)!==cqNorm(r.a.nombre)?'<div><b>'+esc(r.nombre)+'</b></div>':'')
+        :'<b>'+esc(r.nombre||'Sin nombre')+'</b>')+'<div>'+sub+'</div></td>'
       +'<td>'+(r.tipo==='membresia'||r.tipo==='cuenta'?cqSistemas(r.a):'<span class="cq-mu">—</span>')+'</td>'
       +'<td>'+cqPlan(r)+'</td><td>'+cqVence(r)+'</td>'
       +cqPagadoTd(r)
@@ -5364,7 +5469,7 @@ function cqResumen(r){
   if(r.c){ partes.push(s('Plan', esc(servicioTexto(r.c))), s('Vence', r.c.vigenciaHasta?esc(cqFecha(r.c.vigenciaHasta)):'Sin fecha'), s('Fecha pagado', esc(cqPagadoTexto(r)||'—'))); }
   if(r.linea){ const n=clSus(r.a).length; partes.push(s('Compra en línea', n+' sistema'+(n>1?'s':'')), s('Fecha pagado', esc(cqPagadoTexto(r)||'—'))); }
   if(r.tipo==='cuenta' && r.g){ partes.push(s('En Gold', r.g.gratis?'Gratis':(r.g.vence?'vence '+esc(cqFecha(r.g.vence)):'sin fecha'))); if(!r.linea) partes.push(s('Fecha pagado', esc(cqPagadoTexto(r)||'—'))); }
-  if(r.a){ partes.push(s('Cuenta en Quo', esc(r.a.nombre)), s('RFC', r.a.rfc_contabilita||0), s('Usuarios', (r.a.usuarios||[]).length)); }
+  if(r.a){ partes.push(s('Cuenta en Quo', ctaHtml(r.a.id)), s('RFC', r.a.rfc_contabilita||0), s('Usuarios', (r.a.usuarios||[]).length)); }
   if(r.x){ partes.push(s('Folio', esc(r.x.folio||r.x.id)), s('Total', money(r.x.total)), s('Estatus', esc(estCot(r.x)))); }
   if(r.s){ partes.push(s('Quién', esc(r.s.nombre)), s('Correo', esc(r.s.correo)), s('Teléfono', esc(r.s.telefono||'—'))); }
   return '<div class="cq-rs">'+cqEstado(r)+(r.a?' '+cqSistemas(r.a):'')+'</div><div class="r2">'+partes.join('')+'</div>';
@@ -5896,8 +6001,8 @@ function cqDescForma(x, cuentaId, volverA){
   let busca=null;
   const caja2=caja.querySelector('#ds-cuenta-b');
   if(window.PROFASE_BUSCA) busca=window.PROFASE_BUSCA.crea({ donde:caja2, id:'ds-cuenta', varios:false, lista:'al-buscar',
-      opciones:ctas.map(function(a){ return {v:String(a.id), t:a.nombre||('Cuenta '+a.id), nota:clSus(a).length?'compra en línea':''}; }),
-      valor:d.cuenta_id?[String(d.cuenta_id)]:[], marcador:'Escribe parte del nombre', vacio:'No hay coincidencias' });
+      opciones:ctas.map(function(a){ return {v:String(a.id), t:'Cuenta '+a.id+(a.nombre?' · '+a.nombre:''), nota:clSus(a).length?'compra en línea':''}; }),
+      valor:d.cuenta_id?[String(d.cuenta_id)]:[], marcador:'Escribe parte del nombre o su número', vacio:'No hay coincidencias' });
   else caja2.innerHTML='<select id="ds-cuenta"><option value="">Escoge la cuenta</option>'+ctas.map(function(a){ return '<option value="'+esc(a.id)+'"'+(String(a.id)===String(d.cuenta_id)?' selected':'')+'>'+esc(a.nombre||a.id)+'</option>'; }).join('')+'</select>';
   const muestra=function(){
     const t=dsLeeGrupo(caja, 'tipo'), du=dsLeeGrupo(caja, 'dur');
@@ -6117,6 +6222,9 @@ function cqaRfcVer(r){ return String(r||'').replace(/-\d+$/, ''); }   // la clav
 function cqaCasa(){ return cqCuentas().find(function(a){ return a.propia; })||null; }
 function cqaEsCasa(id){ const a=cqCuenta(Number(id)); return !!(a && a.propia); }
 function cqaNomCta(id){ const a=cqCuenta(Number(id)); return a?a.nombre:(CQA.g&&CQA.g.cuentas[id])||'—'; }
+// con su número primero (15-dic-2026): «Cuenta 27 · nombre · Gold: … · …» (ctaTxt/ctaHtml)
+function cqaCtaTxt(id){ return id==null||id===''?'—':ctaTxt(id, {nombre:cqaNomCta(id)}); }
+function cqaCtaHtml(id){ return id==null||id===''?'<span class="cq-mu">—</span>':ctaHtml(id, {nombre:cqaNomCta(id)}); }
 
 /* La función «quo-clientes» con una acción de la dirección */
 async function cqaPide(cuerpo){
@@ -6145,7 +6253,7 @@ function cqaArma(d){
     p.baja=p.estado==='baja'?(a.baja||b.baja||n.baja):null; p.baja_motivo=p.estado==='baja'?(a.baja_motivo||b.baja_motivo||n.baja_motivo):null;
     p.puesto=a.puesto||b.puesto||n.puesto; p.telefono=a.telefono||b.telefono||n.telefono; p.correo=a.correo||b.correo||n.correo;
     p.alta_por=a.alta_por||b.alta_por||n.alta_por;
-    p.busca=cqNorm([p.usuario, p.nombre, p.cuenta||'', cqaNomCta(p.cuenta_id), cqaTipo('qc', p.qc), cqaTipo('qf', p.qf), cqaTipo('qn', p.qn), p.correo||''].join(' '));
+    p.busca=cqNorm([p.usuario, p.nombre, p.cuenta||'', cqaNomCta(p.cuenta_id), p.cuenta_id!=null?ctaBusca(p.cuenta_id):'', cqaTipo('qc', p.qc), cqaTipo('qf', p.qf), cqaTipo('qn', p.qn), p.correo||''].join(' '));
   });
   const bit=[];
   ((qc&&qc.bitacora)||[]).forEach(function(x){ bit.push(Object.assign({sis:'qc'}, x)); });
@@ -6578,7 +6686,7 @@ async function cqaFicha(usuario, lista){
   const L=lista||[], pos=L.indexOf(usuario), volver=function(){ cqaFicha(usuario, L); };
   const s=function(t, x){ return '<span>'+t+' <b>'+x+'</b></span>'; };
   const resumen='<div class="cq-rs">'+cqChip(e[0], e[1])+' '+cqaSisDe(p).map(function(k){ return '<span class="cq-sis">'+CQA_SIS[k].replace('Quo ', '')+'</span>'; }).join(' ')+'</div>'
-    +'<div class="r2">'+s('Usuario', esc(p.usuario))+s('Cuenta', esc(p.dir?'Todas (la dirección)':cqaNomCta(p.cuenta_id)))+(p.correo?s('Correo', esc(p.correo)):'')+s('Último ingreso', p.ultimo?esc(cqCuando(p.ultimo)):'Nunca')+'</div>';
+    +'<div class="r2">'+s('Usuario', esc(p.usuario))+s('Cuenta', p.dir?esc('Todas (la dirección)'):cqaCtaHtml(p.cuenta_id))+(p.correo?s('Correo', esc(p.correo)):'')+s('Último ingreso', p.ultimo?esc(cqCuando(p.ultimo)):'Nunca')+'</div>';
   const falta=[];
   if(p.estado==='pendiente') falta.push(['va','Todavía no crea su contraseña. Qué hacer: si no le llegó su código, '+(hace?'«Darle un código nuevo» (le llega a su correo).':'pídele a la dirección que le dé un código nuevo (le llega a su correo).')]);
   else if(p.estado==='baja') falta.push(['no','Está dado de baja: ya no entra a nada. Qué hacer: si regresa, '+(hace?'dalo de alta otra vez con «Agregar usuario».':'pídele a la dirección que lo dé de alta otra vez.')]);
@@ -6629,8 +6737,11 @@ function cqaAbreCuenta(id){
 
 /* ---------- la vista «Usuarios de todas las cuentas» ---------- */
 function cqaUBase(){ const g=CQA.g; if(!g) return []; const q=cqNorm(CQA.u.q).split(/\s+/).filter(Boolean), f=CQA.u.f;
+  // por número, exacto (15-dic-2026): la gente de la cuenta con ese número de Contabilita, de Gold o de la Facturita de antes
+  let num=ctaBuscaNum(CQA.u.q); if(num && !g.personas.some(function(p){ return !p.dir && ctaCoincide(p.cuenta_id, num); })) num=null;
   return g.personas.filter(function(p){
-    if(q.length && !q.every(function(w){ return p.busca.indexOf(w)>=0; })) return false;
+    if(num){ if(p.dir || !ctaCoincide(p.cuenta_id, num)) return false; }
+    else if(q.length && !q.every(function(w){ return p.busca.indexOf(w)>=0; })) return false;
     if(f.cta.length && f.cta.indexOf(p.dir?'dir':String(p.cuenta_id))<0) return false;
     if(f.sis.length && !f.sis.some(function(k){ return p[k]; })) return false;
     return true; }); }
@@ -6666,7 +6777,7 @@ function cqaUBarra(){
     filtros:{ grupos:[{ t:'USUARIOS', campos:[
         { k:'cta', t:'CUENTA', tipo:'varios', lista:true, opciones:function(){
             const g=CQA.g; if(!g) return [];
-            return cqCuentas().map(function(a){ return {v:String(a.id), t:String(a.nombre).toUpperCase(), n:g.personas.filter(function(p){ return !p.dir && String(p.cuenta_id)===String(a.id); }).length}; })
+            return cqCuentas().map(function(a){ return {v:String(a.id), t:('Cuenta '+a.id+' · '+String(a.nombre)).toUpperCase(), n:g.personas.filter(function(p){ return !p.dir && String(p.cuenta_id)===String(a.id); }).length}; })
               .concat([{v:'dir', t:'LA DIRECCIÓN', n:g.personas.filter(function(p){ return p.dir; }).length}]).filter(function(x){ return x.n; }); },
           valor:function(){ return CQA.u.f.cta; }, pon:function(v){ CQA.u.f.cta=v; } },
         { k:'sis', t:'ENTRA A', tipo:'varios', lista:true, opciones:function(){ return ['qc','qf','qn'].map(function(k){ return {v:k, t:CQA_SIS[k].toUpperCase()}; }); },
@@ -6717,7 +6828,7 @@ function cqaUTabla(){
   tb.innerHTML=pag.map(function(p){
     const e=CQA_UEST[p.estado]||[p.estado,'neutral'];
     return '<tr data-u="'+esc(p.usuario)+'" tabindex="0" title="Abrir su ficha"><td><b>'+esc(p.nombre||p.usuario)+'</b><div class="cq-mu">'+esc(p.usuario)+'</div></td>'
-      +'<td>'+esc(p.dir?'Todas (la dirección)':cqaNomCta(p.cuenta_id))+'</td>'
+      +'<td>'+(p.dir?esc('Todas (la dirección)'):cqaCtaHtml(p.cuenta_id))+'</td>'
       +['qc','qf','qn'].map(function(k){ return '<td>'+(p[k]?esc(cqaTipo(k, p[k])):'<span class="cq-mu">—</span>')+'</td>'; }).join('')
       +'<td>'+(p.ultimo?esc(cqCuando(p.ultimo)):'<span class="cq-mu">Nunca</span>')+'</td><td>'+cqChip(e[0], e[1])+'</td></tr>';
   }).join('');
@@ -6741,7 +6852,7 @@ async function cqaUExcel(b){
     const f0=MK.encabezado(wb, ws, head.length, { titulo:'Usuarios de los sistemas Quo', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+' usuarios'] });
     ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
     const rx=function(p, s){ const l=(s==='qc'?p.rfcsQc:p.rfcsQf)||[]; return !p[s]||p.dir?'':(p[s]==='admin'||!l.length?'Todos los de su cuenta':l.map(cqaRfcVer).join(', ')); };
-    L.forEach(function(p, i){ ws.getRow(f0+1+i).values=[p.nombre, p.usuario, p.dir?'Todas (la dirección)':cqaNomCta(p.cuenta_id), p.qc?cqaTipo('qc', p.qc):'', rx(p, 'qc'),
+    L.forEach(function(p, i){ ws.getRow(f0+1+i).values=[p.nombre, p.usuario, p.dir?'Todas (la dirección)':cqaCtaTxt(p.cuenta_id), p.qc?cqaTipo('qc', p.qc):'', rx(p, 'qc'),
       p.qf?cqaTipo('qf', p.qf):'', rx(p, 'qf'), p.qn?cqaTipo('qn', p.qn):'', p.alta?cqCuando(p.alta):'', p.ultimo?cqCuando(p.ultimo):'Nunca', (CQA_UEST[p.estado]||[p.estado])[0]]; });
     if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
     ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
@@ -7178,8 +7289,9 @@ function cqgFin(c){ return c.estado==='listo' && c.falta!=='pago' && c.falta!=='
 function cqgTeToca(c){ const g=cqGold(); return (g==='confirma' && c.estado==='por_confirmar') || (g==='reconfirma' && c.estado==='por_reconfirmar'); }
 function cqgIva(){ const n=Number(CQG.d&&CQG.d.iva); return isFinite(n)&&n>=0&&n<1?n:0.16; }
 function cqgNum(v){ const n=Number(v); return v==null||v===''||!isFinite(n)?null:n; }
-function cqgNums(c){ const m=Array.isArray(c.maestras)?c.maestras.filter(function(x){ return x!=null && x!==''; }):[];
-  return (m.length?'Gold '+m.join(', '):'Gold sin número')+' · Quo '+c.cuenta_id; }
+function cqgMaestras(c){ return Array.isArray(c.maestras)?c.maestras.filter(function(x){ return x!=null && x!==''; }):[]; }
+// la cuenta con sus tres números, en texto: el de Contabilita primero (15-dic-2026; antes decía «Gold … · Quo …»)
+function cqgNums(c){ return ctaTxt(c.cuenta_id, {nombre:c.cuenta, gold:cqgMaestras(c)}); }
 function cqgDias(c){ const d=Number(c.dias); return !isFinite(d)?'':d<0?'ya pasó':d===0?'hoy':d===1?'mañana':'en '+d+' días'; }
 function cqgPer(p){ return CQG_PER[p]||'sin plazo'; }
 function cqgFuente(g){ return g&&g.fuente==='pagos'?'su último pago en Gold':'su lista de Gold con su descuento'; }
@@ -7289,8 +7401,13 @@ function cqgVisto(){
 function cqgBase(){
   const d=CQG.d; if(!d) return [];
   const q=cqNorm(CQG.q).split(/\s+/).filter(Boolean), f=CQG.f;
+  // por número, exacto (15-dic-2026): el de Contabilita, el de sus maestras de Gold o su grupo de la Facturita de antes
+  const es=function(c, b){ return ctaCoincide(c.cuenta_id, b) || ((b.k==='g'||!b.k) && cqgMaestras(c).some(function(x){ return String(Number(x))===b.n; }))
+    || ((b.k==='c'||!b.k) && String(c.cuenta_id)===b.n); };
+  let num=ctaBuscaNum(CQG.q); if(num && !d.cobros.some(function(c){ return es(c, num); })) num=null;
   return d.cobros.filter(function(c){
-    if(q.length && !q.every(function(w){ return c.busca.indexOf(w)>=0; })) return false;
+    if(num){ if(!es(c, num)) return false; }
+    else if(q.length && !q.every(function(w){ return (c.busca+' '+cqNorm(ctaBusca(c.cuenta_id))).indexOf(w)>=0; })) return false;
     if(f.plazo.length && f.plazo.indexOf(c.gold.periodo||'')<0) return false;
     if(f.gold.length && f.gold.indexOf(c.vencida?'vencida':'fecha')<0) return false;
     if(f.quien.length && f.quien.indexOf(c.estado)<0) return false;
@@ -7324,7 +7441,7 @@ function cqgBarra(){
   py.hidden=!(cqGold()==='confirma'||cqGold()==='reconfirma');
   CQG.ui=window.PROFASE_PILAS.barra(document.getElementById('cqg-barra'), {
     caja:true,
-    buscar:{ id:'cqg-q', placeholder:'Cuenta, número de Gold o de Quo, o correo', alEscribir:function(q){ CQG.q=q; if(CQG.pg) CQG.pg.inicio(); cqgPinta(); } },
+    buscar:{ id:'cqg-q', placeholder:'Cuenta, su número (Contabilita, Gold o Facturita de antes) o correo', alEscribir:function(q){ CQG.q=q; if(CQG.pg) CQG.pg.inicio(); cqgPinta(); } },
     filtros:{ grupos:[{ t:'COBROS', campos:[
         { k:'falta', t:'LO QUE LE FALTA', tipo:'varios', lista:true, opciones:function(){ return [{v:'acceso', t:'FALTA DARLE ACCESO'}, {v:'monto', t:'FALTA QUE FERNANDO DIGA CUÁNTO'},
             {v:'reconfirmar', t:'FALTA QUE HÉCTOR DANIEL RECONFIRME'}, {v:'pago', t:'FALTA QUE PAGUE'}, {v:'cobrada', t:'COBRADA'}]; },
@@ -7403,7 +7520,7 @@ function cqgTabla(){
     const fn=f?'<b>'+money(f.con_iva)+'</b><div class="cq-mu">'+esc(f.fuente==='gold'?'lo de Gold':'reconfirmado')+'</div>':'<span class="cq-mu">—</span>';
     const marcas=(c.sin_pagador&&c.estado!=='listo'?' '+cqChip('Sin quién pague','bad'):'')+(c.seguro===false&&c.estado!=='listo'?' '+cqChip('No se cobra solo','warn'):'');
     const cob2=c.falta==='cobrada'?'<b>'+esc(cqFecha(c.fecha))+'</b><div class="cq-mu">'+(c.cobrada_el?'cobrada el '+esc(cqFecha(c.cobrada_el)):'cobrada')+'</div>':cob;
-    return '<tr data-g="'+c.id+'" tabindex="0" title="Abrir su cobro"'+(cqgTeToca(c)?' class="cqg-toca"':'')+'><td><b>'+esc(c.cuenta||'Sin nombre')+'</b><div class="cq-mu">'+esc(cqgNums(c))+'</div></td>'
+    return '<tr data-g="'+c.id+'" tabindex="0" title="Abrir su cobro"'+(cqgTeToca(c)?' class="cqg-toca"':'')+'><td>'+ctaHtml(c.cuenta_id, {nombre:c.cuenta||'Sin nombre', gold:cqgMaestras(c)})+'</td>'
       +'<td class="cqg-tdf">'+cqgFaltaHtml(c)+'<div class="cqg-est">'+cqChip(e[0], e[1])+marcas+'</div>'+(c.le_toca?'<div class="cq-mu">Le toca a '+esc(c.le_toca)+'</div>':'')+'</td>'
       +'<td>'+cob2+'</td><td>'+cqgMaestraHtml(c)+'</td><td>'+(pl?esc(pl):'<span class="cq-mu">—</span>')+'</td>'
       +'<td class="r">'+gl+cqgPyvLinea(c)+'</td><td class="r">'+dj+'</td><td class="r">'+fn+'</td></tr>';
@@ -7420,7 +7537,7 @@ function cqgFicha(id, lista){
   const fa=cqgFalta(c), m=cqgM(c), pl=cqgPlan(c);
   const resumen='<p class="cqg-falta-g '+(fa?fa[1]:'')+'">'+esc(fa?fa[0]:'Lo que le falta: —')+(c.falta==='cobrada'&&c.cobrada_el?' <span>el '+esc(cqFecha(c.cobrada_el))+'</span>':'')+'</p>'
     +'<div class="cq-rs">'+cqChip(e[0], e[1])+(c.sin_pagador&&c.estado!=='listo'?' '+cqChip('Sin quién pague','bad'):'')+'</div><div class="r2">'
-    +s('Gold', esc(cqgNums(c).replace(/ · Quo.*$/, '').replace(/^Gold /, '')))+s('Quo', c.cuenta_id)
+    +s('Cuenta', ctaHtml(c.cuenta_id, {nombre:c.cuenta, gold:cqgMaestras(c)}))
     +s('Cuenta maestra', m.correo?esc(m.correo):'—')
     +(m.nombre||m.telefono?s('Su contacto', esc([m.nombre, m.telefono].filter(Boolean).join(' · '))):'')
     +s('Plan en Gold', pl?esc(pl):'—')
@@ -7658,7 +7775,7 @@ async function cqgExcel(b){
   b.disabled=true;
   try{
     const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Cobros por confirmar de Gold'), ws=wb.addWorksheet('Cobros');
-    const head=['Cuenta','Gold y Quo','Lo que le falta','Cobrada el','Correo de la cuenta maestra','Nombre de la cuenta maestra','Teléfono','Plan en Gold','Su cobro','Cuánto falta','En Gold (sin IVA)','En Gold (con IVA)','Plazo en Gold','De dónde salió','Cupón','Dijo Fernando (con IVA)','Decidido (con IVA)','Cómo está','Le toca a','En su plan y en Stripe'];
+    const head=['Cuenta','Cuenta con sus números','Lo que le falta','Cobrada el','Correo de la cuenta maestra','Nombre de la cuenta maestra','Teléfono','Plan en Gold','Su cobro','Cuánto falta','En Gold (sin IVA)','En Gold (con IVA)','Plazo en Gold','De dónde salió','Cupón','Dijo Fernando (con IVA)','Decidido (con IVA)','Cómo está','Le toca a','En su plan y en Stripe'];
     ws.columns=[34,22,30,14,32,26,16,24,16,14,16,16,14,26,16,20,18,30,22,40].map(function(w){ return {width:w}; });
     const f0=MK.encabezado(wb, ws, head.length, { titulo:'Cobros por confirmar de Gold', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+' cobros'] });
     ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
@@ -7763,13 +7880,16 @@ function cqtCarga(forzar){
 function cqtBase(){ return (CQT.d&&CQT.d.filas)||[]; }
 function cqtVis(){
   const q=String(CQT.q||'').trim().toLowerCase(), pl=CQT_PS.find(function(z){ return z.k===CQT.pila; }), f=CQT.f;
+  // por número, exacto (15-dic-2026): el grupo de la Facturita de antes, o la cuenta por cualquiera de sus números
+  const num=ctaBuscaNum(CQT.q);
   return cqtBase().filter(function(x){
     if(pl && !pl.f(x)) return false;
     if(!pl && x.cerro) return false;   // lo que cerró Fernando Cadengo solo sale en su pila
     if(f.de.length && f.de.indexOf(x.casa?'casa':'fuera')<0) return false;
     if(f.que.length && f.que.indexOf(x.que)<0) return false;
     if(f.uso.length && f.uso.indexOf(x.tipo==='no'?'no':x.tipo==='falta'?'falta':cqtAnio(x.ultimo)?'anio':x.ultimo?'antes':'nunca')<0) return false;
-    if(q && (x.cuenta_nombre+' '+x.cuenta+' '+x.grupo+' '+x.rfc+' '+x.razon).toLowerCase().indexOf(q)<0) return false;
+    if(num){ if(!((num.k==='f'||!num.k) && String(Number(x.grupo))===num.n) && !(x.cuenta && ctaCoincide(x.cuenta, num))) return false; }
+    else if(q && (x.cuenta_nombre+' '+x.cuenta+' '+x.grupo+' '+x.rfc+' '+x.razon+' '+(x.cuenta?ctaBusca(x.cuenta):'')).toLowerCase().indexOf(q)<0) return false;
     return true;
   });
 }
@@ -7793,7 +7913,7 @@ function cqtBarra(){
   const cuenta=function(fn){ return cqtBase().filter(fn).length; };
   CQT.ui=window.PROFASE_PILAS.barra(document.getElementById('cqt-barra'), {
     caja:true,
-    buscar:{ id:'cqt-q', placeholder:'Cuenta, grupo de antes, RFC o razón social', alEscribir:function(q){ CQT.q=q; if(CQT.pg) CQT.pg.inicio(); cqtPinta(); } },
+    buscar:{ id:'cqt-q', placeholder:'Cuenta o su número, grupo de antes, RFC o razón social', alEscribir:function(q){ CQT.q=q; if(CQT.pg) CQT.pg.inicio(); cqtPinta(); } },
     filtros:{ grupos:[{ t:'PARA TIMBRAR', campos:[
         { k:'de', t:'DE QUIÉN ES', tipo:'varios', lista:true, opciones:function(){ return [{v:'casa', t:'DE LA CASA', n:cuenta(function(x){ return x.casa; })}, {v:'fuera', t:'DE FUERA', n:cuenta(function(x){ return !x.casa; })}]; },
           valor:function(){ return CQT.f.de; }, pon:function(v){ CQT.f.de=v; } },
@@ -7877,7 +7997,7 @@ function cqtTabla(){
   tb.innerHTML=pag.map(function(x){
     const mal=x.tipo==='no'||x.que==='sin'||x.tipo==='timbres'||(cqtAbierta(x)&&x.dias>=3), pz=cqtPlazo(x);
     return '<tr data-t="'+esc(x.id)+'" tabindex="0" class="'+(x.casa?'cqg-toca':'')+'">'
-      +'<td><b>'+esc(x.cuenta?('Cuenta '+x.cuenta):'Sin cuenta aquí')+'</b><br><span class="cq-mu">'+esc(x.cuenta_nombre||'')+(x.casa?' · de la casa':' · de fuera')+'</span></td>'
+      +'<td>'+(x.cuenta?ctaHtml(x.cuenta, {nombre:x.cuenta_nombre, grupo:x.grupo}):'<b>Sin cuenta aquí</b>')+'<br><span class="cq-mu">'+(x.casa?'De la casa':'De fuera')+'</span></td>'
       +'<td>Grupo '+esc(x.grupo)+'</td>'
       +'<td>'+(x.rfc?'<b>'+esc(x.rfc)+'</b><br>':'')+'<span class="cq-mu">'+esc(x.razon)+'</span></td>'
       +'<td><span class="cqg-falta '+(mal?'bad':'warn')+'">'+(x.tipo==='falta'?esc(x.cuantos)+' · ':'')+esc(CQT_QUE[x.que]||x.que)+'</span>'+(x.crm?'<span class="cq-mu">En Claves SAT: '+esc(x.crm)+'</span>':'')
@@ -7891,7 +8011,7 @@ function cqtFicha(id){
   const hace=cqAdmin()==='hace';
   const kv=function(k, v){ return '<tr><th>'+esc(k)+'</th><td>'+v+'</td></tr>'; };
   const cuerpo='<table class="cq-t cqg-kv"><tbody>'
-    +kv('Cuenta de Quo Facturita', esc(x.cuenta?('Cuenta '+x.cuenta+' · '+x.cuenta_nombre):'Todavía no hay cuenta aquí'))
+    +kv('Cuenta de Quo Facturita', x.cuenta?ctaHtml(x.cuenta, {nombre:x.cuenta_nombre, grupo:x.grupo}):esc('Todavía no hay cuenta aquí'))
     +kv('Grupo en la Facturita de antes', esc('Grupo '+x.grupo))
     +kv(x.tipo==='no'?'Cuáles':'RFC', esc(x.rfc?(x.rfc+' · '+x.razon):x.razon))
     +kv('Qué le falta', '<span class="cqg-falta bad">'+(x.tipo==='falta'?esc(x.cuantos)+' · ':'')+esc(CQT_QUE[x.que]||x.que)+'</span>'+(x.crm?esc('En Claves SAT: '+x.crm):''))
@@ -8020,12 +8140,18 @@ function cqkCarga(forzar){
 function cqkBase(){ return (CQK.d&&CQK.d.filas)||[]; }
 function cqkVis(){
   const q=String(CQK.q||'').trim().toLowerCase(), pl=CQK_PS.find(function(z){ return z.k===CQK.pila; }), f=CQK.f;
+  // por número, exacto (15-dic-2026): la cuenta por su número de Contabilita, de Gold o de la Facturita de antes; el RFC por la
+  // cuenta donde vive o su maestra de Gold
+  const es=function(x, b){ return x.k==='c'?ctaCoincide(x.cuenta, b)
+    : ((b.k==='c'||!b.k) && String(x.cuenta)===b.n) || ((b.k==='g'||!b.k) && !!x.gold && String(Number(x.gold))===b.n); };
+  let num=ctaBuscaNum(CQK.q); if(num && !cqkBase().some(function(x){ return es(x, num); })) num=null;
   return cqkBase().filter(function(x){
+    if(num && !es(x, num)) return false;
     if(pl && !pl.f(x)) return false;
     if(f.tipo.length && f.tipo.indexOf(x.tipo)<0) return false;
     if(f.origen.length && f.origen.indexOf(x.origen)<0) return false;
     if(f.sis.length && !f.sis.some(function(s){ return x.sistemas.indexOf(s)>=0; })) return false;
-    if(q && ((x.cuenta||'')+' '+x.nombre+' '+(x.rfc_sat||'')+' '+(x.correos||[]).join(' ')+' '+(x.cuentaNombre||'')+' '+(x.gold||'')).toLowerCase().indexOf(q)<0) return false;
+    if(!num && q && ((x.cuenta||'')+' '+x.nombre+' '+(x.rfc_sat||'')+' '+(x.correos||[]).join(' ')+' '+(x.cuentaNombre||'')+' '+(x.gold||'')).toLowerCase().indexOf(q)<0) return false;
     return true;
   });
 }
@@ -8114,12 +8240,13 @@ function cqkTabla(){
   if(!CQK.d){ tb.innerHTML='<tr><td colspan="8" class="cq-vacio">'+(CQK.err?esc(CQK.err):'Trayendo de Quo…')+'</td></tr>'; cqkSel(); return; }
   if(!L.length){ tb.innerHTML='<tr><td colspan="9" class="cq-vacio">'+(cqkBase().length?'Ninguna con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todavía no hay cuentas de clientes en Quo.')+'</td></tr>'; cqkSel(); return; }
   tb.innerHTML=pag.map(function(x){
-    const nom=x.k==='c'?'<b>Cuenta '+esc(x.cuenta)+'</b><br><span class="cq-mu">'+esc(x.nombre)+(x.activa?'':' · suspendida')+'</span>'
-      :'<b>'+esc(x.rfc_sat)+'</b><br><span class="cq-mu">'+esc(x.nombre)+'<br>En '+esc(x.cuentaNombre||('la cuenta '+x.cuenta))+'</span>';
+    // la cuenta con sus tres números (15-dic-2026): ctaHtml(); el RFC de una cuenta nuestra dice en cuál vive con su número
+    const nom=x.k==='c'?ctaHtml(x.cuenta, {nombre:x.nombre, activa:x.activa})
+      :'<b>'+esc(x.rfc_sat)+'</b><br><span class="cq-mu">'+esc(x.nombre)+'<br>En '+esc(ctaTxt(x.cuenta, {nombre:x.cuentaNombre, corto:true}))+'</span>';
     const toca=x.toca.map(function(t){ return '<span class="cqg-falta warn">'+esc(CQK_TOCA[t]||t)+'</span>'; }).join(' ');
     return '<tr data-t="'+esc(x.id)+'" tabindex="0" class="'+(x.toca.length?'cqg-toca':'')+'">'
       +'<td class="cqk-chk">'+(hace?'<input type="checkbox" data-sel="'+esc(x.id)+'"'+(CQK.sel[x.id]?' checked':'')+' aria-label="Escoger">':'')+'</td>'
-      +'<td>'+nom+'</td><td>'+(x.k==='r'?(x.gold?'Gold · cuenta maestra '+esc(x.gold):esc(CQK_ORIGEN.casa)):esc(CQK_ORIGEN[x.origen]||x.origen))+'</td>'
+      +'<td>'+nom+'</td><td>'+(x.k==='r'?(x.gold?esc(ctaGoldTxt(x.gold)):esc(CQK_ORIGEN.casa)):esc(CQK_ORIGEN[x.origen]||x.origen))+'</td>'
       +'<td class="cqk-correo">'+(x.correo?esc(x.correo)+(x.correos.length>1?'<br><span class="cq-mu">y '+(x.correos.length-1)+' más'+'</span>':''):'<span class="cq-mu">—</span>')+'</td>'
       +'<td>'+(x.k==='c'?esc(x.sistemas.map(function(s){ return CQK_SIS[s]; }).join(', ')||'—'):'—')+'</td>'
       +'<td>'+(x.k==='c'?(x.acceso?'Sí':'No'):'Es nuestra')+'</td>'
@@ -8187,7 +8314,7 @@ function cqkFicha(id){
   const quien=x.por?esc((x.k==='c'&&!x.confirmado?'':'Lo dijo '+x.por+(x.cuando?' el '+cqCuando(x.cuando):''))+(x.motivo?' · «'+x.motivo+'»':'')):'';
   let cuerpo='<table class="cq-t cqg-kv"><tbody>';
   if(x.k==='c'){
-    cuerpo+=kv('Cuenta', esc('Cuenta '+x.cuenta+' · '+x.nombre+(x.activa?'':' (suspendida)')))
+    cuerpo+=kv('Cuenta', ctaHtml(x.cuenta, {nombre:x.nombre, activa:x.activa}))
       +kv('De dónde vino', esc(CQK_ORIGEN[x.origen]||x.origen))
       +kv('Correo de antes', x.correos.length?x.correos.map(esc).join('<br>'):'<span class="cq-mu">No trae: no vino de Gold ni de la Facturita de antes</span>')
       +kv('Sistemas', esc(x.sistemas.map(function(s){ return 'Quo '+CQK_SIS[s]; }).join(', ')||'Ninguno prendido'))
@@ -8198,9 +8325,9 @@ function cqkFicha(id){
       +(x.dudosa?kv('Por qué es dudosa', esc(x.dudosa)):'');
   } else {
     cuerpo+=kv('RFC', esc(x.rfc_sat+' · '+x.nombre))
-      +kv('Dónde vive', esc('En '+(x.cuentaNombre||'la cuenta')+' (cuenta '+x.cuenta+(x.enCasa?', la de DECOMSA':', otra cuenta nuestra')+')'))
-      +kv('Cuenta maestra de Gold', x.gold?esc('Cuenta '+x.gold)+(x.goldCorreo?'<br>'+esc(x.goldCorreo):''):'<span class="cq-mu">No vino de Gold</span>')
-      +kv('Otras cuentas con este RFC', esc(x.otras.length?x.otras.map(function(o){ return 'Cuenta '+o.cuenta+' · '+o.nombre+(o.acceso?' (con acceso de DECOMSA)':' (sin acceso de DECOMSA)'); }).join('; '):'Ninguna'))
+      +kv('Dónde vive', 'En '+ctaHtml(x.cuenta, {nombre:x.cuentaNombre})+'<br><span class="cq-mu">'+(x.enCasa?'La de DECOMSA':'Otra cuenta nuestra')+'</span>')
+      +kv('Cuenta maestra de Gold', x.gold?esc(ctaGoldTxt(x.gold))+(x.goldCorreo?'<br>'+esc(x.goldCorreo):''):'<span class="cq-mu">No vino de Gold</span>')
+      +kv('Otras cuentas con este RFC', esc(x.otras.length?x.otras.map(function(o){ return ctaTxt(o.cuenta, {nombre:o.nombre})+(o.acceso?' (con acceso de DECOMSA)':' (sin acceso de DECOMSA)'); }).join('; '):'Ninguna'))
       +kv('Qué se decidió', esc(x.decision?CQK_DEC[x.decision]:'Todavía nada')+(quien?'<br><span class="cq-mu">'+quien+'</span>':''));
   }
   cuerpo+=(x.toca.length?kv('Te toca', x.toca.map(function(t){ return '<span class="cqg-falta warn">'+esc(CQK_TOCA[t]||t)+'</span>'; }).join(' ')):'')+'</tbody></table>';
@@ -8216,7 +8343,7 @@ function cqkFicha(id){
   if(hace && x.k==='r') pie+='<button class="btn primary" data-k="se_queda">Es interno sin cuenta</button><button class="btn" data-k="pasar">Pasar a su cuenta</button><button class="btn" data-k="no_es">No es interno sin cuenta</button>';
   if(x.k==='c') pie+='<button class="btn" data-bit>Bitácora</button>';
   pie+='<button class="btn" data-cerrar>Cerrar</button>';
-  abrirModal(x.k==='c'?'Tipo de la cuenta':'RFC en una cuenta nuestra', x.k==='c'?('Cuenta '+x.cuenta+' · '+x.nombre):x.nombre, cuerpo, pie, 'Tipos de cuenta');
+  abrirModal(x.k==='c'?'Tipo de la cuenta':'RFC en una cuenta nuestra', x.k==='c'?ctaTxt(x.cuenta, {nombre:x.nombre, corto:true}):x.nombre, cuerpo, pie, 'Tipos de cuenta');
   const sc=(VENT&&VENT.scrim)||document;
   const mot=function(){ const t=sc.querySelector('#cqk-mot'); return t?t.value.trim():''; };
   const sig='Lo que sigue: revisa la pila «Te toca».';
@@ -8237,9 +8364,9 @@ function cqkBitacora(cuenta){
     const F=Array.isArray(d.filas)?d.filas:[];
     const t=function(o){ if(!o) return '—'; return o.decision&&!o.tipo?CQK_DEC[o.decision]||o.decision:(CQK_TIPO[o.tipo]||'—')+(o.confirmado===false?' (regla)':'')+(o.decision?' · '+(CQK_DEC[o.decision]||o.decision):''); };
     const cuerpo=F.length?'<div class="tablescroll"><table class="cq-t"><thead><tr><th>Cuándo</th><th>Cuenta o RFC</th><th>Antes</th><th>Después</th><th>Quién</th><th>Motivo</th></tr></thead><tbody>'
-      +F.map(function(f){ return '<tr><td>'+esc(cqCuando(f.cuando))+'</td><td>'+esc(f.cuenta?'Cuenta '+f.cuenta:String(f.rfc||'').split('-')[0])+'</td><td>'+esc(t(f.antes))+'</td><td>'+esc(t(f.despues))+'</td><td>'+esc(f.por||'')+'</td><td>'+esc(f.motivo||'')+'</td></tr>'; }).join('')
+      +F.map(function(f){ return '<tr><td>'+esc(cqCuando(f.cuando))+'</td><td>'+esc(f.cuenta?ctaTxt(f.cuenta, {corto:true}):String(f.rfc||'').split('-')[0])+'</td><td>'+esc(t(f.antes))+'</td><td>'+esc(t(f.despues))+'</td><td>'+esc(f.por||'')+'</td><td>'+esc(f.motivo||'')+'</td></tr>'; }).join('')
       +'</tbody></table></div>':'<p class="cq-vacio">Todavía no hay cambios. Lo que se confirme o corrija sale aquí.</p>';
-    abrirModal('Bitácora de los tipos', cuenta?'Cuenta '+cuenta:'Los últimos 300 cambios', cuerpo, '<button class="btn" data-cerrar>Cerrar</button>', 'Tipos de cuenta');
+    abrirModal('Bitácora de los tipos', cuenta?ctaTxt(cuenta, {corto:true}):'Los últimos 300 cambios', cuerpo, '<button class="btn" data-cerrar>Cerrar</button>', 'Tipos de cuenta');
   }, function(e){ avisar(cqaFalla(e, 'traer la bitácora de los tipos')); });
 }
 function cqkNuestras(){
@@ -8269,7 +8396,7 @@ async function cqkExcel(b){
     ws.columns=[16,36,28,26,40,30,12,12,36,12,60].map(function(w){ return {width:w}; });
     const f0=MK.encabezado(wb, ws, head.length, { titulo:'Quo · Tipos de cuenta', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), L.length+' renglones'] });
     ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
-    L.forEach(function(x, i){ ws.getRow(f0+1+i).values=[x.k==='c'?'Cuenta '+x.cuenta:x.rfc_sat, x.nombre, x.k==='r'?(x.cuentaNombre||'Cuenta '+x.cuenta):'', x.k==='r'?(x.gold?'Gold · cuenta maestra '+x.gold:CQK_ORIGEN.casa):(CQK_ORIGEN[x.origen]||x.origen), (x.correos||[]).join('; '),
+    L.forEach(function(x, i){ ws.getRow(f0+1+i).values=[x.k==='c'?'Cuenta '+x.cuenta:x.rfc_sat, x.nombre, x.k==='r'?ctaTxt(x.cuenta, {nombre:x.cuentaNombre, corto:true}):'', x.k==='r'?(x.gold?ctaGoldTxt(x.gold):CQK_ORIGEN.casa):(CQK_ORIGEN[x.origen]||x.origen), (x.correos||[]).join('; '),
       x.k==='c'?x.sistemas.map(function(s){ return CQK_SIS[s]; }).join(', '):'', x.k==='c'?(x.acceso?'Sí':'No'):'Es nuestra', x.k==='c'?(x.paga?'Sí':'No'):'No',
       cqkTipoTxt(x), x.confirmado?'Sí':'No', x.toca.map(function(t){ return CQK_TOCA[t]||t; }).join('; ')]; });
     if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
@@ -8312,6 +8439,9 @@ function cqaTrasCarga(){
     if(['panel','clientes','pagos','ingresos'].indexOf(vista)>=0) render(); else if(vista==='cq') cqPinta(); }, function(){});
   [['cq-mas-cqu', !ad], ['cq-mas-cqs', !ad], ['cq-mas-cta', ad!=='hace']].forEach(function(x){ const b=document.getElementById(x[0]); if(b) b.hidden=x[1]; });
   if(vista==='cqu'){ if(ad && !CQA.g && !CQA.gProm) cqaGente().then(cqaUPinta, cqaUPinta); cqaUPinta(); }
+  // Pagos y vigencia enseña la cuenta de cada membresía con sus números (15-dic-2026): al llegar lo de Quo se vuelve a pintar
+  // (a la dirección, cuando llegan también los tipos, arriba)
+  if(vista==='pagos' && (!ad || CQK.d)) render();
   if(vista==='cqs'){ if(ad && !CQA.s && !CQA.sProm) cqaSolicitudes().then(cqaSPinta, cqaSPinta); cqaSPinta(); }
   if(vista==='cqp'){ if(ad && !CQA.p && !CQA.pProm) cqProspectos().then(cqpPinta, cqpPinta); cqpPinta(); }
   // «Cobros por confirmar»: su pestaña sale cuando la base dice quién la ve (y si ya se estaba viendo, se pinta)
