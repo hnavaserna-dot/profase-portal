@@ -43,6 +43,15 @@
      pestanas: [{id, t, html o nodo, nid}],   // pestañas a la derecha; «Comentarios» (la plática) va primero solo; nid: el id
                                      // del número de la pestaña, para que la página lo ponga al día
      pestana: 'id',                  // la que se ve al abrir (si no, Comentarios)
+     aLaVista: true | ['id', …],     // «Todo a la vista» (Héctor Daniel Nava, 14-dic-2026: «primero se vea el detalle y
+                                     // luego comentarios… no tenerle que dar… un segundo clic»): con ancho y pestañas, ya
+                                     // no hay pestañas: arriba el resumen; a la izquierda, lo que se revisa, cada pestaña
+                                     // como una sección (true: todas abiertas, en su orden; una lista: esas primero y
+                                     // abiertas, las demás cerradas, a un toque); a la derecha, «Qué falta», «Qué hacer»
+                                     // (cerrado, a un toque), el estatus, el comentario y la plática. alPestana(id) se
+                                     // llama al abrir la ventana por cada sección abierta y al abrir una cerrada;
+                                     // v.pestana('id') la abre y la trae a la vista; el encabezado de cada sección lleva
+                                     // data-tab como antes. En el celular: resumen, lo que se revisa y la conclusión.
      bajoResumen: '<html>',          // lo que va justo abajo del resumen (con ancho o pestañas)
      alPestana: function (id) {…},   // al cambiar de pestaña
      estatus: {..., lista: [{id, t, cls: 'ok'|'mal'|'sin'|''}], regla: function (actual, nuevo) { return 'por qué no' || null; },
@@ -427,6 +436,31 @@
     + '.segv .sg-tabla td{padding:8px 10px;border-top:1px solid var(--sg-ln);color:var(--sg-ink2);vertical-align:top}'
     + '.segv .sg-tabla td.r,.segv .sg-tabla th.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}'
     + '.segv .sg-col>.seg-sec:first-child,.segv .sg-sola>.seg-sec:first-child,.segv [data-derecha]>.seg-sec:first-child{margin-top:0}'
+    // «Todo a la vista» (14-dic-2026): sin pestañas; lo que se revisa a la izquierda y la conclusión a la derecha
+    + '.segv .sg-secv{border:1px solid var(--sg-ln);border-radius:12px;background:var(--sg-sf);margin-top:12px}'
+    + '.segv .sg-secv:first-child{margin-top:0}'
+    + '.segv .sg-sech{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:0;border-radius:12px;background:var(--sg-sf2);padding:8px 14px;'
+    + 'font:inherit;font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--sg-ink);cursor:pointer}'
+    + '.segv .sg-sech[aria-expanded="true"]{border-radius:12px 12px 0 0;border-bottom:1px solid var(--sg-ln)}'
+    + '.segv .sg-sech::after{content:"▸";margin-left:auto;font-size:13px;color:var(--sg-ink3)}'
+    + '.segv .sg-sech[aria-expanded="true"]::after{content:"▾"}'
+    + '.segv .sg-sech i{font-style:normal;font-weight:600;letter-spacing:0;color:var(--sg-ink3)}.segv .sg-sech i:empty{display:none}'
+    + '.segv .sg-sech.sg-tab-va{outline:2px solid var(--sg-na);background:var(--sg-nas)}'
+    + '.segv .sg-secv>.sg-pan{padding:12px 14px}'
+    + '.segv .sg-vista .sg-pasos{margin-top:0}.segv .sg-vista .sg-topb>:first-child{margin-top:0}'
+    + '.segv .sg-vista .sg-topg{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}'
+    + '.segv .sg-conc>.sg-falta:first-child,.segv .sg-conc>[data-falta-aqui]:first-child>.sg-falta:first-child{margin-top:0}'
+    + '.segv details.seg-que>summary{cursor:pointer;font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--sg-na2);min-height:24px}'
+    + '.segv details.seg-que[open]>summary{margin-bottom:4px}'
+    + '.segv .sg-ir{display:none;margin-top:12px;width:100%;min-height:44px;border:1px solid var(--sg-ln);border-radius:10px;background:var(--sg-sf);'
+    + 'font:inherit;font-size:13px;font-weight:600;color:var(--sg-ink);cursor:pointer}'
+    + '@media (max-width:899px){.segv .sg-ir{display:block}.segv .sg-vista .sg-cols{margin-top:16px}.segv .sg-vista .sg-conc{margin-top:18px}}'
+    + '@media (min-width:900px){.sg-modal.sg-ancho .sg-body.sg-vista{display:flex;flex-direction:column}'
+    + '.segv .sg-vista .sg-top{flex:none;max-height:40%;overflow-y:auto;overscroll-behavior:contain;padding:14px 22px;border-bottom:1px solid var(--sg-ln)}'
+    + '.segv .sg-vista .sg-topg{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 22px;align-items:start}'
+    + '.segv .sg-vista .sg-topg.sg-solo{grid-template-columns:minmax(0,1fr)}'
+    + '.segv .sg-vista .sg-cols{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}'
+    + '.segv .sg-vista .sg-conc{border-left:1px solid var(--sg-ln)}}'
     + '@media (max-width:560px){.segv .sg-campos,.segv .sg-campos.tres,.segv .sg-ren{grid-template-columns:minmax(0,1fr)}'
     + '.segv .sg-campo input:not([type=checkbox]):not([type=radio]),.segv .sg-campo select,.segv .sg-campo textarea,.segv .sg-ctl{font-size:16px}.segv .sg-kpi span{font-size:14px}}'
     + '@media (max-width:560px){.segv{padding:8px;align-items:flex-end}.sg-modal{max-height:94vh}.sg-head,.sg-body,.sg-foot{padding-left:16px;padding-right:16px}'
@@ -510,7 +544,19 @@
     var platHTML = '<div class="seg-sec"><b>' + esc(pl.titulo || 'Comentarios') + ' · <span data-ncom>' + NUM.format(hilo.length) + '</span></b><span class="sg-hint">del más viejo al más nuevo</span></div>'
       + '<div data-hilo>' + hiloDentro() + '</div><div data-escribe>' + escribeHTML() + '</div>';
     var sinPl = !!o.sinPlatica;
-    var TODAS = TABS ? (sinPl ? [] : [{id: 'com', t: pl.titulo || 'Comentarios', com: true}]).concat(TABS) : null;
+    // «Todo a la vista»: las pestañas son secciones (sin la de Comentarios, que va con la conclusión)
+    var VISTA = !!(o.aLaVista && ancho && TABS), ABRE = null;
+    if (VISTA) {
+      var pri = Array.isArray(o.aLaVista) ? o.aLaVista.map(String) : null;
+      ABRE = {};
+      if (pri) {
+        TABS = TABS.filter(function (x) { return pri.indexOf(String(x.id)) >= 0; }).sort(function (a, b) { return pri.indexOf(String(a.id)) - pri.indexOf(String(b.id)); })
+          .concat(TABS.filter(function (x) { return pri.indexOf(String(x.id)) < 0; }));
+        if (!TABS.some(function (x) { return pri.indexOf(String(x.id)) >= 0; })) pri = null;   // ninguna de la lista existe: todas abiertas
+      }
+      TABS.forEach(function (x) { ABRE[x.id] = !pri || pri.indexOf(String(x.id)) >= 0 || String(x.id) === String(o.pestana); });
+    }
+    var TODAS = VISTA ? TABS : TABS ? (sinPl ? [] : [{id: 'com', t: pl.titulo || 'Comentarios', com: true}]).concat(TABS) : null;
     var tab0 = TODAS ? (TODAS.some(function (x) { return x.id === o.pestana; }) ? o.pestana : TODAS[0].id) : null;
     var DER = o.derecha && typeof o.derecha === 'string' ? o.derecha : '';
     var derHTML = !TODAS ? (sinPl ? DER : platHTML)
@@ -521,7 +567,23 @@
           return '<div class="sg-pan" role="tabpanel" id="sgp-' + esc(x.id) + '" aria-labelledby="sgt-' + esc(x.id) + '" data-pan="' + esc(x.id) + '"' + (x.id === tab0 ? '' : ' hidden') + '>'
             + (x.com ? '<div data-hilo>' + hiloDentro() + '</div><div data-escribe>' + escribeHTML() + '</div>' : typeof x.html === 'string' ? x.html : '') + '</div>';
         }).join('') + '</div>';
-    var cuerpoHTML = ancho
+    var vistaHTML = !VISTA ? '' : '<div class="sg-body sg-vista"><div class="sg-top">'
+      + (o.nota ? '<p class="seg-nuevo">' + esc(o.nota) + '</p>' : '') + (o.antes || '')
+      + '<div class="sg-topg">' + (o.resumen ? '<div class="seg-res">' + o.resumen + '</div>' : '') + '<div class="sg-topb">' + (o.bajoResumen || '') + '</div></div>'
+      + (soloVer ? '' : '<button type="button" class="sg-ir" data-ir-conc>Estatus y comentario ↓</button>')
+      + '</div><div class="sg-cols"><div class="sg-col sg-secs">' + TODAS.map(function (x) {
+          return '<section class="sg-secv"><button type="button" class="sg-sech" id="sgt-' + esc(x.id) + '" data-tab="' + esc(x.id) + '" aria-controls="sgp-' + esc(x.id) + '" aria-expanded="' + !!ABRE[x.id] + '">'
+            + esc(x.t) + '<i' + (x.nid ? ' id="' + esc(x.nid) + '"' : '') + '>' + (x.n ? NUM.format(x.n) : '') + '</i></button>'
+            + '<div class="sg-pan" role="region" id="sgp-' + esc(x.id) + '" aria-labelledby="sgt-' + esc(x.id) + '" data-pan="' + esc(x.id) + '"' + (ABRE[x.id] ? '' : ' hidden') + '>'
+            + (typeof x.html === 'string' ? x.html : '') + '</div></section>';
+        }).join('') + (o.detalles || '') + '</div><div class="sg-col sg-conc" data-conc><div data-falta-aqui></div>'
+      + (o.queHacer ? '<details class="seg-que"><summary>Qué hacer</summary><div>' + o.queHacer + '</div></details>' : '')
+      + estHTML + '<div data-despues></div>'
+      + (sinPl ? '' : '<div data-escribe>' + escribeHTML() + '</div>'
+        + '<div class="seg-sec"><b>' + esc(pl.titulo || 'Comentarios') + ' · <span data-ncom>' + NUM.format(hilo.length) + '</span></b><span class="sg-hint">del más viejo al más nuevo</span></div>'
+        + '<div data-hilo>' + hiloDentro() + '</div>')
+      + '</div></div></div>';
+    var cuerpoHTML = VISTA ? vistaHTML : ancho
       ? '<div class="sg-body"><div class="sg-col">' + izqHTML + (o.detalles || '') + '</div><div class="sg-col sg-der">' + (TODAS ? derHTML : '<div class="sg-pans' + (sinPl ? ' sg-sola' : '') + '" data-derecha>' + derHTML + '</div>') + '</div></div>'
       : TODAS ? '<div class="sg-body">' + izqHTML + '<div class="sg-der">' + derHTML + '</div>' + (o.detalles || '') + '</div>'
       : sinPl ? '<div class="sg-body">' + izqHTML + '<div data-derecha>' + DER + '</div>' + (o.detalles || '') + '</div>' : null;
@@ -586,7 +648,7 @@
     function pintaHilo() {
       if (o.hiloDe) hilo = (o.hiloDe() || []).slice();
       hiloBox.innerHTML = pl.oculto ? '<p class="sg-hint">' + esc(pl.oculto) + '</p>' : hiloHTML(hilo, pl, todos);
-      var n = q('[data-ncom]'); if (n) n.textContent = TODAS && !hilo.length ? '' : NUM.format(hilo.length);
+      var n = q('[data-ncom]'); if (n) n.textContent = TODAS && !VISTA && !hilo.length ? '' : NUM.format(hilo.length);
       ponFotos(hiloBox);
     }
     // la plática que llega después de abrir (la página la pide a la base): se pinta con quién puede escribir
@@ -603,14 +665,23 @@
       }
       pintaHilo(); arrancaTic(); repinta();
     }
+    function seccion(id, abrir) {
+      var b = q('[data-tab="' + id + '"]'), p = q('[data-pan="' + id + '"]'); if (!b || !p) return false;
+      var ya = !p.hidden; if (abrir === undefined) abrir = !ya;
+      b.setAttribute('aria-expanded', String(!!abrir)); p.hidden = !abrir;
+      if (abrir && !ya && o.alPestana) o.alPestana(id);
+      return true;
+    }
+    function aLaVistaDe(n) { if (n && n.scrollIntoView) n.scrollIntoView({block: 'start'}); }
     function pestana(id) {
       if (!TODAS) return;
+      if (VISTA) { if (id === 'com') aLaVistaDe(q('[data-conc]')); else if (seccion(id, true)) aLaVistaDe(q('[data-pan="' + id + '"]').parentNode); return; }
       [].forEach.call(scrim.querySelectorAll('[data-tab]'), function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-tab') === id)); });
       [].forEach.call(scrim.querySelectorAll('[data-pan]'), function (x) { x.hidden = x.getAttribute('data-pan') !== id; });
       var pans = q('.sg-pans'); if (pans) pans.scrollTop = 0;
       if (o.alPestana) o.alPestana(id);
     }
-    function cual() { var b = q('[data-tab][aria-selected="true"]'); return b ? b.getAttribute('data-tab') : ''; }
+    function cual() { var b = q(VISTA ? '[data-tab][aria-expanded="true"]' : '[data-tab][aria-selected="true"]'); return b ? b.getAttribute('data-tab') : ''; }
     host.__segFin = function () { cerrado = true; if (tic) clearInterval(tic); document.removeEventListener('keydown', alTeclado, true); host.__segFin = null; };
     function cerrar() {
       if (cerrado) return; cerrado = true; host.__segFin = null;
@@ -669,7 +740,19 @@
       }, 30000);
     }
     arrancaTic();
-    if (TODAS) scrim.addEventListener('click', function (ev) { var b = ev.target.closest('[data-tab]'); if (b && scrim.contains(b)) pestana(b.getAttribute('data-tab')); });
+    if (TODAS) scrim.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-tab]'); if (!b || !scrim.contains(b)) return;
+      // en la vista junta, el encabezado abre y cierra su sección; un clic que no es de la persona (el de la página) solo abre
+      if (VISTA) seccion(b.getAttribute('data-tab'), ev.isTrusted === false ? true : undefined); else pestana(b.getAttribute('data-tab'));
+    });
+    if (VISTA) {
+      var ir = q('[data-ir-conc]'); if (ir) ir.addEventListener('click', function () { aLaVistaDe(q('[data-conc]')); });
+      // «Qué falta» va con la conclusión; lo demás de bajoResumen (la línea de pasos) se queda arriba, junto al resumen
+      var fa = q('[data-falta-aqui]'), tb = q('.sg-topb');
+      if (fa && tb) [].forEach.call(tb.querySelectorAll('.sg-falta'), function (n) { fa.appendChild(n); });
+      if (fa && !fa.children.length) fa.remove();
+      if (tb && !tb.children.length) { tb.remove(); var tg = q('.sg-topg'); if (tg) tg.classList.add('sg-solo'); }
+    }
     if (TODAS) soltarEnPestana();
     /* Arrastrar un archivo a la pestaña que lo recibe (18-nov-2026, pedido de Fernando Cadengo con un video del Panel de
        trabajo: «que al momento de colocarlo sobre la palabra DOCUMENTOS, cambie a esa pestaña»; «1. B»; «sí, así es»).
@@ -809,6 +892,10 @@
       });
     });
     if (o.enlaza) o.enlaza(scrim, {cerrar: cerrar, pie: function (s) { if (av) av.textContent = s; }});
+    if (VISTA && o.alPestana) Promise.resolve().then(function () {
+      if (cerrado) return;
+      TODAS.forEach(function (x) { if (ABRE[x.id] && !cerrado) o.alPestana(x.id); });
+    });
     repinta();
     var f = scrim.querySelector('.sg-body'); if (f) f.scrollTop = 0;
     ventanaAvisa();
