@@ -400,6 +400,7 @@ a.chip:hover{filter:brightness(1.15)}
   font-size:.55rem;font-weight:650;white-space:nowrap}
 .tipo.interno{color:#7DD3FC;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.2)}
 .tipo.externo{color:#FDBA74;background:rgba(251,146,60,.08);border:1px solid rgba(251,146,60,.2)}
+.tipo.sinligar{color:#CBD5E1;background:rgba(148,163,184,.08);border:1px dashed rgba(148,163,184,.35)}
 
 /* ---------- Barras ---------- */
 .barra{display:flex;align-items:center;gap:8px;min-width:140px}
@@ -737,6 +738,7 @@ button.kpi[aria-pressed="true"]::after{opacity:1;transform:scaleX(1)}
 :root[data-tema="claro"] .cartera-grid button:hover{background:rgba(15,42,58,.07)}
 :root[data-tema="claro"] .tipo.interno{color:#075985;background:rgba(3,105,161,.08);border-color:rgba(3,105,161,.28)}
 :root[data-tema="claro"] .tipo.externo{color:#9A3412;background:rgba(234,88,12,.08);border-color:rgba(234,88,12,.3)}
+:root[data-tema="claro"] .tipo.sinligar{color:#475569;background:rgba(71,85,105,.06);border-color:rgba(71,85,105,.35)}
 @media(max-width:820px){
   .cartera-grid{grid-template-columns:minmax(104px,1fr) repeat(6,minmax(64px,1fr))}
   .cartera-grid > *{padding:11px 6px}
@@ -1352,7 +1354,56 @@ function servicioTexto(c){
   if(sinPlan(c)) return 'Sin plan asignado';
   return (TARIFAS[c.linea]||TARIFAS.PRO).etiqueta+' '+c.plan+' · '+(c.periodicidad==='anual'?'Anual':'Mensual');
 }
-function tipoTexto(c){ return c.tipo==='interno'?'Interno':'Externo'; }
+/* Una sola clasificación de interno y externo (15-dic-2026; Fernando Cadengo, orden de las cuentas 1 de 5: «sí, así es»).
+   El Interno/Externo de cada membresía ya no se captura a mano: sale de su cuenta de Quo ligada (la misma liga de Clientes
+   Quo: a mano, por RFC o por correo, cqLiga) y del tipo que esa cuenta tiene en «Tipos de cuenta» (externa → Externo;
+   cliente_despacho o casa → Interno; las cuentas nuestras, Interno). La membresía sin cuenta ligada sale «Sin ligar», nunca
+   «Externo» por omisión. El campo viejo `tipo` no se borra: solo sirve para la pila «Tipo distinto» de Clientes Quo y, mientras
+   no se decida otra cosa, para el día en que arranca el ciclo de un pago (inicioDeCiclo). Si lo de Quo todavía no llega (o
+   quien entró no ve «Tipos de cuenta»), se ve el de antes. Qué ve o hace cada tipo no se decide aquí (alto). */
+const TIPO_ETQ={interno:'Interno', externo:'Externo', sinligar:'Sin ligar'};
+let TIPO_MEMO={k:'', m:null};
+function tiposDeLaBase(){
+  let d, k;
+  try{ if(!CQ.d || !CQK.d) return null; d=CQK.d; }catch(e){ return null; }
+  k=[CQ.hora, d.al, clientes.length].concat(clientes.map(function(c){ return c.id+'|'+(c.cuentaQuo||'')+'|'+(c.rfc||'')+'|'+(c.correoPlataforma||'')+'|'+(c.correoContacto||''); })).join('~');
+  if(TIPO_MEMO.k===k && TIPO_MEMO.m) return TIPO_MEMO.m;
+  const porCuenta={}, nuestras={};
+  (d.filas||[]).forEach(function(x){ if(x.k==='c') porCuenta[x.cuenta]=x; });
+  (d.nuestras||[]).forEach(function(n){ nuestras[n.cuenta]=true; });
+  const idx=cqIndice(), m=new Map();
+  clientes.forEach(function(c){
+    const l=cqLiga(c, idx);
+    if(!l.a){ m.set(c.id, {t:'sinligar'}); return; }
+    const x=porCuenta[l.a.id], nu=nuestras[l.a.id] || cqEsCasa(l.a);
+    const base=nu?'casa':(x&&x.tipo)||'';
+    // ligada a una cuenta que todavía no trae tipo: sin tipo hasta escogerlo en «Tipos de cuenta» (nunca «Externo» por omisión)
+    m.set(c.id, {t:!base?'sinligar':base==='externa'?'externo':'interno', base:base, cuenta:l.a.id, como:l.como, nuestra:!!nu, confirmado:nu||!!(x&&x.confirmado), sintipo:!base});
+  });
+  TIPO_MEMO={k:k, m:m};
+  return m;
+}
+function tipoBase(c){ const m=c&&tiposDeLaBase(); return m?(m.get(c.id)||{t:'sinligar'}):null; }
+// 'interno', 'externo' o 'sinligar'
+function tipoDe(c){ if(!c) return 'externo'; const x=tipoBase(c); return x?x.t:(c.tipo==='interno'?'interno':'externo'); }
+// el de la cuenta no es el que se capturó a mano (solo si se capturó; el campo viejo se queda como estaba)
+function tipoDistinto(c){ const x=tipoBase(c); return !!(x && x.t!=='sinligar' && (c.tipo==='interno'||c.tipo==='externo') && c.tipo!==x.t); }
+function tipoTexto(c){ return TIPO_ETQ[tipoDe(c)]; }
+// cómo se lee de dónde sale el tipo (para el «title» y la ficha)
+function tipoDeDonde(c){
+  const x=tipoBase(c);
+  if(!x) return 'Lo que se capturó antes: el de «Tipos de cuenta» llega al traer lo de Quo.';
+  if(x.sintipo) return 'Su cuenta '+x.cuenta+' todavía no tiene tipo: escógelo en «Tipos de cuenta».';
+  if(x.t==='sinligar') return 'Sin cuenta de Quo ligada: lígala en su ficha de Clientes Quo (pestaña «Usuarios») y su tipo saldrá de «Tipos de cuenta».';
+  return 'De «Tipos de cuenta»: cuenta '+x.cuenta+(x.nuestra?' (una cuenta nuestra)':' · '+((typeof CQK_TIPO!=='undefined'&&CQK_TIPO[x.base])||x.base)+(x.confirmado?'':' (propuesto por la regla, sin confirmar)'))+' · ligada '+x.como+'.';
+}
+// lleva a «Tipos de cuenta» con esa cuenta en el buscador
+function tipoIrA(cuenta){
+  try{ cerrarOverlay(); }catch(e){}
+  CQK.q=cuenta?String(cuenta):'';
+  if(window.__cqkAbre && window.__cqkAbre('')===false){ avisar('Tu usuario no ve «Tipos de cuenta». Qué hacer: pídeselo a la dirección.'); return; }
+  const i=document.getElementById('cqk-q'); if(i){ i.value=CQK.q; cqkPinta(); }
+}
 function tipoDeArchivo(file, esComp){
   const ext=(file.name.split('.').pop()||'').toLowerCase();
   const T=esComp?Object.assign({}, TIPOS_COMPROBANTE, TIPOS_HOJA):TIPOS_COMPROBANTE;
@@ -1532,7 +1583,7 @@ async function guardarDoc(ruta, datos, merge){
    5. FRAGMENTOS
    ========================================================= */
 function chipEstado(c){ const e=estadoVigencia(c); return '<span class="chip '+e.chip+'"><span class="dot"></span>'+e.texto+'</span>'; }
-function chipTipo(c){ return '<span class="tipo '+(c.tipo==='interno'?'interno':'externo')+'">'+tipoTexto(c)+'</span>'; }
+function chipTipo(c){ const t=tipoDe(c); return '<span class="tipo '+t+'" title="'+esc(tipoDeDonde(c))+'">'+TIPO_ETQ[t]+'</span>'; }
 function barraVigencia(c){
   const e=estadoVigencia(c);
   if(e.dias===null) return '<span style="color:var(--tenue);font-size:.65rem">—</span>';
@@ -1674,7 +1725,7 @@ function vistaArranque(){
 function vistaPanel(){
   if(!clientes.length) return vistaArranque()+tarjetaAlmacen();
 
-  const porTipo = t => clientes.filter(c => t==='todos' ? true : (c.tipo||'externo')===t);
+  const porTipo = t => clientes.filter(c => t==='todos' ? true : tipoDe(c)===t);
   const cuenta = (t,clave) => porTipo(t).filter(c=>estadoVigencia(c).clave===clave).length;
   const base = porTipo(panelTipo);
 
@@ -1712,7 +1763,8 @@ function vistaPanel(){
   h+='<div class="seg alt">';
   [['todos','Todas ('+clientes.length+')'],
    ['interno','Internos ('+porTipo('interno').length+')'],
-   ['externo','Externos ('+porTipo('externo').length+')']].forEach(function(o){
+   ['externo','Externos ('+porTipo('externo').length+')'],
+   ['sinligar','Sin ligar ('+porTipo('sinligar').length+')']].forEach(function(o){
     h+='<button data-paneltipo="'+o[0]+'" aria-pressed="'+(panelTipo===o[0])+'">'+o[1]+'</button>'; });
   h+='</div></div>';
 
@@ -1735,10 +1787,11 @@ function vistaPanel(){
   h+='<div class="enc" style="text-align:left">Cartera</div>'+
      ['Al corriente','Por vencer','Vencidos','Sin fecha','Pausa o baja','Total']
        .map(function(x){ return '<div class="enc">'+x+'</div>'; }).join('');
-  [['interno','cuentas del propio despacho'],['externo','clientes de fuera']].forEach(function(o){
+  [['interno','cuentas del propio despacho'],['externo','clientes de fuera'],['sinligar','sin su cuenta de Quo']].forEach(function(o){
     const t=o[0];
+    if(t==='sinligar' && !porTipo(t).length) return;
     const pausa=porTipo(t).filter(function(c){ return ['pausa','baja'].includes(estadoVigencia(c).clave); }).length;
-    h+='<div class="et"><span class="tipo '+t+'">'+(t==='interno'?'Interno':'Externo')+'</span><small>'+o[1]+'</small></div>';
+    h+='<div class="et"><span class="tipo '+t+'">'+TIPO_ETQ[t]+'</span><small>'+o[1]+'</small></div>';
     h+=celdaConteo(t,'activo',cuenta(t,'activo'),'var(--ok)');
     h+=celdaConteo(t,'porvencer',cuenta(t,'porvencer'),'var(--warn)');
     h+=celdaConteo(t,'vencido',cuenta(t,'vencido'),'var(--bad)');
@@ -2006,7 +2059,7 @@ function vistaPorGrupos(){
       });
       h+='</tbody></table></div>';
       const ben=beneficiariosDe(g.nombre);
-      const hayInterno=g.miembros.some(function(c){ return c.tipo==='interno'; });
+      const hayInterno=g.miembros.some(function(c){ return tipoDe(c)==='interno'; });
       if(ben.length && hayInterno){
         h+='<div style="padding:4px 15px 16px">';
         h+='<div style="font-size:.52rem;letter-spacing:.13em;text-transform:uppercase;color:var(--tenue);'+
@@ -2061,7 +2114,7 @@ function textoCliente(c){
   return [c.nombre, c.rfc, c.grupo, c.correoPlataforma, c.correoContacto,
           c.contacto, c.tel, c.responsable, c.notas,
           c.linea, c.plan, servicioTexto(c), c.periodicidad, e.texto,
-          (c.tipo==='interno'?'interno despacho':'externo cliente de fuera'),
+          ({interno:'interno despacho', externo:'externo cliente de fuera', sinligar:'sin ligar'}[tipoDe(c)]),
           c.vigenciaHasta, fechaLarga(c.vigenciaHasta)]
     .filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 }
@@ -2070,7 +2123,7 @@ function textoBuscable(c){
   const partes=[c.nombre, c.rfc, c.grupo, c.correoPlataforma, c.correoContacto,
                 c.contacto, c.tel, c.responsable, c.notas,
                 c.linea, c.plan, servicioTexto(c), c.periodicidad, e.texto,
-                (c.tipo==='interno'?'interno despacho':'externo cliente de fuera'),
+                ({interno:'interno despacho', externo:'externo cliente de fuera', sinligar:'sin ligar'}[tipoDe(c)]),
                 c.vigenciaHasta, fechaLarga(c.vigenciaHasta)];
   pagosDe(c.id).forEach(function(p){
     partes.push(p.facturaRazon, p.pagadoPor, p.facturaFolio, p.referencia,
@@ -2094,7 +2147,7 @@ function pasaLupa(c){
 function clientesVisibles(){
   return clientes.filter(function(c){
     if(!pasaLupa(c)) return false;
-    if(filtro.tipo!=='todos' && (c.tipo||'externo')!==filtro.tipo) return false;
+    if(filtro.tipo!=='todos' && tipoDe(c)!==filtro.tipo) return false;
     const e=estadoVigencia(c).clave;
     if(filtro.estado==='pausa'){ if(e!=='pausa'&&e!=='baja') return false; }
     else if(filtro.estado!=='todos' && e!==filtro.estado) return false;
@@ -2362,7 +2415,7 @@ function iniciales(t){
 function baseSin(cat){
   return clientes.filter(function(c){
     if(!pasaLupa(c)) return false;
-    if(cat!=='cartera'  && filtro.tipo!=='todos' && (c.tipo||'externo')!==filtro.tipo) return false;
+    if(cat!=='cartera'  && filtro.tipo!=='todos' && tipoDe(c)!==filtro.tipo) return false;
     if(cat!=='vigencia'){
       const e=estadoVigencia(c).clave;
       if(filtro.estado==='pausa'){ if(e!=='pausa'&&e!=='baja') return false; }
@@ -2398,7 +2451,7 @@ function CATEGORIAS(){
   const porEstado = function(clave){ return baseSin('vigencia').filter(function(c){
       const e=estadoVigencia(c).clave;
       return clave==='pausa' ? (e==='pausa'||e==='baja') : e===clave; }).length; };
-  const porTipo = function(t){ return baseSin('cartera').filter(function(c){ return (c.tipo||'externo')===t; }).length; };
+  const porTipo = function(t){ return baseSin('cartera').filter(function(c){ return tipoDe(c)===t; }).length; };
   const porFac  = function(f){ return baseSin('factura').filter(function(c){ return estadoFactura(c)===f; }).length; };
 
   const gr={};
@@ -2415,7 +2468,7 @@ function CATEGORIAS(){
             const e=estadoVigencia(c);
             return { valor:c.id, titulo:c.nombre,
                      sub:(c.grupo?c.grupo+' · ':'')+(c.rfc||'sin RFC'),
-                     n:e.texto, unidad:(c.tipo==='interno'?'interno':'externo'),
+                     n:e.texto, unidad:TIPO_ETQ[tipoDe(c)].toLowerCase(),
                      buscable:[c.nombre,c.rfc,c.grupo,c.correoPlataforma,c.correoContacto].join(' ') };
           });
       } },
@@ -2441,7 +2494,8 @@ function CATEGORIAS(){
       titulo:'Elegir cartera', unidadTodo:'Toda la cartera', valores:filtro.tipo==='todos'?[]:[filtro.tipo],
       opciones:function(){
         return [{valor:'interno', titulo:'Internos', sub:'Cuentas del propio despacho', n:porTipo('interno'), unidad:'cuentas'},
-                {valor:'externo', titulo:'Externos', sub:'Clientes de fuera',           n:porTipo('externo'), unidad:'cuentas'}];
+                {valor:'externo', titulo:'Externos', sub:'Clientes de fuera',           n:porTipo('externo'), unidad:'cuentas'},
+                {valor:'sinligar', titulo:'Sin ligar', sub:'Sin su cuenta de Quo: su tipo sale de ahí', n:porTipo('sinligar'), unidad:'cuentas'}];
       } },
     { id:'vigencia', icono:'vigencia', etiqueta:'Estado de vigencia', multi:false, nuevo:false,
       titulo:'Elegir estado de vigencia', unidadTodo:'Todos los estados',
@@ -2494,7 +2548,7 @@ function pagosSin(cat){
       if(!pasaComprador(x)) return false;
       if(cat!=='folio' && !pasaFolio(x)) return false;
       if(cat!=='mes' && filtroPagos.meses.length && filtroPagos.meses.indexOf(mesClave(x.p.fecha))<0) return false;
-      if(cat!=='cartera' && filtroPagos.tipo!=='todos' && ((x.c&&x.c.tipo)||'externo')!==filtroPagos.tipo) return false;
+      if(cat!=='cartera' && filtroPagos.tipo!=='todos' && (x.c?tipoDe(x.c):'sinligar')!==filtroPagos.tipo) return false;
       if(!pasaFactura(x,cat)) return false;
       if(!pasaServicio(x,cat)) return false;
       if(cat!=='asignacion'){
@@ -2505,9 +2559,9 @@ function pagosSin(cat){
     });
 }
 function CATEGORIAS_PAGOS(){
-  const porMes={}, porTipo={interno:0, externo:0};
+  const porMes={}, porTipo={interno:0, externo:0, sinligar:0};
   pagosSin('mes').forEach(function(x){ const m=mesClave(x.p.fecha); if(m) porMes[m]=(porMes[m]||0)+1; });
-  pagosSin('cartera').forEach(function(x){ if(x.c) porTipo[(x.c.tipo||'externo')]++; });
+  pagosSin('cartera').forEach(function(x){ if(x.c) porTipo[tipoDe(x.c)]++; });
   const fac=pagosSin('factura');
   const conF=fac.filter(function(x){ return !!x.p.facturaFolio; }).length;
   const sv=pagosSin('servicio');
@@ -2560,7 +2614,8 @@ function CATEGORIAS_PAGOS(){
       valores:filtroPagos.tipo==='todos'?[]:[filtroPagos.tipo],
       opciones:function(){
         return [{valor:'interno', titulo:'Internos', sub:'Cuentas del propio despacho', n:porTipo.interno, unidad:'pagos'},
-                {valor:'externo', titulo:'Externos', sub:'Clientes de fuera',           n:porTipo.externo, unidad:'pagos'}];
+                {valor:'externo', titulo:'Externos', sub:'Clientes de fuera',           n:porTipo.externo, unidad:'pagos'},
+                {valor:'sinligar', titulo:'Sin ligar', sub:'Sin su cuenta de Quo: su tipo sale de ahí', n:porTipo.sinligar, unidad:'pagos'}];
       } },
     { id:'servicio', icono:'factura', etiqueta:'Servicio', multi:false, nuevo:true,
       titulo:'Elegir el servicio', unidadTodo:'CONTABILITA y FACTURITA',
@@ -2616,7 +2671,7 @@ function pagosVisibles(){
     if(!pasaComprador(x)) return false;
     if(!pasaFolio(x)) return false;
     if(filtroPagos.meses.length && filtroPagos.meses.indexOf(mesClave(x.p.fecha))<0) return false;
-    if(filtroPagos.tipo!=='todos' && ((x.c&&x.c.tipo)||'externo')!==filtroPagos.tipo) return false;
+    if(filtroPagos.tipo!=='todos' && (x.c?tipoDe(x.c):'sinligar')!==filtroPagos.tipo) return false;
     if(filtroPagos.factura==='con' && !x.p.facturaFolio) return false;
     if(filtroPagos.factura==='sin' &&  x.p.facturaFolio) return false;
     if(filtroPagos.servicio==='facturita' && familiaDePago(x.p)!=='facturita') return false;
@@ -2742,7 +2797,7 @@ function gruposDeCartera(){
   return Object.keys(m).sort(function(a,b){ return a.localeCompare(b,'es'); })
     .map(function(g){ return {nombre:g, n:m[g]}; });
 }
-const ETQ_TIPO={todos:'Todas',interno:'Internos',externo:'Externos'};
+const ETQ_TIPO={todos:'Todas',interno:'Internos',externo:'Externos',sinligar:'Sin ligar'};
 const ETQ_ESTADO={todos:'Todos',activo:'Al corriente',porvencer:'Por vencer',vencido:'Vencidos',sinfecha:'Sin fecha de pago',pausa:'Pausa o baja'};
 const ETQ_FACTURA={todos:'Todas',facturado:'Facturados',pendiente:'Falta factura',naplica:'No aplica'};
 function marcasFiltro(){
@@ -2835,7 +2890,7 @@ async function altaDesdeCotizacion(id){
     if(!ok) return; id2=ya.id; if(!timbres) Object.assign(ya, paquete);
   }else{
     id2=nuevoId('cl');
-    const datos={ nombre:c.cliente||'Cliente nuevo', rfc:rfc, tipo:'externo', contacto:c.atencion||'', tel:'',
+    const datos={ nombre:c.cliente||'Cliente nuevo', rfc:rfc, contacto:c.atencion||'', tel:'',
       correoContacto:c.correo||'', correoPlataforma:'', linea:paquete.linea, plan:paquete.plan, periodicidad:paquete.periodicidad,
       xmlExtra:'0', usuariosExtra:0, responsable:c.asesor||'', estatus:'activo', notas:'Alta desde la cotización '+(c.folio||id)+'.',
       requiereFactura:'si', vigenciaHasta:vig.toISOString().slice(0,10) };
@@ -4637,7 +4692,8 @@ function modalFicha(id){
   let b='<div class="form-grid">';
   b+=campo('Razón social o nombre','<input type="text" id="e-nombre" value="'+esc(c.nombre)+'"'+ro+'>');
   b+=campo('RFC principal','<input type="text" id="e-rfc" value="'+esc(c.rfc||'')+'"'+ro+'>');
-  b+=campo('Tipo de cartera','<select id="e-tipo"'+ro+'><option value="externo"'+((c.tipo||'externo')==='externo'?' selected':'')+'>Externo — cliente de fuera</option><option value="interno"'+(c.tipo==='interno'?' selected':'')+'>Interno — cuenta del despacho</option></select>');
+  // (15-dic-2026) el tipo ya no se captura aquí: sale de su cuenta en «Tipos de cuenta»; el campo viejo no se borra
+  b+=campo('Tipo de cartera', '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">'+chipTipo(c)+'<button type="button" class="btn sm" data-tipoir="'+esc(c.id)+'">'+((tipoBase(c)||{}).t==='sinligar' && !(tipoBase(c)||{}).cuenta?'Ligar a su cuenta de Quo':'Se cambia en Tipos de cuenta')+'</button></div>', esc(tipoDeDonde(c)));
   b+=campo('Persona de contacto','<input type="text" id="e-contacto" value="'+esc(c.contacto||'')+'"'+ro+'>');
   b+=campo('Teléfono','<input type="text" id="e-tel" value="'+esc(c.tel||'')+'"'+ro+'>');
   b+=campo('Correo de contacto','<input type="text" id="e-mail1" value="'+esc(c.correoContacto||'')+'"'+ro+'>','Con el que se comunican');
@@ -4694,7 +4750,6 @@ async function guardarFicha(id){
   const datos={
     nombre:g('e-nombre').trim()||c.nombre,
     rfc:g('e-rfc').trim().toUpperCase(),
-    tipo:g('e-tipo'),
     contacto:g('e-contacto').trim(),
     tel:g('e-tel').trim(),
     correoContacto:g('e-mail1').trim(),
@@ -4714,7 +4769,7 @@ async function guardarFicha(id){
 }
 async function nuevoCliente(){
   const id=nuevoId('cl');
-  const datos={ nombre:'Cliente nuevo', rfc:'', tipo:'externo', contacto:'', tel:'',
+  const datos={ nombre:'Cliente nuevo', rfc:'', contacto:'', tel:'',
     correoContacto:'', correoPlataforma:'', linea:'PRO', plan:'1.0', periodicidad:'mensual',
     xmlExtra:'0', usuariosExtra:0, responsable:'', estatus:'activo', notas:'',
     requiereFactura:'si', vigenciaHasta:HOY };
@@ -4768,6 +4823,10 @@ const CQ_PILAS=[
   {k:'sinpago',   t:'Sin comprobante',        d:'Sin pago registrado o un pago sin su comprobante.', tono:'naranja', toca:true},
   /* (7-dic-2026, petición 20261207-1041; H\u00e9ctor Daniel Nava: «Sí») más de 60 días desde su último pago y sin membresía vigente */
   {k:'dejaron',   t:'Dejaron de pagar',       d:'Más de 60 días desde su último pago y sin membresía vigente: ver si regresan o darlas de baja.', tono:'rojo', toca:true},
+  /* (15-dic-2026; Fernando Cadengo, orden de las cuentas 1 de 5) el Interno/Externo sale de «Tipos de cuenta»: la membresía sin
+     su cuenta de Quo no tiene tipo hasta ligarla, y la que se capturó a mano distinta a su cuenta se ve una vez aquí */
+  {k:'ligar',     t:'Ligar a su cuenta',      d:'Membresías sin su cuenta de Quo: su Interno o Externo sale de «Tipos de cuenta» en cuanto la ligas (ficha › Usuarios).', tono:'naranja', toca:true},
+  {k:'tipodif',   t:'Tipo distinto',          d:'El Interno o Externo que se capturó a mano no es el de su cuenta en «Tipos de cuenta». Ya manda el de la cuenta; si la cuenta está mal, corrígela en «Tipos de cuenta». Lo de antes no se borra.', tono:'ambar', toca:true},
   {k:'prospecto', t:'Prospectos y cotizaciones', d:'Solicitudes de la página de venta y cotizaciones sin respuesta.', tono:'azul'},
   /* (4-dic-2026; Héctor Daniel Nava, 16:15, con el correo «Pagó en línea» y la pila de 168: «ya me confundí; revisa ambos y
      corrígelo»): «Compraron en línea» contaba a todas las cuentas con su plan en www.quosistemas.com, hubieran pagado o no (en
@@ -4908,12 +4967,13 @@ function cqFilas(){
     if(e.clave==='porvencer') p.push('porvencer');
     if(vivo && (!ps.length || ps.some(function(x){ return !x.comprobanteId; }))) p.push('sinpago');
     if(ab.length) p.push('prospecto');
-    if(vivo && !l.a && CQ.d) p.push('sinligar');
+    if(vivo && !l.a && CQ.d) p.push('sinligar', 'ligar');
+    if(tipoDistinto(c)) p.push('tipodif');
     if(e.clave==='activo') p.push('activo');
     const upr=l.a?clPagoReal(l.a):null; if(upr) p.push('pagaron');
     if((e.clave==='vencido'||e.clave==='baja') && cqDejaron([ps[0]&&ps[0].fecha, upr&&upr.fecha])) p.push('dejaron');
     filas.push({k:'m:'+c.id, tipo:'membresia', c:c, a:l.a, como:l.como, est:e.clave, e:e, ps:ps, cots:cots, ab:ab, p:p, upr:upr,
-      nombre:c.nombre||'', grupo:c.grupo||'', cartera:c.tipo==='interno'?'interno':'externo'});
+      nombre:c.nombre||'', grupo:c.grupo||'', cartera:tipoDe(c)});
   });
   cqCuentas().forEach(function(a){
     if(a.propia || usadas.has(a.id)) return;
@@ -5053,7 +5113,7 @@ function cqArmaBarra(){
     caja:true,
     buscar:{ id:'cq-q', placeholder:'Cliente, RFC, correo, usuario o grupo', alEscribir:function(q){ CQ.q=q; if(CQ.pg) CQ.pg.inicio(); cqPinta(); } },
     filtros:{ grupos:[{ t:'CLIENTES', campos:[
-        { k:'cartera', t:'CARTERA', tipo:'varios', lista:true, opciones:function(){ return [{v:'externo',t:'EXTERNOS'},{v:'interno',t:'INTERNOS'},{v:'prospecto',t:'PROSPECTOS'}]; },
+        { k:'cartera', t:'CARTERA', tipo:'varios', lista:true, opciones:function(){ return [{v:'externo',t:'EXTERNOS'},{v:'interno',t:'INTERNOS'},{v:'sinligar',t:'SIN LIGAR'},{v:'prospecto',t:'PROSPECTOS'}]; },
           valor:function(){ return CQ.f.cartera; }, pon:function(v){ CQ.f.cartera=v; } },
         { k:'sistema', t:'SISTEMA', tipo:'varios', lista:true, opciones:function(){ return CQ_SIS.map(function(s){ return {v:s[0], t:s[1].toUpperCase()}; }).concat([{v:'sin', t:'SIN CUENTA DE QUO'}]); },
           valor:function(){ return CQ.f.sistema; }, pon:function(v){ CQ.f.sistema=v; } },
@@ -5260,6 +5320,10 @@ function cqFalta(r){
     if(!r.a) l.push(['no','No está ligada a su cuenta de Quo. Qué hacer: escoge su cuenta en la pestaña «Usuarios».']);
     else if(r.tipo==='cuenta'){ if(!r.linea) l.push(['no','Su cuenta de Quo no tiene membresía. Qué hacer: «Dar de alta su membresía».']); }
     else l.push(['si','Ligada a su cuenta de Quo «'+esc(r.a.nombre)+'» ('+esc(r.como)+').']);
+    if(r.c){ const tb=tipoBase(r.c);
+      if(tb && tb.t!=='sinligar') l.push(tipoDistinto(r.c)
+        ? ['va','Es '+TIPO_ETQ[tb.t]+' por su cuenta en «Tipos de cuenta»; a mano decía '+TIPO_ETQ[r.c.tipo]+'. Qué hacer: si la cuenta tiene el tipo equivocado, corrígelo en QUO › Clientes Quo › Más ▾ › Tipos de cuenta (botón «Se cambia en Tipos de cuenta» de «Editar datos»).']
+        : ['si','Es '+TIPO_ETQ[tb.t]+' por su cuenta en «Tipos de cuenta».']); }
     if(r.a && !r.a.activa) l.push(['no','Su cuenta de Quo está suspendida'+(r.a.motivo?': '+esc(r.a.motivo):'')+'.']);
   }
   if(r.a && clSus(r.a).length){
@@ -5689,7 +5753,7 @@ async function cqAltaDesdeCuenta(a){
   const g=cqGoldDe(a.id)[0]||null, us=a.usuarios||[];
   const adm=us.find(function(u){ return u.contabilita==='admin'||u.facturita==='admin'; })||us[0]||null;
   const id=nuevoId('cl');
-  const datos={ nombre:a.nombre||'Cliente nuevo', rfc:((a.rfcs||[])[0]||{}).rfc||'', tipo:'externo', contacto:(g&&g.contacto&&g.contacto.nombre)||'', tel:(g&&g.contacto&&g.contacto.telefono)||'',
+  const datos={ nombre:a.nombre||'Cliente nuevo', rfc:((a.rfcs||[])[0]||{}).rfc||'', contacto:(g&&g.contacto&&g.contacto.nombre)||'', tel:(g&&g.contacto&&g.contacto.telefono)||'',
     correoContacto:(g&&g.contacto&&g.contacto.correo)||'', correoPlataforma:adm?(adm.correo||adm.usuario):'', linea:'PRO', plan:'1.0', periodicidad:'mensual',
     xmlExtra:'0', usuariosExtra:0, responsable:'', estatus:'activo', notas:'Alta desde su cuenta de Quo (Clientes Quo).',
     requiereFactura:'si', vigenciaHasta:(g&&g.vence)||HOY, cuentaQuo:a.id };
@@ -5898,7 +5962,8 @@ function cqDescApaga(x){
 }
 function cqComoSeLee(){
   abrirModal('Cómo se lee esta pantalla', 'Clientes Quo junta en un solo lugar a cada cliente de los sistemas Quo.',
-    '<p><b>Las pilas</b> dicen qué atender hoy: vencidos, los que vencen en 30 días, pagos sin comprobante, prospectos'+(COT?' y cotizaciones sin respuesta':'')+', lo que falta ligar y los que están al corriente. Pica una para ver solo esos; otra vez, para quitarlo.</p>'
+    '<p><b>Las pilas</b> dicen qué atender hoy: vencidos, los que vencen en 30 días, pagos sin comprobante, prospectos'+(COT?' y cotizaciones sin respuesta':'')+', lo que falta ligar y los que están al corriente. Pica una para ver solo esos; otra vez, para quitarlo.</p>'+
+    '<p><b>Interno, Externo o Sin ligar</b>: el tipo de cada membresía sale de su cuenta de Quo en «Tipos de cuenta» (ya no se captura en «Editar datos»: ahí está «Se cambia en Tipos de cuenta»). La membresía sin su cuenta sale «Sin ligar» y va en «Ligar a su cuenta»; la que se capturó a mano distinta a su cuenta va en «Tipo distinto», para revisarla una vez.</p>'
     +'<p><b>Cada renglón</b> es una membresía (lo que se le cobra), una cuenta de Quo que todavía no tiene membresía, una cuenta que se registró sola y paga en línea, '+(COT?'una cotización sin cliente o ':'')+'una solicitud de la página de venta.</p>'
     +'<p><b>Pagaron en línea</b> son las cuentas que ya pagaron de verdad en www.quosistemas.com (tarjeta o transferencia, con Stripe): ahí llega cada correo «Pagó en línea», con el pago más nuevo hasta arriba. <b>Su plan está en línea</b> son todas las que tienen su plan allá, hayan pagado o no: las que se registraron solas (con su prueba de 30 días) y las que vienen de la Facturita de antes. Sus pagos con tarjeta los cobra Stripe; aquí solo se ven. Si su pago no pasa, tienen 5 días de gracia y luego solo entran a «Mi suscripción», sin que se borre nada.</p>'
     +(cqDescPapel()?'<p><b>Más ▾ › Descuentos</b>: los códigos como BUENFIN y los precios especiales para una cuenta. Los crean Héctor Daniel Nava y Fernando Cadengo, cada uno dice quién lo autorizó y, si a un cobro le tocan dos, cuenta solo el mayor.</p>':'')
@@ -5927,7 +5992,7 @@ async function cqExcel(b){
     hoja('Clientes', ['Cliente','Qué es','Cartera','Grupo','Sistemas','Plan','Vence','Fecha pagado','Monto','Usuarios','Cómo está'],
       L.map(function(r){ const pg=cqPagado(r);
         const ls=r.linea?clSus(r.a):[], lf=ls.map(clFecha).filter(Boolean).map(function(x){ return String(x).slice(0,10); }).sort()[0]||'';
-        return [r.nombre, r.linea?cqDeDonde(r.a):{membresia:'Membresía', cuenta:'Cuenta sin membresía', cotizacion:'Cotización', solicitud:'Solicitud'}[r.tipo], r.cartera, r.grupo,
+        return [r.nombre, r.linea?cqDeDonde(r.a):{membresia:'Membresía', cuenta:'Cuenta sin membresía', cotizacion:'Cotización', solicitud:'Solicitud'}[r.tipo], ({interno:'Interno', externo:'Externo', sinligar:'Sin ligar', prospecto:'Prospecto'}[r.cartera]||r.cartera), r.grupo,
           r.a?CQ_SIS.filter(function(s){ return r.a[s[0]]; }).map(function(s){ return s[1]; }).join(', '):'',
           r.c?servicioTexto(r.c):r.linea?ls.map(function(x){ return clSisTxt(x.sistema)+': '+(x.plan_txt||x.plan); }).join('; '):'',
           r.c?(r.c.vigenciaHasta||''):lf, pg?(pg.f?cqDiaTxt(pg.f)+(pg.de?' · '+pg.de:''):pg.txt+(pg.nota?' · '+pg.nota:'')):'', pg&&pg.f&&pg.m!=null?pg.m:null,
@@ -8206,6 +8271,9 @@ window.__cqkAbre=function(pila){
 
 function cqaTrasCarga(){
   const ad=cqAdmin();
+  // los tipos de «Tipos de cuenta» para el Interno/Externo de las membresías (15-dic-2026); al llegar se vuelve a pintar
+  if(ad && !CQK.d && !CQK.prom && !CQK.err) cqkCarga().then(function(){
+    if(['panel','clientes','pagos','ingresos'].indexOf(vista)>=0) render(); else if(vista==='cq') cqPinta(); }, function(){});
   [['cq-mas-cqu', !ad], ['cq-mas-cqs', !ad], ['cq-mas-cta', ad!=='hace']].forEach(function(x){ const b=document.getElementById(x[0]); if(b) b.hidden=x[1]; });
   if(vista==='cqu'){ if(ad && !CQA.g && !CQA.gProm) cqaGente().then(cqaUPinta, cqaUPinta); cqaUPinta(); }
   if(vista==='cqs'){ if(ad && !CQA.s && !CQA.sProm) cqaSolicitudes().then(cqaSPinta, cqaSPinta); cqaSPinta(); }
@@ -8929,6 +8997,8 @@ function render(){
   if(vista==='cqu'){ cqaUVista(v); return; }
   if(vista==='cqs'){ cqaSVista(v); return; }
   if(vista==='cqp'){ cqpVista(v); return; }
+  // el Interno/Externo sale de «Tipos de cuenta» (15-dic-2026): lo de Quo se pide también desde las pestañas de antes
+  if(['panel','clientes','pagos','ingresos'].indexOf(vista)>=0 && !CQ.d && !CQ.cargando && !CQ.err) cqCarga();
   v.innerHTML = vista==='panel'?vistaPanel()
              : vista==='clientes'?vistaClientes()
              : vista==='pagos'?vistaPagos()
@@ -8949,7 +9019,7 @@ document.addEventListener('click', function(ev){
   const v=cf.getAttribute('data-cotf'); cotFiltro=(cotFiltro===v?'':v); render();
 }, true);
 document.addEventListener('click', function(ev){
-  const t=ev.target.closest('[data-vista],[data-ficha],[data-pago],[data-editpago],[data-borrarpago],[data-estado],[data-tipo],[data-factura],[data-chk],[data-paneltipo],[data-evid],[data-facpago],[data-ver],[data-ira],[data-tog],[data-factedit],[data-factborrar],[data-revertir],[data-cerrar],[data-scrim],#nuevo-cliente,#chk-todos,#chk-ninguno,#limpiar-filtros,#f-guardar,#e-guardar,#etq-crear,#quitar-comp,#refrescar-almacen,#aj-restablecer,#aj-guardar,#aj-descartar,#aj-aplicar-todos,#fact-nueva,#fk-guardar,#fk-facturado,#f-grupocubre,[data-modocli],[data-grupoabre],[data-kpi],[data-planabre],[data-cat],[data-opt],#cat-todos,#cat-aplicar,#q-limpiar,[data-subir],#tema,[data-abrepago],[data-catpago],#qp-limpiar,#limpiar-pagos,[data-plazo],[data-zoom],[data-servicio],[data-ampara],[data-verpagos],[data-vercubiertas],[data-verampara],[data-rebanada],[data-ingvolver],[data-inganio],[data-selpago],#sel-modo,#sel-todos,#sel-ninguno,#sel-facturar,#sel-combinar,#cb-guardar,#fg-guardar,#rg-limpiar,[data-borragasto],#gasto-nuevo,#gs-guardar');
+  const t=ev.target.closest('[data-tipoir],[data-vista],[data-ficha],[data-pago],[data-editpago],[data-borrarpago],[data-estado],[data-tipo],[data-factura],[data-chk],[data-paneltipo],[data-evid],[data-facpago],[data-ver],[data-ira],[data-tog],[data-factedit],[data-factborrar],[data-revertir],[data-cerrar],[data-scrim],#nuevo-cliente,#chk-todos,#chk-ninguno,#limpiar-filtros,#f-guardar,#e-guardar,#etq-crear,#quitar-comp,#refrescar-almacen,#aj-restablecer,#aj-guardar,#aj-descartar,#aj-aplicar-todos,#fact-nueva,#fk-guardar,#fk-facturado,#f-grupocubre,[data-modocli],[data-grupoabre],[data-kpi],[data-planabre],[data-cat],[data-opt],#cat-todos,#cat-aplicar,#q-limpiar,[data-subir],#tema,[data-abrepago],[data-catpago],#qp-limpiar,#limpiar-pagos,[data-plazo],[data-zoom],[data-servicio],[data-ampara],[data-verpagos],[data-vercubiertas],[data-verampara],[data-rebanada],[data-ingvolver],[data-inganio],[data-selpago],#sel-modo,#sel-todos,#sel-ninguno,#sel-facturar,#sel-combinar,#cb-guardar,#fg-guardar,#rg-limpiar,[data-borragasto],#gasto-nuevo,#gs-guardar');
   if(!t) return;
 
   if(t.id==='fk-facturado'){ t.setAttribute('aria-pressed', t.getAttribute('aria-pressed')!=='true'); return; }
@@ -9192,6 +9262,14 @@ document.addEventListener('click', function(ev){
     }
     filtro={q:'', estado:a[1], tipo:a[0], factura:'todos', servicio:'todos', grupos:[], sel:[], acceso:[], contacto:[]};
     vista='clientes'; modoClientes='lista'; render(); return;
+  }
+  if(t.hasAttribute('data-tipoir')){
+    const c=cliente(t.getAttribute('data-tipoir')), x=c&&tipoBase(c);
+    if(x && x.cuenta){ tipoIrA(x.cuenta); return; }
+    try{ cerrarOverlay(); }catch(e){}
+    CQ.pila='ligar'; vista='cq'; render(); window.scrollTo(0,0);
+    if(c && CQ.d) setTimeout(function(){ cqFicha('m:'+c.id); }, 0);
+    return;
   }
   if(t.hasAttribute('data-ira')){
     const a=t.getAttribute('data-ira').split('|');
