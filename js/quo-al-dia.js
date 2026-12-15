@@ -6,6 +6,8 @@
    nuevo, Cartera, Variaciones y Activo fijo se ponen al día solos, como con la vuelta de cada hora. La base decide todo
    (qc_abierto()): solo los clientes que esa persona ve, nunca con solo consulta, cada cliente una vez cada 10 minutos y un
    tope al día para cuidar el gasto. Nunca lee ni escribe tablas.
+   Desde el 4-dic-2026 lo de Quo llega de Quo Contabilita por su canal (ya no hay vueltas por la VPN de Gold): la base ya no
+   manda nada al abrir un cliente y esta pieza ya no enseña el aviso de «la siguiente vuelta» (14-dic-2026).
 
    PROFASE_QUO.abierto(rfcs, {aviso})   // aviso: true enseña el aviso chico de abajo; regresa lo que dijo la base (o null)
 */
@@ -33,8 +35,12 @@
       if (!q || q.error || !q.data) return null;
       var d = q.data, uno = lista.length === 1 ? ' de este cliente' : ' de estos clientes';
       if (op.aviso && d.trae > 0 && typeof P.toast === 'function') {
-        P.toast(d.ya ? 'Trayendo de Quo lo más nuevo' + uno + ': si cambió algo, se pone al día solo en unos 2 minutos.'
-                     : 'Lo más nuevo de Quo' + uno + ' llega con la siguiente vuelta (en unos ' + (d.minutos || 10) + ' minutos) y se pone al día solo.');
+        /* Solo si la base de verdad mandó a traer algo en ese momento (d.ya). El otro aviso («llega con la siguiente vuelta,
+           en unos N minutos») era del carril rápido de Gold por la VPN, que ya no existe (4-dic-2026: todo sale de Quo
+           Contabilita por su canal; Cartera y Variaciones, al instante; Activo fijo se arma cada mañana). Se quitó el
+           14-dic-2026 (Héctor Daniel Nava: «se supone que ya está conectado directamente a contabilita… hay que cambiarla»):
+           prometía una vuelta que ya no llega. */
+        if (d.ya) P.toast('Trayendo de Quo Contabilita lo más nuevo' + uno + ': si cambió algo, se pone al día solo en unos 2 minutos.');
       }
       return d;
     }).catch(function () { return null; });
