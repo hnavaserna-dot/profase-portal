@@ -41,12 +41,20 @@
   var PDFJS = 'js/lib/pdfjs/pdf.min.js', PDFJS_TRABAJADOR = 'js/lib/pdfjs/pdf.worker.min.js';
   var GUARDA_MAX = 10, GUARDA_BYTES = 80 * 1024 * 1024, PRETRAE_MAX = 4 * 1024 * 1024;
 
-  function cargaJS(src, listo, D) {
+  /* Si no carga (la red, o justo en ese momento se publica una versión nueva del portal), se vuelve a pedir una vez a los
+     1.5 s; si tampoco, falla como siempre (revisión nocturna del 15-dic-2026, lo mismo que el lector de Excel de
+     js/vista-archivos.js). */
+  function cargaJS(src, listo, D, otra) {
     D = D || document;
     return new Promise(function (ok, ko) {
       if (listo()) return ok();
-      var s = D.createElement('script'); s.src = src; s.async = true;
-      s.onload = function () { listo() ? ok() : ko(new Error(src)); }; s.onerror = function () { ko(new Error(src)); };
+      var s = D.createElement('script'); s.src = otra ? src + (src.indexOf('?') < 0 ? '?' : '&') + 'r=' + Date.now() : src; s.async = true;
+      s.onload = function () { listo() ? ok() : ko(new Error(src)); };
+      s.onerror = function () {
+        try { s.parentNode.removeChild(s); } catch (e) { /* ya no está */ }
+        if (otra) return ko(new Error(src));
+        setTimeout(function () { cargaJS(src, listo, D, true).then(ok, ko); }, 1500);
+      };
       (D.head || D.documentElement).appendChild(s);
     });
   }

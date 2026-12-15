@@ -93,6 +93,13 @@
   function trabajoExcel() {
     var MAXI = 20, MAXB = 3 * 1024 * 1024, EMU = 9525;
     function dos(n) { return (n < 10 ? '0' : '') + n; }
+    // el lector que no carga (la red, o justo en ese momento se publica una versión nueva del portal) se vuelve a pedir una
+    // vez a los 1.5 s; si tampoco, sale el aviso de siempre (revisión nocturna del 15-dic-2026: el 14-dic la vista previa de
+    // un Excel en el Chat falló así una vez y al volver a abrirlo ya salía)
+    async function trae(u) {
+      try { importScripts(u); }
+      catch (x) { await new Promise(function (ok) { setTimeout(ok, 1500); }); importScripts(u + (u.indexOf('?') < 0 ? '?' : '&') + 'r=' + Date.now()); }
+    }
     // ---- colores de Excel: directos (ARGB), del tema del libro (con su «tinte») o de la paleta vieja (indexados)
     var IDX = ['000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF', '000000', 'FFFFFF', 'FF0000', '00FF00',
       '0000FF', 'FFFF00', 'FF00FF', '00FFFF', '800000', '008000', '000080', '808000', '800080', '008080', 'C0C0C0', '808080', '9999FF',
@@ -231,7 +238,7 @@
     self.onmessage = async function (e) {
       var F = e.data.F, K = e.data.K;
       try {
-        importScripts(e.data.url);
+        await trae(e.data.url);
         var op = { cellDates: true, sheetRows: F + 1, raw: e.data.s != null };
         var wb = e.data.s != null ? XLSX.read(e.data.s, Object.assign({ type: 'string' }, op)) : XLSX.read(e.data.b, Object.assign({ type: 'array' }, op));
         var ocultas = 0, hojas = [], lim = {}, previas = [];
@@ -252,7 +259,7 @@
         var fmt = null;
         if (e.data.fmt && e.data.b && previas.length) {
           try {
-            importScripts(e.data.fmt);
+            await trae(e.data.fmt);
             fmt = await Promise.race([formatos(e.data.b, lim), new Promise(function (ok) { setTimeout(function () { ok(null); }, 12000); })]);
           } catch (x) { fmt = null; }
         }

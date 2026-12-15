@@ -2,7 +2,7 @@
    que sean todos los reportes del menú Reportes del CRM, para que funcione todo de igual manera»).
    Una sola pieza: la página dice qué reporte es en <html data-al-dia="cartera|cartera-real|variaciones|activofijo|quo-carga">
    y esta pieza pone, arriba de todo, el mismo renglón: hasta cuándo está al día y de dónde sale. La hora la da la base
-   (rep_al_dia(), portal/sql/738_reportes_al_dia.sql: solo horas) y se vuelve a preguntar cada minuto. Solo lee: nunca
+   (rep_al_dia(), portal/sql/738_reportes_al_dia.sql: solo horas) y se vuelve a preguntar cada minuto mientras se ve. Solo lee: nunca
    escribe ni toca tablas. Si la base no contesta, el renglón no sale (la página sigue igual). */
 (function () {
   'use strict';
@@ -38,8 +38,17 @@
     }
     document.getElementById('al-dia-quo-h').textContent = 'Al día con Quo Contabilita: ' + txt;
   }
+  /* Una pantalla escondida no pregunta (revisión nocturna del 15-dic-2026: «Comprobar real» midió que las 5 pantallas de
+     Reportes, con su marco escondido, preguntaban cada minuto): PORTAL.aLaVista() dice si su marco se ve, como los demás
+     relojes del portal. Lo que no preguntó mientras estaba escondida lo pregunta al volver a verse (el marco cambia de
+     tamaño o quien la enseña la despierta), así la hora sale igual de al día que antes. */
+  var falta = false;
+  function seVe() {
+    try { return typeof P.aLaVista === 'function' ? P.aLaVista() : !document.hidden; } catch (e) { return !document.hidden; }
+  }
   function pide() {
-    if (document.hidden) return;
+    if (!seVe()) { falta = true; return; }
+    falta = false;
     Promise.resolve(P.listo).then(function () { return P.sb.rpc('rep_al_dia'); }).then(function (q) {
       var d = q && q.data;
       if (d && d[QUE]) pinta(d[QUE]);
@@ -49,4 +58,7 @@
   if (document.body) pide(); else document.addEventListener('DOMContentLoaded', pide);
   setInterval(pide, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) pide(); });
+  function vuelve() { if (falta) pide(); }
+  window.addEventListener('profase-despierta', vuelve);
+  window.addEventListener('resize', vuelve);
 })();
