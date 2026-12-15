@@ -7987,7 +7987,9 @@ const CQK_DEC={ cobrar:'Se le cobra su sistema', pasar_a_casa:'Pasa a interno si
 const CQK_SIS={ contabilita:'Contabilita', facturita:'Facturita', nominita:'Nominita', lexita:'Lexita' };
 const CQK_PS=[
   {k:'toca',   t:'Te toca',              d:'Lo que la base no decide sola: lo que llegó por una migración, las dudosas, quien quitó el acceso, quien no paga y los RFC con cuenta propia o en otra cuenta nuestra.', tono:'naranja', toca:true, f:function(x){ return x.toca.length>0; }},
-  {k:'regla',  t:'Sin confirmar',        d:'El tipo lo propuso la regla (con el acceso de DECOMSA, interno con cuenta; sin acceso, externo): confírmalo o corrígelo.', tono:'ambar', f:function(x){ return x.k==='c' && !x.confirmado; }},
+  {k:'regla',  t:'Sin confirmar',        d:'El tipo lo propuso la regla (con el acceso de DECOMSA, interno con cuenta; sin acceso, externo): confírmalo o corrígelo, también varias de una vez con «Confirmar lo que propone la base».', tono:'ambar', f:function(x){ return x.k==='c' && !x.confirmado; }},
+  // (15-dic-2026, orden de las cuentas, chat 2) los RFC internos sin cuenta que también tienen cuenta propia, en su pila
+  {k:'dos',    t:'RFC en dos lados',     d:'RFC internos sin cuenta que también tienen cuenta propia: decide si se queda en la cuenta nuestra o se pasa a su cuenta, también varios de una vez.', tono:'naranja', toca:true, f:function(x){ return x.k==='r' && x.toca.indexOf('tiene_cuenta')>=0; }},
   {k:'ext',    t:'Externos',             d:'Solo nos compraron el sistema: no son del despacho y trabajan solos, con todas las opciones.', tono:'azul', f:function(x){ return x.tipo==='externa'; }},
   {k:'cli',    t:'Internos con cuenta',  d:'Clientes del despacho que pagan su propia cuenta: pueden apoyarse en nosotros y también cambian sus datos (como subir sus sellos).', tono:'violeta', f:function(x){ return x.tipo==='cliente_despacho'; }},
   {k:'casa',   t:'Internos sin cuenta',  d:'Clientes del despacho que no pagan su cuenta: su RFC vive en una cuenta nuestra y los cambios los hacemos nosotros.', tono:'verde', f:function(x){ return x.tipo==='casa'; }}];
@@ -7996,7 +7998,7 @@ function cqkArma(d){
   (d.cuentas||[]).forEach(function(c){
     L.push({ id:'c:'+c.cuenta, k:'c', cuenta:c.cuenta, nombre:c.nombre||'', activa:c.activa!==false, origen:c.origen||'mano', acceso:!!c.acceso, paga:!!c.paga, rfcs:Number(c.rfcs)||0,
       sistemas:Object.keys(CQK_SIS).filter(function(s){ return c.sistemas&&c.sistemas[s]; }), tipo:c.tipo, propuesto:c.propuesto, confirmado:!!c.confirmado,
-      decision:c.decision||null, motivo:c.motivo||'', por:c.por||'', cuando:c.cuando||null, dudosa:c.dudosa||'', toca:Array.isArray(c.toca)?c.toca:[],
+      decision:c.decision||null, motivo:c.motivo||'', por:c.por||'', cuando:c.cuando||null, dudosa:c.dudosa||'', toca:Array.isArray(c.toca)?c.toca:[], deUna:c.de_una===true,
       correo:(c.correos&&c.correos.principal)||'', correos:(c.correos&&Array.isArray(c.correos.todos))?c.correos.todos:[] });
   });
   (d.rfcs||[]).forEach(function(r){
@@ -8131,19 +8133,44 @@ function cqkElegidas(){ return cqkBase().filter(function(x){ return CQK.sel[x.id
 function cqkSel(){
   const box=document.getElementById('cqk-sel'); if(!box) return;
   const E=cqkElegidas(), C=E.filter(function(x){ return x.k==='c'; }), R=E.filter(function(x){ return x.k==='r'; });
-  if(!E.length || cqAdmin()!=='hace'){ box.hidden=true; box.innerHTML=''; return; }
+  // (15-dic-2026) «Confirmar lo que propone la base» de varias a la vez: solo las que la base deja (de_una: nadie las ha
+  // confirmado y no son dudosas ni internas con cuenta que no pagan); las demás siguen una por una en su ficha
+  const CU=C.filter(function(x){ return x.deUna; }), dos=CQK.pila==='dos';
+  const sug=(CQK.pila==='toca'||CQK.pila==='regla')?CQK_LISTA.filter(function(x){ return x.k==='c' && x.deUna; })
+    : dos?CQK_LISTA.filter(function(x){ return x.k==='r'; }) : [];
+  if(cqAdmin()!=='hace' || (!E.length && !sug.length)){ box.hidden=true; box.innerHTML=''; return; }
   box.hidden=false;
+  if(!E.length){
+    box.innerHTML='<span class="cqk-sel-n">'+(dos?sug.length+(sug.length===1?' RFC espera':' RFC esperan')+' su decisión.':sug.length+(sug.length===1?' cuenta se puede':' cuentas se pueden')+' confirmar de una vez con lo que propone la base.')+'</span>'
+      +'<button type="button" class="btn sm" data-k="todas">'+(dos?'Escoger los '+sug.length:'Escoger las '+sug.length)+'</button>';
+    box.querySelector('[data-k="todas"]').onclick=function(){ sug.forEach(function(x){ CQK.sel[x.id]=true; }); cqkTabla(); };
+    return;
+  }
+  const una=C.length-CU.length;
   box.innerHTML='<span class="cqk-sel-n">Escogiste '+(C.length?C.length+(C.length===1?' cuenta':' cuentas'):'')+(C.length&&R.length?' y ':'')+(R.length?R.length+' RFC':'')+':</span>'
+    +(CU.length?'<button type="button" class="btn sm primary" data-k="confirma">Confirmar lo que propone la base ('+CU.length+')</button>':'')
     +(C.length?'<button type="button" class="btn sm" data-k="externa">Externo</button><button type="button" class="btn sm" data-k="cliente_despacho">Interno con cuenta</button><button type="button" class="btn sm" data-k="regla">Lo que diga la regla</button>':'')
-    +(R.length?'<button type="button" class="btn sm" data-k="se_queda">Es interno sin cuenta</button><button type="button" class="btn sm" data-k="pasar">Pasar a su cuenta</button><button type="button" class="btn sm" data-k="no_es">No es interno sin cuenta</button>':'')
-    +'<button type="button" class="btn sm" data-k="nada">Quitar lo escogido</button>';
+    +(R.length?'<button type="button" class="btn sm" data-k="se_queda">Es interno sin cuenta</button><button type="button" class="btn sm" data-k="pasar">Pasar a su cuenta</button>'+(dos?'':'<button type="button" class="btn sm" data-k="no_es">No es interno sin cuenta</button>'):'')
+    +(sug.length>E.length?'<button type="button" class="btn sm" data-k="todas">'+(dos?'Escoger los '+sug.length:'Escoger las '+sug.length+' que se confirman')+'</button>':'')
+    +'<button type="button" class="btn sm" data-k="nada">Quitar lo escogido</button>'
+    +(CU.length&&una?'<span class="cq-mu">'+una+(una===1?' de las escogidas no se confirma':' de las escogidas no se confirman')+' de una vez (dudosas, internas con cuenta que no pagan o ya confirmadas): ábrelas una por una.</span>':'');
   box.querySelectorAll('button[data-k]').forEach(function(b){ b.onclick=function(){
     const k=b.getAttribute('data-k');
     if(k==='nada'){ CQK.sel={}; cqkTabla(); return; }
+    if(k==='todas'){ sug.forEach(function(x){ CQK.sel[x.id]=true; }); cqkTabla(); return; }
+    if(k==='confirma'){
+      cqkManda({accion:'tip_confirma', cuentas:CU.map(function(x){ return x.cuenta; })}, b, function(d){
+        CU.forEach(function(x){ delete CQK.sel[x.id]; });
+        const sal=Number(d.saltadas)||0;
+        return 'Listo: '+(d.cambiadas||0)+(Number(d.cambiadas)===1?' cuenta confirmada':' cuentas confirmadas')+' con lo que propone la base.'
+          +(sal?' '+sal+' no se confirmaron porque ya cambiaron (dudosas, que no pagan o ya confirmadas): ábrelas una por una.':'')+' Lo que sigue: revisa la pila «Te toca».'; });
+      return;
+    }
     const pide=(k==='se_queda'||k==='pasar'||k==='no_es')?{accion:'tip_rfc', rfcs:R.map(function(x){ return x.rfc; }), decision:k}
       : k==='regla'?{accion:'tip_regla', cuentas:C.map(function(x){ return x.cuenta; })}
       : {accion:'tip_marca', cuentas:C.map(function(x){ return x.cuenta; }), tipo:k};
-    cqkManda(pide, b, function(d){ CQK.sel={}; return 'Listo: '+(d.cambiadas||0)+' cambiados. Lo que sigue: revisa la pila «Te toca».'; });
+    cqkManda(pide, b, function(d){ CQK.sel={};
+      return 'Listo: '+(d.cambiadas||0)+' cambiados. Lo que sigue: '+(k==='pasar'?'pásalos de verdad en QUO › Clientes Quo, abre la cuenta del cliente › «Pasar RFC de la casa».':'revisa la pila «Te toca».'); });
   }; });
 }
 function cqkManda(pide, b, listo){
@@ -8228,6 +8255,7 @@ function cqkComo(){
     +'<p><b>La regla propone</b>: con el acceso de DECOMSA, interno con cuenta; sin acceso, externo. Tú confirmas o corriges (también varias de una vez con las casillas); lo que confirmas a mano la regla ya no lo cambia y queda en la bitácora.</p>'
     +'<p><b>Internos sin cuenta</b>: salen los RFC de las 15 cuentas nuestras, con la cuenta donde viven y la cuenta maestra de Gold de donde vinieron. Los de DECOMSA ya cuentan como internos sin cuenta; los de otra cuenta nuestra salen en «Te toca» hasta que escojas «Es interno sin cuenta», «Pasar a su cuenta» o «No es interno sin cuenta» (por ejemplo, una empresa nuestra que no es cliente).</p>'
     +'<p><b>Te toca</b>: lo que llegó por una migración (Gold o la Facturita de antes: cada migración pregunta su tipo y avisa en la campanita), las dudosas, el interno con cuenta que nos quitó el acceso (no cambia solo: tú decides), el que no paga su sistema (cobrarle, pasarlo a interno sin cuenta o dejarlo pendiente) y los RFC con cuenta propia o en otra cuenta nuestra.</p>'
+    +'<p><b>Varias de una vez</b>: en «Te toca» y en «Sin confirmar», «Escoger las N» escoge las que se pueden confirmar juntas y «Confirmar lo que propone la base» las confirma en un solo paso (cada una queda en la bitácora como si la hubieras confirmado a mano). Las dudosas, el interno con cuenta que no paga y el que quitó el acceso siguen una por una en su ficha. En «RFC en dos lados» salen los RFC internos sin cuenta que también tienen cuenta propia: escógelos y decide «Es interno sin cuenta» o «Pasar a su cuenta»; pasarlos de verdad sigue siendo en la cuenta del cliente › «Pasar RFC de la casa».</p>'
     +'<p><b>Correo de antes</b>: el que traía de Gold (el del contacto de su cuenta maestra) o de la Facturita de antes (el de su administrador); en la ficha y en el Excel salen todos. El buscador también lo encuentra.</p>'
     +'<p>Las cuentas nuestras (la casa y las que llevan etiqueta de área) no llevan tipo: están en «Más ▾ › Nuestras cuentas». Qué ve o deja de ver cada tipo no se decide aquí.</p>',
     '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
