@@ -997,6 +997,7 @@ tr.total-row td{border-top:1px solid var(--line);font-weight:700;color:var(--ink
 .cqg-falta.bad{color:var(--bad)}.cqg-falta.warn{color:var(--warn)}.cqg-falta.ok{color:var(--ok)}
 /* «Tipos de cuenta» (3-dic-2026): la casilla de cada renglón y la barra de lo escogido */
 .cqk-correo{overflow-wrap:anywhere;min-width:160px}.cqk-chk{width:34px;text-align:center}.cqk-chk input{width:18px;height:18px;cursor:pointer}
+.cqi-tot{margin:0 0 10px}
 .cqk-sel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
 .cqk-sel-n{font-weight:760;font-size:.82rem;margin-right:4px}
 .cqg-est{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 2px}
@@ -1705,7 +1706,8 @@ const MODULOS=[
   {id:'cq',       label:'Clientes Quo'},
   {id:'cqp',      label:'Prospectos'},   // una ficha por persona con su etapa (4-dic-2026): los mismos que ven las solicitudes
   {id:'cqg',      label:'Cobros por confirmar'},
-  {id:'cqk',      label:'Tipos de cuenta'},   // externo, interno con cuenta o interno sin cuenta (Fernando Cadengo, 3-dic-2026): solo la dirección
+  {id:'cqk',      label:'Tipos de cuenta'},
+  {id:'cqi',      label:'Información de las cuentas'},   // lo que tenemos de cada cuenta, solo números (orden de las cuentas 4 de 5, 15-dic-2026): solo la dirección   // externo, interno con cuenta o interno sin cuenta (Fernando Cadengo, 3-dic-2026): solo la dirección
   {id:'cqt',      label:'Para timbrar'},   // los RFC traídos de la Facturita de antes que todavía no pueden timbrar (3-dic-2026): solo la dirección   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
   {id:'panel',    label:'Panel', mas:true},
   {id:'clientes', label:'Padrón y grupos', mas:true},
@@ -8406,6 +8408,235 @@ async function cqkExcel(b){
   b.disabled=false;
 }
 
+/* ---------- «Información de las cuentas» (orden de las cuentas 4 de 5; Fernando Cadengo, 15-dic-2026, «sí, así es») ----------
+   Lo que tenemos de cada cuenta de Quo, solo en números y sí/no: sus RFC, sus usuarios por sistema, el primer y el último mes con
+   XML y con pólizas, sus timbradas de verdad, sellos y e.firma vigentes, Nominita y si lo de Gold está completo o le falta. Lo
+   cuenta la base de Quo (una tabla resumen que se llena de madrugada) y llega por la función quo-clientes (acciones inf_lista e
+   inf_cuenta). El nombre, el tipo, de dónde vino y los
+   sistemas salen de «Tipos de cuenta» (una sola versión: cqkCarga). Solo la dirección; Héctor Nava Ramos solo ve. */
+const CQI={ d:null, err:'', prom:null, pila:'', q:'', f:{tipo:[], origen:[], sis:[], gold:[]}, ui:null, fx:null, pg:null };
+let CQI_LISTA=[];
+const CQI_GOLD={ completo:'Completo', le_falta:'Le falta', no:'No vino de Gold', sin:'Sin contar' };
+const CQI_PS=[
+  {k:'gold',   t:'Le falta de Gold',    d:'Vinieron de Gold y a alguno de sus RFC todavía le falta algo por traer o revisar (la mudanza lo completa sola).', tono:'naranja', f:function(x){ return cqiGold(x)==='le_falta'; }},
+  {k:'sello',  t:'Sin sellos',          d:'Tienen RFC pero ninguno con su certificado de sello vigente: no pueden timbrar facturas ni recibos de nómina de verdad.', tono:'naranja', f:function(x){ return !!x.i && x.i.sellos && x.i.sellos.de>0 && !x.i.sellos.con; }},
+  {k:'efirma', t:'Sin e.firma',         d:'Tienen RFC pero ninguno con su e.firma vigente: no se pueden bajar sus XML del SAT.', tono:'ambar', f:function(x){ return !!x.i && x.i.efirma && x.i.efirma.de>0 && !x.i.efirma.con; }},
+  {k:'xml',    t:'Sin XML',             d:'Tienen RFC pero todavía no tienen ningún XML (ni en sincronizar ni en el tablero).', tono:'azul', f:function(x){ return !!x.i && x.i.rfcs>0 && !(x.i.xml&&x.i.xml.desde); }},
+  {k:'usr',    t:'Sin usuarios',        d:'Nadie de su gente entra a ninguno de sus sistemas.', tono:'violeta', f:function(x){ return !!x.i && !cqiUsrTotal(x.i); }},
+  {k:'sin',    t:'Sin contar todavía',  d:'Todavía no se cuentan (se cuentan solas cada madrugada); en su ficha, «Volver a contar» la cuenta al momento.', tono:'verde', f:function(x){ return !x.i; }}];
+function cqiUsrTotal(i){ const u=(i&&i.usuarios)||{}; return (Number(u.contabilita)||0)+(Number(u.facturita)||0)+(Number(u.nominita)||0)+(Number(u.lexita)||0); }
+function cqiGold(x){ return !x.i?'sin':(x.i.gold&&x.i.gold.estado)||'no'; }
+function cqiMes(m){ const s=String(m||''); return /^\d{4}-\d{2}$/.test(s)?s.slice(5)+'/'+s.slice(0,4):''; }
+function cqiRango(r){ return r&&r.desde?cqiMes(r.desde)+' a '+cqiMes(r.hasta):'Ninguno'; }
+function cqiNde(o){ return o&&o.de?(o.con||0)+' de '+o.de:'—'; }
+function cqiUsrTxt(i){ const u=(i&&i.usuarios)||{}; return 'C '+(u.contabilita||0)+' · F '+(u.facturita||0)+' · N '+(u.nominita||0)+' · L '+(u.lexita||0); }
+function cqiGoldTxt(x){ const g=cqiGold(x); if(g==='le_falta') return 'Le falta ('+(x.i.gold.completos||0)+' de '+(x.i.gold.de||0)+' RFC completos)';
+  if(g==='completo') return 'Completo ('+(x.i.gold.de||0)+' RFC)'; return CQI_GOLD[g]; }
+function cqiCarga(forzar){
+  if(CQI.d && !forzar) return Promise.resolve(CQI.d);
+  if(CQI.prom && !forzar) return CQI.prom;
+  const pr=CQI.prom=cqaPide({accion:'inf_lista'}).then(function(d){
+      const m={}; (d.filas||[]).forEach(function(f){ if(f && f.cuenta!=null) m[String(f.cuenta)]=f; });
+      CQI.d={ al:d.al||null, prom:d.ms_promedio, m:m }; CQI.err=''; return CQI.d; })
+    .catch(function(e){ CQI.err=cqaFalla(e, 'traer la información de las cuentas'); throw e; })
+    .finally(function(){ if(CQI.prom===pr) CQI.prom=null; });
+  return pr;
+}
+/** Una fila por cuenta: las de clientes (de «Tipos de cuenta») y las nuestras, con lo que contó la base */
+function cqiBase(){
+  if(!CQK.d) return [];
+  const m=(CQI.d&&CQI.d.m)||{}, L=[];
+  cqkBase().forEach(function(x){ if(x.k!=='c') return;
+    L.push({ id:x.cuenta, nombre:x.nombre, activa:x.activa, tipo:x.tipo, confirmado:x.confirmado, origen:x.origen, sistemas:x.sistemas, i:m[String(x.cuenta)]||null }); });
+  (CQK.d.nuestras||[]).forEach(function(c){
+    const d=ctaDatos(c.cuenta);
+    L.push({ id:c.cuenta, nombre:c.nombre||'', activa:true, tipo:'nuestra', confirmado:true, origen:'casa',
+      sistemas:d.sis?CQ_SIS.filter(function(s, k){ return d.sis[k]&&d.sis[k].si; }).map(function(s){ return s[0]; }):[], i:m[String(c.cuenta)]||null }); });
+  return L;
+}
+function cqiTipoTxt(x){ return x.tipo==='nuestra'?'Cuenta nuestra':(CQK_TIPO[x.tipo]||'Sin tipo')+(x.confirmado?'':' (propuesto)'); }
+function cqiVis(){
+  const q=String(CQI.q||'').trim().toLowerCase(), pl=CQI_PS.find(function(z){ return z.k===CQI.pila; }), f=CQI.f, B=cqiBase();
+  let num=ctaBuscaNum(CQI.q); if(num && !B.some(function(x){ return ctaCoincide(x.id, num); })) num=null;
+  return B.filter(function(x){
+    if(num && !ctaCoincide(x.id, num)) return false;
+    if(pl && !pl.f(x)) return false;
+    if(f.tipo.length && f.tipo.indexOf(x.tipo)<0) return false;
+    if(f.origen.length && f.origen.indexOf(x.origen)<0) return false;
+    if(f.sis.length && !f.sis.some(function(s){ return x.sistemas.indexOf(s)>=0; })) return false;
+    if(f.gold.length && f.gold.indexOf(cqiGold(x))<0) return false;
+    if(!num && q && (x.id+' '+x.nombre+' '+ctaTxt(x.id, {nombre:x.nombre})).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  });
+}
+function cqiVista(v){
+  if(!v.querySelector('#cqi-root')){
+    if(CQI.fx){ try{ CQI.fx.destruye(); }catch(e){} CQI.fx=null; }
+    v.innerHTML='<div id="cqi-root"><div id="cqi-barra"></div><div id="cqi-aviso" class="cq-aviso" role="status" hidden></div><div id="cqi-pilas"></div>'
+      +'<section class="card cq-card" id="cqi-card"><div class="card-head"><h2 id="cqi-tit">Información de las cuentas</h2><span id="cqi-n" class="hint"></span></div>'
+      +'<div id="cqi-tot" class="cq-mu cqi-tot"></div>'
+      +'<div class="tablescroll"><table class="cq-t" id="cqi-t"><thead><tr><th>Cuenta</th><th>Tipo</th><th>RFC</th><th>Usuarios</th><th>XML</th><th>Pólizas</th>'
+      +'<th>Timbradas</th><th>Sellos vigentes</th><th>e.firma vigente</th><th>Nominita</th><th>Gold</th></tr></thead>'
+      +'<tbody id="cqi-tb"></tbody></table></div><nav class="pgn" id="cqi-pg"></nav></section></div>';
+    cqiBarra();
+  }
+  if(!CQ.d && !CQ.cargando) cqCarga();
+  if(CQ.d && cqAdmin()){ if(!CQK.d && !CQK.prom) cqkCarga().then(cqiPinta, cqiPinta); if(!CQI.d && !CQI.prom) cqiCarga().then(cqiPinta, cqiPinta); }
+  cqiPinta();
+}
+function cqiBarra(){
+  const xl=document.createElement('button'); xl.type='button'; xl.className='btn'; xl.setAttribute('data-excel',''); xl.textContent='Excel';
+  xl.onclick=function(){ cqiExcel(xl); };
+  const mk=function(t, fn){ const b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=t; b.onclick=fn; return b; };
+  const cuenta=function(fn){ return cqiBase().filter(fn).length; };
+  const TIP=Object.assign({}, CQK_TIPO, {nuestra:'Cuenta nuestra'}); delete TIP.casa; delete TIP.no_es;
+  const ORI=Object.assign({}, CQK_ORIGEN, {casa:'Cuenta nuestra'});
+  CQI.ui=window.PROFASE_PILAS.barra(document.getElementById('cqi-barra'), {
+    caja:true,
+    buscar:{ id:'cqi-q', placeholder:'Número o nombre de la cuenta (Contabilita, Gold o Facturita de antes)', alEscribir:function(q){ CQI.q=q; if(CQI.pg) CQI.pg.inicio(); cqiPinta(); } },
+    filtros:{ grupos:[{ t:'INFORMACIÓN DE LAS CUENTAS', campos:[
+        { k:'tipo', t:'TIPO', tipo:'varios', lista:true, opciones:function(){ return Object.keys(TIP).map(function(k){ return {v:k, t:TIP[k].toUpperCase(), n:cuenta(function(x){ return x.tipo===k; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQI.f.tipo; }, pon:function(v){ CQI.f.tipo=v; } },
+        { k:'origen', t:'DE DÓNDE VINO', tipo:'varios', lista:true, opciones:function(){ return Object.keys(ORI).map(function(k){ return {v:k, t:ORI[k].toUpperCase(), n:cuenta(function(x){ return x.origen===k; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQI.f.origen; }, pon:function(v){ CQI.f.origen=v; } },
+        { k:'sis', t:'SISTEMA', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQK_SIS).map(function(k){ return {v:k, t:('Quo '+CQK_SIS[k]).toUpperCase(), n:cuenta(function(x){ return x.sistemas.indexOf(k)>=0; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQI.f.sis; }, pon:function(v){ CQI.f.sis=v; } },
+        { k:'gold', t:'GOLD', tipo:'varios', lista:true, opciones:function(){ return Object.keys(CQI_GOLD).map(function(k){ return {v:k, t:CQI_GOLD[k].toUpperCase(), n:cuenta(function(x){ return cqiGold(x)===k; })}; }).filter(function(o){ return o.n; }); },
+          valor:function(){ return CQI.f.gold; }, pon:function(v){ CQI.f.gold=v; } }]}],
+      cambio:function(){ if(CQI.pg) CQI.pg.inicio(); cqiPinta(); }, limpiar:function(){ CQI.f={tipo:[], origen:[], sis:[], gold:[]}; },
+      resultados:function(){ return 'VER '+cqiVis().length+' CUENTAS'; } },
+    botones:[xl],
+    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); }), mk('Tipos de cuenta', function(){ tipoIrA(''); })],
+         [mk('Volver a traer lo de Quo', function(){ CQI.err=''; Promise.all([cqkCarga(true), cqiCarga(true)]).then(cqiPinta, cqiPinta); cqiPinta(); }),
+          mk('Cómo se lee esta pantalla', cqiComo)]] });
+  CQI.fx=CQI.ui && CQI.ui.f;
+  try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
+  CQI.pg=window.PROFASE_PAGINAS.crea({ donde:document.getElementById('cqi-pg'), clave:'clientes-quo-info', nombre:'Cuentas',
+    arriba:document.getElementById('cqi-card'), cambio:cqiTabla });
+  const tb=document.getElementById('cqi-tb');
+  tb.addEventListener('click', function(ev){ const tr=ev.target.closest('tr[data-c]'); if(tr) cqiFicha(tr.getAttribute('data-c')); });
+  tb.addEventListener('keydown', function(ev){ if(ev.key!=='Enter' && ev.key!==' ') return;
+    const tr=ev.target.closest('tr[data-c]'); if(tr){ ev.preventDefault(); cqiFicha(tr.getAttribute('data-c')); } });
+}
+function cqiPinta(){
+  const root=document.getElementById('cqi-root'); if(!root) return;
+  const av=document.getElementById('cqi-aviso'), ad=cqAdmin(), err=CQ.err||CQK.err||CQI.err;
+  if(CQ.d && !ad){ av.hidden=false; av.className='cq-aviso mal'; av.textContent='Tu usuario no ve «Información de las cuentas». Qué hacer: pídeselo a la dirección.'; root.querySelector('#cqi-card').hidden=true; return; }
+  if(CQ.d && ad){ if(!CQK.d && !CQK.prom && !CQK.err) cqkCarga().then(cqiPinta, cqiPinta); if(!CQI.d && !CQI.prom && !CQI.err) cqiCarga().then(cqiPinta, cqiPinta); }
+  if(err && !(CQK.d && CQI.d)){ av.hidden=false; av.className='cq-aviso mal'; av.innerHTML=esc(err)+' <button type="button" class="btn sm" id="cqi-otra">Volver a intentar</button>';
+    document.getElementById('cqi-otra').onclick=function(){ CQK.err=''; CQI.err=''; Promise.all([CQK.d?CQK.d:cqkCarga(true), cqiCarga(true)]).then(cqiPinta, cqiPinta); cqiPinta(); }; }
+  else if(!(CQK.d && CQI.d)){ av.hidden=false; av.className='cq-aviso'; av.textContent='Trayendo de Quo la información de las cuentas…'; }
+  else { av.hidden=false; av.className='cq-aviso'; av.textContent=(CQI.d.al?'Contada el '+cqCuando(CQI.d.al)+' (se vuelve a contar sola cada madrugada; una cuenta al momento, en su ficha con «Volver a contar»).'
+      :'Todavía no se cuenta ninguna: se cuentan solas esta madrugada. Qué hacer: si necesitas una ya, ábrela y pica «Volver a contar».')+' Solo números: ningún dato de sus clientes.'; }
+  const b=cqiBase();
+  window.PROFASE_PILAS.pinta(document.getElementById('cqi-pilas'), {
+    titulo:'Tu trabajo · lo que conviene revisar', meta:(CQK.d && CQI.d)?cqiTotales(b):'',
+    pilas:(CQK.d && CQI.d)?CQI_PS.map(function(z){ const n=b.filter(z.f).length; return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:n, on:CQI.pila===z.k}; }):[],
+    alPicar:function(k){ CQI.pila=CQI.pila===k?'':k; if(CQI.pg) CQI.pg.inicio(); cqiPinta(); } });
+  const pl=CQI_PS.find(function(z){ return z.k===CQI.pila; });
+  document.getElementById('cqi-tit').textContent=pl?pl.t:'Información de las cuentas';
+  CQI_LISTA=cqiVis();
+  if(CQI.fx){ try{ CQI.fx.pinta(); }catch(e){} }
+  cqiTabla();
+}
+/** Los totales de lo que se ve, arriba de la lista (todo a la mano) */
+function cqiTotales(L){
+  let rfc=0, timb=0, trab=0, usr=0;
+  L.forEach(function(x){ if(!x.i) return; rfc+=Number(x.i.rfcs)||0; timb+=Number(x.i.timbradas)||0; trab+=Number(x.i.nominita&&x.i.nominita.trabajadores)||0; usr+=cqiUsrTotal(x.i); });
+  return L.length+' cuentas · '+rfc.toLocaleString('es-MX')+' RFC · '+usr.toLocaleString('es-MX')+' usuarios · '+timb.toLocaleString('es-MX')+' timbradas de verdad · '+trab.toLocaleString('es-MX')+' trabajadores en Nominita';
+}
+function cqiTabla(){
+  const tb=document.getElementById('cqi-tb'); if(!tb) return;
+  const L=CQI_LISTA, pag=CQI.pg?CQI.pg.corta(L):L, listo=!!(CQK.d && CQI.d);
+  document.getElementById('cqi-n').textContent=listo?L.length+' de '+cqiBase().length:'';
+  document.getElementById('cqi-tot').textContent=listo?cqiTotales(L):'';
+  if(!listo){ tb.innerHTML='<tr><td colspan="11" class="cq-vacio">'+((CQK.err||CQI.err)?esc(CQK.err||CQI.err):'Trayendo de Quo…')+'</td></tr>'; return; }
+  if(!L.length){ tb.innerHTML='<tr><td colspan="11" class="cq-vacio">'+(cqiBase().length?'Ninguna con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todavía no hay cuentas en Quo.')+'</td></tr>'; return; }
+  const n=function(v){ return '<td class="num" data-orden="'+(Number(v)||0)+'">'+(Number(v)||0).toLocaleString('es-MX')+'</td>'; };
+  const ra=function(r){ return '<td data-orden="'+esc((r&&r.desde)||'')+'">'+(r&&r.desde?esc(cqiRango(r)):'<span class="cq-mu">Ninguno</span>')+'</td>'; };
+  const nd=function(o){ return '<td data-orden="'+(o&&o.de?(o.con||0)/o.de:-1)+'">'+(o&&o.de?(!o.con?'<span class="cqg-falta warn">'+esc(cqiNde(o))+'</span>':esc(cqiNde(o))):'<span class="cq-mu">—</span>')+'</td>'; };
+  tb.innerHTML=pag.map(function(x){
+    const i=x.i, g=cqiGold(x);
+    const cta='<td>'+ctaHtml(x.id, {nombre:x.nombre, activa:x.activa})+'</td><td>'+esc(cqiTipoTxt(x))+'</td>';
+    if(!i) return '<tr data-c="'+esc(x.id)+'" tabindex="0">'+cta+'<td colspan="9" class="cq-mu">Sin contar todavía: se cuenta sola esta madrugada, o ábrela y pica «Volver a contar».</td></tr>';
+    return '<tr data-c="'+esc(x.id)+'" tabindex="0">'+cta+n(i.rfcs)
+      +'<td data-orden="'+cqiUsrTotal(i)+'" title="Contabilita, Facturita, Nominita y Lexita">'+cqiUsrTxt(i).split(' · ').map(x=>'<span style="white-space:nowrap">'+esc(x)+'</span>').join(' · ')+'</td>'
+      +ra(i.xml)+ra(i.polizas)+n(i.timbradas)+nd(i.sellos)+nd(i.efirma)
+      +'<td data-orden="'+((i.nominita&&i.nominita.trabajadores)||0)+'">'+(i.nominita&&i.nominita.empresas?esc(i.nominita.empresas+' empresa'+(i.nominita.empresas===1?'':'s')+' · '+(i.nominita.trabajadores||0)+' trabajadores'):'<span class="cq-mu">—</span>')+'</td>'
+      +'<td data-orden="'+esc(g)+'">'+(g==='le_falta'?'<span class="cqg-falta warn">'+esc(cqiGoldTxt(x))+'</span>':g==='completo'?'<span class="cqg-falta ok">'+esc(cqiGoldTxt(x))+'</span>':'<span class="cq-mu">'+esc(cqiGoldTxt(x))+'</span>')+'</td></tr>';
+  }).join('');
+}
+function cqiFicha(id){
+  const x=cqiBase().find(function(r){ return String(r.id)===String(id); }); if(!x) return;
+  const i=x.i, kv=function(k, v){ return '<tr><th>'+esc(k)+'</th><td>'+v+'</td></tr>'; };
+  let cuerpo='<table class="cq-t cqg-kv"><tbody>'+kv('Cuenta', ctaHtml(x.id, {nombre:x.nombre, activa:x.activa}))+kv('Tipo', esc(cqiTipoTxt(x)));
+  if(!i) cuerpo+=kv('Información', '<span class="cq-mu">Sin contar todavía. Qué hacer: pica «Volver a contar».</span>');
+  else {
+    const u=i.usuarios||{};
+    cuerpo+=kv('RFC', esc(i.rfcs))
+      +kv('Usuarios', esc('Contabilita '+(u.contabilita||0)+' · Facturita '+(u.facturita||0)+' · Nominita '+(u.nominita||0)+' · Lexita '+(u.lexita||0)))
+      +kv('XML', esc(i.xml&&i.xml.desde?'Del '+cqiMes(i.xml.desde)+' al '+cqiMes(i.xml.hasta):'Ninguno todavía'))
+      +kv('Pólizas', esc(i.polizas&&i.polizas.desde?'Del '+cqiMes(i.polizas.desde)+' al '+cqiMes(i.polizas.hasta):'Ninguna todavía'))
+      +kv('Timbradas de verdad', esc((Number(i.timbradas)||0).toLocaleString('es-MX')+' en Quo Facturita (vigentes o ya canceladas)'))
+      +kv('Sellos vigentes', esc(i.sellos&&i.sellos.de?(i.sellos.con||0)+' de sus '+i.sellos.de+' RFC':'No tiene RFC'))
+      +kv('e.firma vigente', esc(i.efirma&&i.efirma.de?(i.efirma.con||0)+' de sus '+i.efirma.de+' RFC':'No tiene RFC'))
+      +kv('Quo Nominita', esc(i.nominita&&i.nominita.empresas?i.nominita.empresas+' empresa'+(i.nominita.empresas===1?'':'s')+' con '+(i.nominita.trabajadores||0)+' trabajadores activos':'Sin empresas'))
+      +kv('Gold', esc(cqiGoldTxt(x))+(cqiGold(x)==='le_falta'?'<br><span class="cq-mu">La mudanza lo completa sola; aquí solo se ve.</span>':''))
+      +kv('Contada', esc(cqCuando(i.al)));
+  }
+  cuerpo+='</tbody></table>';
+  const pie='<button class="btn primary" data-cuenta>Volver a contar</button><button class="btn" data-tipo>Ver su tipo</button><button class="btn" data-cerrar>Cerrar</button>';
+  abrirModal('Información de la cuenta', ctaTxt(x.id, {nombre:x.nombre, corto:true}), cuerpo, pie, 'Información de las cuentas');
+  const sc=(VENT&&VENT.scrim)||document;
+  const bt=sc.querySelector('.sg-foot [data-tipo]'); if(bt) bt.onclick=function(){ tipoIrA(x.id); };
+  const bc=sc.querySelector('.sg-foot [data-cuenta]'); if(bc) bc.onclick=function(){
+    bc.disabled=true;
+    cqaPide({accion:'inf_cuenta', cuenta:x.id}).then(function(d){
+      if(d && d.fila && CQI.d) CQI.d.m[String(x.id)]=d.fila;
+      cerrarOverlay(); cqiPinta(); cqiFicha(x.id);
+      avisar('Listo: la Cuenta '+x.id+' quedó contada al momento. Lo que sigue: revisa sus números o regresa a la lista.');
+    }, function(e){ avisar(cqaFalla(e, 'volver a contar la cuenta')); }).finally(function(){ bc.disabled=false; });
+  };
+}
+function cqiComo(){
+  abrirModal('Cómo se lee esta pantalla', 'Lo que tenemos de cada cuenta de Quo, solo en números.',
+    '<p>Cada cuenta (las de los clientes y las nuestras) con su número de Contabilita primero y, al lado, su cuenta de Gold y su grupo de la Facturita de antes. Solo números y sí/no: ningún dato de sus clientes.</p>'
+    +'<p><b>RFC</b> y <b>Usuarios</b> (C Contabilita, F Facturita, N Nominita, L Lexita; solo su gente activa). <b>XML</b> y <b>Pólizas</b>: el primer y el último mes que tiene (la apertura y el cierre del año no cuentan como mes). <b>Timbradas</b>: sus facturas timbradas de verdad en Quo Facturita, también las traídas de la de antes.</p>'
+    +'<p><b>Sellos vigentes</b> y <b>e.firma vigente</b>: cuántos de sus RFC los tienen. <b>Nominita</b>: sus empresas y trabajadores activos. <b>Gold</b>: si vino de Gold, si sus RFC ya están completos (pasados y revisados) o a cuántos les falta; la mudanza lo completa sola.</p>'
+    +'<p>Se cuenta sola cada madrugada; una cuenta al momento, en su ficha con «Volver a contar». Las pilas juntan lo que conviene revisar y FILTROS deja escoger por tipo, de dónde vino, sistema y Gold. Aquí nada cambia el tipo ni lo que ve cada cuenta.</p>',
+    '<button class="btn" data-cerrar>Entendido</button>', 'Ayuda');
+}
+async function cqiExcel(b){
+  const L=window.PROFASE_ORDEN&&PROFASE_ORDEN.lista?PROFASE_ORDEN.lista(document.getElementById('cqi-t'), CQI_LISTA):CQI_LISTA;
+  b.disabled=true;
+  try{
+    const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Información de las cuentas'), ws=wb.addWorksheet('Información de las cuentas');
+    const head=['Cuenta','Nombre','Gold y Facturita de antes','Tipo','De dónde vino','RFC','Usuarios Contabilita','Usuarios Facturita','Usuarios Nominita','Usuarios Lexita',
+      'XML desde','XML hasta','Pólizas desde','Pólizas hasta','Timbradas de verdad','RFC con sello vigente','RFC con e.firma vigente','Empresas en Nominita','Trabajadores activos','Gold','Contada'];
+    ws.columns=[12,34,40,22,26,8,12,12,12,12,11,11,11,11,12,14,14,12,12,30,18].map(function(w){ return {width:w}; });
+    const f0=MK.encabezado(wb, ws, head.length, { titulo:'Quo · Información de las cuentas', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), cqiTotales(L)] });
+    ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
+    L.forEach(function(x, k){ const i=x.i||{}, u=i.usuarios||{}, d=ctaDatos(x.id);
+      ws.getRow(f0+1+k).values=['Cuenta '+x.id, x.nombre, [d.gold&&d.gold.length?'Gold: '+d.gold.join(', '):'', d.grupo?'Facturita de antes: grupo '+d.grupo:''].filter(Boolean).join(' · '),
+        cqiTipoTxt(x), x.tipo==='nuestra'?'Cuenta nuestra':(CQK_ORIGEN[x.origen]||x.origen||''),
+        x.i?i.rfcs:'', x.i?u.contabilita||0:'', x.i?u.facturita||0:'', x.i?u.nominita||0:'', x.i?u.lexita||0:'',
+        cqiMes(i.xml&&i.xml.desde), cqiMes(i.xml&&i.xml.hasta), cqiMes(i.polizas&&i.polizas.desde), cqiMes(i.polizas&&i.polizas.hasta),
+        x.i?i.timbradas||0:'', x.i?cqiNde(i.sellos):'', x.i?cqiNde(i.efirma):'', x.i?(i.nominita&&i.nominita.empresas)||0:'', x.i?(i.nominita&&i.nominita.trabajadores)||0:'',
+        cqiGoldTxt(x), x.i?cqCuando(i.al):'Sin contar']; });
+    if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
+    ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
+    await MK.guardar(wb, 'Información de las cuentas.xlsx');
+  }catch(e){ avisar(cqaFalla(e, 'bajar el Excel')); }
+  finally{ b.disabled=false; }
+}
+window.__cqiAbre=function(pila){
+  if(!cqAdmin() && CQ.d) return false;
+  CQI.pila=CQI_PS.some(function(z){ return z.k===pila; })?pila:'';
+  if(CQI.pg) CQI.pg.inicio();
+  if(vista!=='cqi'){ vista='cqi'; render(); window.scrollTo(0,0); } else cqiPinta();
+  return true;
+};
+
 // desde la campanita, la ventana obligatoria o el Inicio (quo_tab.js): «gold» abre esta pantalla y «gold:<id>», ese cobro
 window.__cqgAbre=function(arg){
   if(!cqGold() && CQ.d) return false;
@@ -8449,12 +8680,13 @@ function cqaTrasCarga(){
   if(vista==='cqg') cqgPinta();
   if(vista==='cqt') cqtPinta();
   if(vista==='cqk') cqkPinta();
+  if(vista==='cqi') cqiPinta();
 }
 
 // las pestañas de arriba (una sola versión; «Cobros por confirmar» sale cuando la base dice quién la ve, al traer lo de Quo)
 function pintaNav(){
   const n=document.getElementById('nav'); if(!n) return;
-  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(m.id!=='cqt'||cqAdmin())&&(m.id!=='cqk'||cqAdmin())&&(m.id!=='cqp'||cqAdmin())&&(!m.mas||vista===m.id)).map(m=>
+  n.innerHTML=MODULOS.filter(m=>(m.id!=='cotizaciones'||COT)&&(m.id!=='cqg'||cqGold())&&(m.id!=='cqt'||cqAdmin())&&(m.id!=='cqk'||cqAdmin())&&(m.id!=='cqi'||cqAdmin())&&(m.id!=='cqp'||cqAdmin())&&(!m.mas||vista===m.id)).map(m=>
     '<button data-vista="'+esc(m.id)+'" aria-current="'+(vista===m.id)+'">'+m.label+'</button>').join('');
 }
 /* =========================================================
@@ -9155,11 +9387,13 @@ function render(){
   if(vista!=='cqg' && CQG.fx){ try{ CQG.fx.destruye(); }catch(e){} CQG.fx=null; }
   if(vista!=='cqt' && CQT.fx){ try{ CQT.fx.destruye(); }catch(e){} CQT.fx=null; }
   if(vista!=='cqk' && CQK.fx){ try{ CQK.fx.destruye(); }catch(e){} CQK.fx=null; }
+  if(vista!=='cqi' && CQI.fx){ try{ CQI.fx.destruye(); }catch(e){} CQI.fx=null; }
   if(vista==='cq'){ cqVista(v); return; }
   if(CQ.fx){ try{ CQ.fx.destruye(); }catch(e){} CQ.fx=null; }
   if(vista==='cqg'){ cqgVista(v); return; }
   if(vista==='cqt'){ cqtVista(v); return; }
   if(vista==='cqk'){ cqkVista(v); return; }
+  if(vista==='cqi'){ cqiVista(v); return; }
   if(vista==='cqu'){ cqaUVista(v); return; }
   if(vista==='cqs'){ cqaSVista(v); return; }
   if(vista==='cqp'){ cqpVista(v); return; }
