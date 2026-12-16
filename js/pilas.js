@@ -15,7 +15,8 @@
      alPicar: k => …,                       // la página filtra y vuelve a pintar (pica otra vez la misma: quita el filtro)
      boton: {t: 'Empezar a revisar', n, alPicar: () => …} | null,   // abre la primera en el seguimiento
      nota: 'texto chico junto al botón', extra: [nodos],             // p. ej. «Ver gráfica mes a mes ▾»
-     compacta: true,                        // pilas bajitas en un renglón: título y número; su «d» sale al pasar el mouse
+     compacta: true,                        // pilas chicas en dos filas parejas (6 y 5 si son 11): nombre, «Te toca» y número;
+                                            // su «d» sale al pasar el mouse (Fernando Cadengo, 16-dic-2026)
      grupos: {t: 'Qué pasó', nota, lista: [{t: 'Declaraciones', pilas: [{k, t, n, tono, on, title}]}]} })
        // los botones chicos debajo de las pilas, juntos por tema (Fernando Cadengo, 11-dic-2026, Auditoría SAT vs WF:
        // «veo que ocupan mucho espacio esos cuadros»; a la maqueta, «sí, así es»). Filtran igual que una pila (alPicar);
@@ -92,11 +93,20 @@
     + '.ppl-hint{flex:1 1 220px;min-width:0;font-size:12px;line-height:1.4;color:var(--pp-mu)}'
     + '.ppl-extra{display:inline-flex;flex-wrap:wrap;gap:8px;min-width:0}'
     + '.ppl-extra:empty{display:none}'
-    // compacta: título a la izquierda y número a la derecha, en un renglón bajito
-    + '.ppl-comp .ppl-g{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}'
-    + '.ppl-comp .ppl-p{flex-direction:row;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px 9px}'
-    + '.ppl-comp .ppl-p.con-x .ppl-t{padding-right:0}.ppl-comp .ppl-p.con-x .ppl-n{margin-right:14px}'
-    + '.ppl-comp .ppl-x{top:50%;transform:translateY(-50%)}'
+    // compacta (Fernando Cadengo, 16-dic-2026, Clientes Quo: «los quiero menos anchos para que quepan en 2 líneas a lo mucho»;
+    // «prefiero arriba 6 y 5 abajo… como una pieza»): el nombre arriba, «Te toca» (o su barrita) debajo y el número a la
+    // derecha; las pilas se reparten parejas en dos filas (--ppl-cols = la mitad, redondeada hacia arriba) y, si la pantalla
+    // no da para que cada una mida 150 px, se acomodan en más filas en lugar de cortarse
+    + '.ppl-comp .ppl-g{gap:8px;grid-template-columns:repeat(auto-fit,minmax(max(150px,calc((100% - (var(--ppl-cols,6) - 1) * 8px) / var(--ppl-cols,6))),1fr))}'
+    + '.ppl-comp .ppl-p{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:4px;align-items:center;align-content:center;padding:8px 10px 9px}'
+    + '.ppl-comp .ppl-t{grid-column:1;grid-row:1;font-size:10.5px;letter-spacing:.03em;overflow-wrap:normal;word-break:normal;hyphens:none}'
+    + '.ppl-comp .ppl-p.con-tag .ppl-t,.ppl-comp .ppl-p.con-x .ppl-t{padding-right:0}'
+    + '.ppl-comp .ppl-n{grid-column:2;grid-row:1/3;font-size:22px}'
+    + '.ppl-comp .ppl-tag,.ppl-comp .ppl-mini{position:static;grid-column:1;grid-row:2;margin:0}'
+    + '.ppl-comp .ppl-tag{justify-self:start;font-size:8.5px;padding:1px 6px;white-space:nowrap}'
+    + '.ppl-comp .ppl-mini{justify-self:stretch;min-width:40px}.ppl-comp .ppl-p:has(.ppl-tag) .ppl-mini{display:none}'
+    + '.ppl-comp .ppl-p[aria-pressed="true"] .ppl-n{margin-right:14px}'
+    + '.ppl-comp .ppl-x{top:50%;right:8px;transform:translateY(-50%)}'
     + '.ppl-comp .ppl-d{display:none}'
     // los botones chicos por tema
     + '.ppl-gr{margin-top:10px;background:var(--pp-sf);border:1px solid var(--pp-ln);border-radius:12px;padding:10px 12px;min-width:0}'
@@ -115,8 +125,7 @@
     + '.ppl-c[aria-pressed="true"]::after{content:"✕";font-size:10.5px;font-weight:800;color:var(--c)}'
     + '.ppl-c:focus-visible{outline:2px solid var(--pp-ac);outline-offset:2px}'
     + '@media (max-width:600px){.ppl-comp .ppl-g{display:flex;overflow-x:auto;gap:8px;padding:2px 1px 6px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}'
-    + '.ppl-comp .ppl-g .ppl-p{flex:0 0 auto;min-width:132px;max-width:72%;scroll-snap-align:start;flex-direction:column;align-items:flex-start;gap:0}'
-    + '.ppl-comp .ppl-p.con-x .ppl-n{margin-right:0}.ppl-comp .ppl-x{top:8px;transform:none}'
+    + '.ppl-comp .ppl-g .ppl-p{flex:0 0 auto;min-width:150px;max-width:72%;scroll-snap-align:start}'
     + '.ppl-fila{flex-direction:column;align-items:stretch;gap:4px}.ppl-tema{flex:none;padding-top:0}'
     + '.ppl-cs{flex-wrap:nowrap;overflow-x:auto;padding:1px 1px 5px;-webkit-overflow-scrolling:touch}.ppl-c{flex:0 0 auto;white-space:nowrap;max-width:none}}'
     + '@media (max-width:600px){.ppl-g{grid-template-columns:1fr 1fr;gap:8px}'
@@ -180,6 +189,7 @@
     var pilas = (o.pilas || []).filter(function (p) { return p && !p.oculta; });
     if (!pilas.length && !o.boton) { donde.hidden = true; donde.innerHTML = ''; return null; }
     donde.hidden = false; donde.classList.add('ppl'); donde.classList.toggle('ppl-comp', !!o.compacta);
+    if (o.compacta) donde.style.setProperty('--ppl-cols', Math.max(1, Math.ceil(pilas.length / 2))); else donde.style.removeProperty('--ppl-cols');
     donde.setAttribute('aria-label', o.titulo || 'Tu trabajo');
     var h = '<div class="ppl-cab"><h2 class="ppl-h">' + esc(o.titulo || 'Tu trabajo') + '</h2>'
       + (o.meta ? '<span class="ppl-meta">' + esc(o.meta) + '</span>' : '') + '</div>';
