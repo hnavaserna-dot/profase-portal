@@ -795,18 +795,20 @@ html[data-marca="quo"] body{background:linear-gradient(#FFFFFF,#E9EEF6)}
   async function alternaCam(){
     if(!L)return;
     if(L.cam&&L.camTrack){L.cam=false;try{L.camTrack.stop()}catch(err){}L.camTrack=null;cambiaVideo();return}
-    try{L.camTrack=await pideCamara(L.frente);L.cam=true;cambiaVideo()}catch(err){aviso(errTxt(err),5000)}
+    try{const n=await pideCamara(L.frente);if(!L){sueltaTrack(n);return}L.camTrack=n;L.cam=true;cambiaVideo()}catch(err){if(L)aviso(errTxt(err),5000)}
   }
+  function sueltaTrack(t){try{t&&t.stop()}catch(err){}}
   async function volteaCam(){
     if(!L||!L.camTrack)return;
     L.frente=L.frente===false;
-    try{const n=await pideCamara(L.frente);try{L.camTrack.stop()}catch(err){}L.camTrack=n;cambiaVideo()}catch(err){aviso(errTxt(err))}
+    try{const n=await pideCamara(L.frente);if(!L){sueltaTrack(n);return}sueltaTrack(L.camTrack);L.camTrack=n;cambiaVideo()}catch(err){if(L)aviso(errTxt(err))}
   }
   async function alternaPantalla(){
     if(!L)return;
     if(L.pantTrack){try{L.pantTrack.stop()}catch(err){}L.pantTrack=null;cambiaVideo();return}
     try{
       const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:10,max:15}},audio:false});
+      if(!L){s.getTracks().forEach(sueltaTrack);return}
       L.pantTrack=s.getVideoTracks()[0];
       try{L.pantTrack.contentHint='detail'}catch(err){}
       L.pantTrack.onended=()=>{if(L&&L.pantTrack){L.pantTrack=null;cambiaVideo()}};
@@ -828,9 +830,17 @@ html[data-marca="quo"] body{background:linear-gradient(#FFFFFF,#E9EEF6)}
     pintaTodo();
     if(L.saliente)suena('tono');
     const pide=cfg.ice();
-    try{L.micTrack=await pideMicro();atiendeMic(L.micTrack)}catch(err){L.micErr=err;L.mic=false}
-    if(!L)return;
-    if(cfg.tipo==='video'){try{L.camTrack=await pideCamara(true);L.cam=true}catch(err){aviso(errTxt(err),5000)}}
+    /* 17-dic-2026 (vigilante, caída 278): si cuelgan mientras el navegador pide el micrófono o la cámara, L ya es null al
+       regresar; antes se escribía en L y salía «Cannot set properties of null». Ahora el permiso se guarda en una variable,
+       se revisa que la llamada siga y, si ya se colgó, se apaga lo que se prendió. */
+    let mt=null,me=null;try{mt=await pideMicro()}catch(err){me=err}
+    if(!L){sueltaTrack(mt);return}
+    if(mt){L.micTrack=mt;try{atiendeMic(mt)}catch(err){L.micErr=err;L.mic=false}}else{L.micErr=me;L.mic=false}
+    if(cfg.tipo==='video'){
+      let ct=null;try{ct=await pideCamara(true)}catch(err){if(L)aviso(errTxt(err),5000)}
+      if(!L){sueltaTrack(ct);return}
+      if(ct){L.camTrack=ct;L.cam=true}
+    }
     if(!L)return;
     L.ice=await pide;
     if(!L)return;
