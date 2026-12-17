@@ -2792,9 +2792,22 @@
     var yo = yoGuardado(s.user.id);
     var pCons = yo && typeof yo.consulta === 'boolean' ? Promise.resolve({ data: yo.consulta }) : pideYo(function () { return sb.rpc('es_solo_consulta'); });
     var pOrig = yo && typeof yo.orig === 'boolean' ? Promise.resolve({ data: yo.orig }) : pideYo(function () { return sb.rpc('puedo_bajar_original'); });
+    /* (17-dic-2026, revisión nocturna) El perfil de quien entró, en una pantalla dentro de la vista, se toma de lo que la vista
+       ya leyó (la misma persona, hasta 10 minutos, como «solo consulta» y el «Original» de arriba): cada pantalla esperaba su
+       propia vuelta a la base antes de empezar a pedir lo suyo («Comprobar real»: el Inicio 147 ms antes de pedir sus pilas;
+       Variaciones 227 ms en la laptop lenta). La pregunta a la base se sigue haciendo igual en cada pantalla y es la que le
+       dice al seguro de arranque que la base contesta (SEG.listo, abajo, solo cuando llega; si no llega o falla, el seguro hace
+       lo de siempre). Si la base dice otra persona u otro rol, la pantalla se vuelve a abrir con lo que dice la base; si dice
+       que ya no tiene perfil, lo de siempre. Los mismos datos de la base, en el mismo lugar y para la misma persona. */
+    var pPerf = P.perfilDe(s.user.id), pCasa = null;
+    try { if (yoCasa() !== window && yo && yo.perfil && yo.perfil.id === s.user.id && yo.perfil.rol) pCasa = Object.assign({}, yo.perfil); } catch (e) { pCasa = null; }
     var p = null;
-    try { p = await P.perfilDe(s.user.id); } catch (e) { throw noCarga('perfil'); }
-    if (!p) { await sb.auth.signOut(); location.replace('./?e=perfil'); throw new Error('sin perfil'); }
+    if (pCasa) { p = pCasa; pPerf.catch(function () {}); }
+    else {
+      try { p = await pPerf; } catch (e) { throw noCarga('perfil'); }
+      if (!p) { await sb.auth.signOut(); location.replace('./?e=perfil'); throw new Error('sin perfil'); }
+      try { yoGuarda(s.user.id, 'perfil', Object.assign({}, p)); } catch (e) {}
+    }
     // «todos»: páginas que abre cualquier rol (la bitácora de variaciones, dentro de su pestaña)
     // LIBRE: páginas que abre quien tenga permiso en la base (el cotizador), sea del rol que sea
     // Vista del equipo en solo consulta (29-oct-2026, pedido de Fernando Cadengo; portal/sql/31_consulta_equipo.sql):
@@ -2802,7 +2815,15 @@
     // La base es la que cuida: él sigue siendo contador, así que no escribe lo de los gerentes aunque la página lo intente.
     P.equipo = false;
     if (p.rol === 'contador') {
-      try { var eq = await sb.rpc('es_consulta_equipo'); P.equipo = !eq.error && eq.data === true; } catch (e) { P.equipo = false; }
+      // (17-dic-2026, revisión nocturna) dentro de la vista, lo que la vista ya preguntó (la misma persona, hasta 10 minutos),
+      // como «solo consulta»: cada pantalla de un contador esperaba esta vuelta después de la del perfil
+      if (yo && typeof yo.equipo === 'boolean') P.equipo = yo.equipo;
+      else {
+        try {
+          var eq = await sb.rpc('es_consulta_equipo'); P.equipo = !eq.error && eq.data === true;
+          if (!eq.error && typeof eq.data === 'boolean') yoGuarda(s.user.id, 'equipo', eq.data);
+        } catch (e) { P.equipo = false; }
+      }
     }
     if (LIBRE[ROL]) {
       var ok = await sb.rpc(LIBRE[ROL]);
@@ -2829,7 +2850,13 @@
     P.vistaEquipo = P.equipo && (ROL === 'gerente' || enVistaEquipo());
     P.equipoGerente = false;
     if (P.equipo) {
-      try { var eg = await sb.rpc('es_equipo_gerente'); P.equipoGerente = !eg.error && eg.data === true; } catch (e) { P.equipoGerente = false; }
+      if (yo && typeof yo.eqGer === 'boolean') P.equipoGerente = yo.eqGer;   // (17-dic-2026) igual que arriba
+      else {
+        try {
+          var eg = await sb.rpc('es_equipo_gerente'); P.equipoGerente = !eg.error && eg.data === true;
+          if (!eg.error && typeof eg.data === 'boolean') yoGuarda(s.user.id, 'eqGer', eg.data);
+        } catch (e) { P.equipoGerente = false; }
+      }
     }
     if (!P.consulta && P.equipoGerente) {
       if (P.vistaEquipo) { p = Object.assign({}, p, { rol: 'gerente', rolReal: 'contador' }); P.perfil = p; }
@@ -2845,7 +2872,19 @@
       if (!cajaCaptura) { P.consulta = true; MSG_CONSULTA = MSG_EQUIPO; P.MSG_CONSULTA = MSG_EQUIPO; }
     }
     if (P.consulta) document.documentElement.classList.add('pu-consulta');
-    if (SEG) { try { SEG.listo(window); } catch (e) {} }
+    if (!pCasa) { if (SEG) { try { SEG.listo(window); } catch (e) {} } }
+    else {
+      // lo de la vista ya se usó; la respuesta de la base confirma (o corrige) y le avisa al seguro de arranque
+      pPerf.then(function (q) {
+        if (!q) { Promise.resolve(sb.auth.signOut()).then(null, function () {}).then(function () { location.replace('./?e=perfil'); }); return; }
+        if (q.id !== pCasa.id || q.rol !== pCasa.rol || q.usuario !== pCasa.usuario) {
+          try { yoGuarda(s.user.id, 'perfil', Object.assign({}, q)); } catch (e) {}   // la siguiente vuelta ya abre con lo de la base
+          location.reload(); return;
+        }
+        try { yoGuarda(s.user.id, 'perfil', Object.assign({}, q)); } catch (e) {}
+        if (SEG) { try { SEG.listo(window); } catch (e) {} }
+      }, function () { noCarga('perfil'); });
+    }
     return p;
   })();
   P.listo.catch(function () {});
