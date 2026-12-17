@@ -65,8 +65,13 @@
     // del final de la tabla, esa barra le quitaba ancho a la tabla, la pieza soltaba los títulos y al soltarlos se volvían a
     // pegar, decenas de veces por segundo (el parpadeo de Fernando Cadengo en el Tablero sincronizar)
     + '.tp-pega-w{overflow-y:hidden;view-timeline:--tp-pega block;view-timeline-inset:calc(var(--tp-pega,0px) + var(--tp-b,0px)) 0px}'
-    + 'table.tp-pega>thead>tr{position:relative;z-index:5;animation:tp-pega linear both;animation-timeline:--tp-pega;'
-    + 'animation-range:exit-crossing var(--tp-a,0px) exit-crossing var(--tp-z,0px)}'
+    // (17-dic-2026) los títulos bajan de pixel en pixel de la pantalla (steps), nunca a medio pixel: el navegador pinta el
+    // renglón en pixel entero y lo mueve con el transform; con decimales (la tabla empieza en 827.625 y el transform compensa
+    // con .38) quedaba dibujado en 132.38, su primer renglón de pixeles cubría solo el 62 % y por ahí se asomaban los
+    // renglones que pasan por detrás (la rayita que titilaba arriba de los títulos, Héctor Daniel Nava). Sigue sin JavaScript
+    // al deslizar: --tp-n son los pixeles de pantalla que caben en el recorrido (--tp-m) y se escriben una vez, al medir.
+    + 'table.tp-pega>thead>tr{position:relative;z-index:5;animation:tp-pega linear both;animation-timing-function:steps(var(--tp-n,1));'
+    + 'animation-timeline:--tp-pega;animation-range:exit-crossing var(--tp-a,0px) exit-crossing var(--tp-z,0px)}'
     + 'table.tp-pega.tp-fondo>thead>tr{background-color:var(--tp-fondo,#fff)}'
     + '@keyframes tp-pega{from{transform:translateY(0)}to{transform:translateY(var(--tp-m,0px))}}}'
     + '@media print{.tp-barra{display:none!important}table.tp-pega>thead>tr{animation:none!important;transform:none!important}}';
@@ -229,13 +234,14 @@
         }
         // cuánto bajan los títulos: con el alto exacto del encabezado (no el redondeado) y un pixel de holgura, para que nunca se
         // pasen del final de la tabla (7-dic-2026: con el redondeo se pasaban hasta 1 o 2 pixeles y el recuadro sacaba su barra)
-        m.a = Math.round(rt.top - rw.top); m.mx = Math.max(0, Math.floor(alto - (hd ? hd.getBoundingClientRect().height : 0)) - 1); m.th = th;
+        m.a = Math.ceil(rt.top - rw.top - 0.01); m.mx = Math.max(0, Math.floor(alto - (hd ? hd.getBoundingClientRect().height : 0)) - 1); m.th = th;
         m.b = x.b && sobra && !x.b.hidden ? x.b.offsetHeight : 0;
       }
       return m;
     });
     // …y luego se escribe
     if (P !== PEGA) { PEGA = P; document.documentElement.style.setProperty('--tp-pega', P + 'px'); }
+    var DPR = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     X.forEach(function (x, j) {
       var m = md[j]; if (!m) return;   // escondida y guardada: no se toca
       if (x.b) {
@@ -255,8 +261,15 @@
       // navegador volvía a calcular los estilos de toda la tabla (hasta 1.4 s trabado en «Comprobar real»). En el recuadro
       // solo se queda --tp-b (el alto de la barra), que usa su view-timeline-inset, y solo se escribe si cambia.
       // (25-nov-2026) en el encabezado, no en su primer renglón: lo heredan todos sus renglones (títulos, filtros y totales)
+      // (17-dic-2026) de pixel en pixel de la pantalla: n pasos de 1/DPR; el recorrido se recorta a pasos enteros y empieza
+      // 1/128 de pixel antes, para que el brinco de un paso nunca caiga justo en un pixel entero (ahí un redondeo del
+      // navegador lo haría bailar un pixel) y para que los títulos queden a ras o un pixel metidos bajo lo fijo, nunca abajo.
+      // Con la pantalla a escala con decimales (Windows al 125 o 150 %, o el acercamiento del navegador), lo fijo de arriba
+      // cae a medio pixel y el navegador lo acomoda por su lado: ahí los títulos se meten un pixel de pantalla más
       var tr0 = x.tb.tHead;
-      var v = [m.a, m.mx, m.b, x.fondo, !!tr0].join('|');
+      var n = Math.max(1, Math.floor(m.mx * DPR + 1e-6)), mm = m.mx > 0 ? n / DPR : 0;
+      var a0 = m.a + (Math.abs(DPR - Math.round(DPR)) > 0.001 ? 1 / DPR : 0) - 1 / (128 * DPR);
+      var v = [m.a, m.mx, m.b, x.fondo, !!tr0, DPR].join('|');
       if (v !== x.v || (tr0 && x.vr !== tr0)) {
         var s = x.w.style, rs = tr0 ? tr0.style : s;
         if (x.vb !== m.b) { x.vb = m.b; s.setProperty('--tp-b', m.b + 'px'); }
@@ -264,7 +277,7 @@
           x.vr = tr0; s.removeProperty('--tp-a'); s.removeProperty('--tp-z'); s.removeProperty('--tp-m'); s.removeProperty('--tp-fondo');
         }
         x.v = v;
-        rs.setProperty('--tp-a', m.a + 'px'); rs.setProperty('--tp-z', (m.a + m.mx) + 'px'); rs.setProperty('--tp-m', m.mx + 'px');
+        rs.setProperty('--tp-a', a0 + 'px'); rs.setProperty('--tp-z', (a0 + mm) + 'px'); rs.setProperty('--tp-m', mm + 'px'); rs.setProperty('--tp-n', n);
         if (x.fondo) { x.tb.classList.add('tp-fondo'); rs.setProperty('--tp-fondo', x.fondo); }
         else { x.tb.classList.remove('tp-fondo'); rs.removeProperty('--tp-fondo'); }
         if (x.b && x.fondoB) x.b.style.setProperty('--tp-fondo', x.fondoB);
