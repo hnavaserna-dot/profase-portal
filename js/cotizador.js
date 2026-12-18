@@ -763,7 +763,7 @@
   }
   async function descargarPDF(q) {
     if (!q) return;
-    if (!window.jspdf) { toast('El generador de PDF no cargó. Recarga la página.'); return; }
+    if (!(await libPDF())) { toast('No se pudo cargar el generador de PDF. Qué hacer: revisa tu conexión e intenta de nuevo; si sigue, recarga la página.', 5000); return; }
     try {
       await cargaLogos();
       var nombre = nombreArchivo('Cotización ' + (q.folio == null ? 'borrador' : (q.prefijo || 'DEC') + '-' + q.folio) + ' - ' + (q.cliente || 'cliente')) + '.pdf';
@@ -823,7 +823,7 @@
     var q = MAIL; if (!q) return;
     var para = correosTxt($('#mail-para').value), cc = correosTxt($('#mail-cc').value);
     if (!para.length) { msgCorreo('bad', 'Escribe al menos un correo.'); return; }
-    if (!window.jspdf) { msgCorreo('bad', 'El generador de PDF no cargó. Recarga la página.'); return; }
+    if (!(await libPDF())) { msgCorreo('bad', 'No se pudo cargar el generador de PDF. Qué hacer: revisa tu conexión e intenta de nuevo; si sigue, recarga la página.'); return; }
     $('#mail-ok').disabled = true; msgCorreo('', 'Armando el PDF y mandando…');
     try {
       await cargaLogos();
@@ -1208,7 +1208,8 @@
   var respaldando = false;
   async function respaldo(btn) {
     if (respaldando) return;
-    if (!window.XLSX) { toast('El generador de Excel no cargó. Recarga la página.'); return; }
+    respaldando = true; var hay = await libExcel(); respaldando = false;
+    if (!hay) { toast('No se pudo cargar el generador de Excel. Qué hacer: revisa tu conexión e intenta de nuevo; si sigue, recarga la página.', 5000); return; }
     respaldando = true; var txt = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Preparando respaldo…'; }
     try {
       var res = await Promise.all([todas('cot_cotizaciones', 'folio'), todas('cot_clientes', 'razon'), todas('cot_servicios', 'orden'), todas('cot_asesores', 'nombre'), todas('cot_bitacora', 't')]);
@@ -1357,6 +1358,22 @@
   }
 
   // ================= Arranque =================
+  /* Las librerías del PDF (jsPDF) y del respaldo en Excel (SheetJS) se cargan la primera vez que se usan (18-dic-2026,
+     revisión nocturna): antes venían en la página y, al abrirla, leerlas trababa la pantalla 0.6 a 0.7 s en la laptop lenta y
+     en el celular («Comprobar real»). El mismo PDF y el mismo Excel; solo el primer clic espera a que llegue la librería. */
+  var LIBS = {};
+  function cargaLib(src, listo) {
+    if (listo()) return Promise.resolve(true);
+    if (!LIBS[src]) LIBS[src] = new Promise(function (ok) {
+      var s = document.createElement('script'); s.src = src; s.async = true;
+      s.onload = function () { ok(listo()); };
+      s.onerror = function () { delete LIBS[src]; s.remove(); ok(false); };
+      document.head.appendChild(s);
+    });
+    return LIBS[src];
+  }
+  function libPDF() { return cargaLib('js/lib/jspdf-4.2.1/jspdf.umd.min.js', function () { return !!(window.jspdf && window.jspdf.jsPDF); }); }
+  function libExcel() { return cargaLib('js/lib/xlsx-0.20.3/xlsx.full.min.js', function () { return !!(window.XLSX && window.XLSX.utils); }); }
   async function cargaLogos() {
     await Promise.all(Object.keys(LOGO_SRC).map(async function (k) {
       if (LOGO[k]) return;

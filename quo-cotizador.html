@@ -843,8 +843,7 @@ table.reg tr.editando{background:var(--sky-soft)}
 
 </div>
 
-<script src="js/lib/html2canvas-1.4.1/html2canvas.min.js"></script>
-<script src="js/lib/jspdf-4.2.1/jspdf.umd.min.js"></script>
+<!-- html2canvas y jsPDF: se cargan la primera vez que se pica «PDF» (revisión nocturna, 18-dic-2026) -->
 <script>
 (function(){
   "use strict";
@@ -1558,13 +1557,36 @@ table.reg tr.editando{background:var(--sky-soft)}
   }
 
   /* ================= PDF ================= */
+  /* Las librerías del PDF (html2canvas y jsPDF) se cargan la primera vez que se pica «PDF» (18-dic-2026, revisión nocturna:
+     como en el Cotizador DECOMSA, al abrir la pantalla ya no se leen). El mismo PDF. */
+  var LIBS = {};
+  function cargaLib(src, listo){
+    if (listo()) return Promise.resolve(true);
+    if (!LIBS[src]) LIBS[src] = new Promise(function(ok){
+      var s = document.createElement('script'); s.src = src; s.async = true;
+      s.onload = function(){ ok(listo()); };
+      s.onerror = function(){ delete LIBS[src]; s.remove(); ok(false); };
+      document.head.appendChild(s);
+    });
+    return LIBS[src];
+  }
+  function libsPDF(){
+    return Promise.all([
+      cargaLib('js/lib/html2canvas-1.4.1/html2canvas.min.js', function(){ return !!window.html2canvas; }),
+      cargaLib('js/lib/jspdf-4.2.1/jspdf.umd.min.js', function(){ return !!(window.jspdf && window.jspdf.jsPDF); })
+    ]).then(function(r){ return r[0] && r[1]; });
+  }
   function descargarPDF(){
     var btn = $('pdf');
-    if (!(window.html2canvas && window.jspdf && window.jspdf.jsPDF)){
-      aviso('No se pudieron cargar las librerías del PDF. Qué hacer: usa Imprimir y elige "Guardar como PDF".');
-      return;
-    }
+    if (btn.disabled) return;
     btn.disabled = true; aviso('Generando el PDF…');
+    libsPDF().then(function(hay){
+      if (hay) return armaPDF(btn);
+      btn.disabled = false;
+      aviso('No se pudieron cargar las librerías del PDF. Qué hacer: revisa tu conexión e intenta de nuevo, o usa Imprimir y elige "Guardar como PDF".');
+    });
+  }
+  function armaPDF(btn){
     var doc = $('doc');
     var claro = !(document.documentElement.getAttribute('data-theme') === 'dark' ||
                   (!document.documentElement.getAttribute('data-theme') &&
