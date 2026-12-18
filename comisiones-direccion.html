@@ -509,6 +509,8 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       <button type="button" role="tab" id="sx-uti" data-sec="uti" aria-selected="false"><b id="tt-uti">Utilidad</b><small>Gastos, reserva y reparto</small></button>
       <button type="button" role="tab" id="sx-utq" data-sec="utq" aria-selected="false"><b>Utilidad QUO</b><small>Lo que cobra Quo, sus gastos y su reparto</small></button>
       <button type="button" role="tab" id="sx-dev" data-sec="dev" aria-selected="false"><b>Devoluciones de IVA e ISR<span class="cta" id="b-dev" hidden></span></b><small>Todas y su pago a SV</small></button>
+      <!-- 760 (18-dic-2026): la comisión de la factura mensual de un cliente; su nombre llega de la base y solo sale si está prendida -->
+      <button type="button" role="tab" id="sx-gd" data-sec="gd" aria-selected="false" hidden><b><span id="tt-gd">Comisión</span><span class="cta" id="b-gd" hidden></span></b><small>Lo que se le debe y lo pagado</small></button>
     </div>
     <div class="periodo" id="periodo">
       <!-- 570 (Héctor Daniel Nava, 28-nov-2026, 14:31: «verlo por mes; ahí mismo y agregas el seleccionar mes y años y solo año
@@ -723,6 +725,30 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     </section>
     <p class="pie">Las facturas de las devoluciones entran solas a la pestaña de facturas como incluidas, con su costo SV: no se quitan ni se les cambia el costo a mano. El costo, la utilidad y la comisión los calcula el sistema. Lo de SV de cada devolución que va en un pago a SV se cierra a cientos y entre todas suman lo que se le paga; con eso cuenta su costo, y lo que se redondea queda en lo de PROFASE.</p>
   </section>
+
+  <!-- Comisión de la factura mensual (portal/sql/760_comision_gd.sql, 18-dic-2026): lo que se le debe, sus pagos y si una no la lleva -->
+  <section id="s-gd" hidden>
+    <div class="pilas cuenta" id="g-pilas"></div>
+    <section class="card" aria-labelledby="h-gd">
+      <header>
+        <div class="segs" role="tablist" aria-label="Facturas y pagos">
+          <button type="button" role="tab" aria-selected="true" data-gt="facturas">Facturas<span class="cta" id="n-gfac">0</span></button>
+          <button type="button" role="tab" aria-selected="false" data-gt="pagos">Pagos<span class="cta" id="n-gpag">0</span></button>
+        </div>
+        <div class="acciones"><span class="estado" id="gd-estado" aria-live="polite"></span>
+          <button class="btn acento" type="button" id="g-pagar" hidden>Registrar pago</button>
+          <button class="btn" type="button" id="x-gd" data-excel>Excel</button>
+        </div>
+      </header>
+      <div class="in filtros" id="g-fila"><span class="grupo"><label for="g-est">Cómo va</label><select id="g-est"><option value="">Todas</option><option value="por_pagar">Se le debe</option><option value="cobro">Falta que pague el cliente</option><option value="pagado">Pagadas</option><option value="no_lleva">No la llevan</option></select></span>
+        <span class="mut" id="g-n"></span></div>
+      <div class="in" style="padding-bottom:0"><h2 id="h-gd" style="font-size:16px">Facturas</h2><div class="sub" id="gd-sub">&nbsp;</div></div>
+      <div class="tabla" data-gp="facturas"><table class="resp" id="t-gfac"><thead></thead><tbody></tbody><tfoot></tfoot></table></div><!-- a-la-mano: las sumas también van arriba: pintaGd() pone su tr.sumas en el thead -->
+      <div class="tabla" data-gp="pagos" hidden><table class="resp" id="t-gpag"><thead></thead><tbody></tbody></table></div>
+      <div class="vacio" id="gd-vacia" hidden></div>
+    </section>
+    <p class="pie" id="gd-pie"></p>
+  </section>
 </div>
 
 <div class="pregunta" id="pregunta" hidden role="alertdialog" aria-modal="true" aria-labelledby="pq-t"><div><p id="pq-t"></p>
@@ -891,6 +917,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       ba.classList.remove('espera'); ba.removeAttribute('tabindex'); ba.removeAttribute('aria-hidden');
       nombres();
       armaEq();   // 703
+      gdPrende();   // 760: la pestaña de la comisión mensual (solo si la base la tiene prendida)
       periodos();
       pilasRecuerda();
       pintaPct();
@@ -912,6 +939,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       else if (ir === 'utq') muestra('utq');             // 559: el aviso de lo nuevo
       else if (ir === 'ute' && eqOn()) muestra('ute');   // 703: la utilidad nueva (su recorrido)
       else if (ir === 'acu') muestra('acu');             // 560: el estado de resultados (el aviso de lo nuevo)
+      else if (ir === 'gd') muestra('gd');               // 760: la comisión de la factura mensual (su aviso y su recorrido)
       else if (ir === 'acu-mes') { ACU.vista = 'mes'; muestra('acu'); }   // 570: el de un mes
       else muestra(mi ? 'com' : 'res', mi ? 'pagar' : null);   // la pila del Inicio abre el pago de la comisión
     } catch (e) {
@@ -973,9 +1001,9 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     // 703: el histórico de la Comisión HDN ya no se captura desde su cierre; y cada pestaña abre en un mes que le toca
     CAPTURA = CAPT0 && !(eqOn() && EST.eq.hdn_cerrada && (v === 'fac' || v === 'com'));
     mesDe(v);
-    ['res', 'acu', 'fac', 'com', 'uti', 'dev'].forEach(function (k) { $('s-' + k).hidden = k !== sec; });
-    ['res', 'acu', 'fac', 'com', 'ute', 'uti', 'utq', 'dev'].forEach(function (k) { $('sx-' + k).setAttribute('aria-selected', String(k === v)); });
-    $('periodo').hidden = v === 'dev';
+    ['res', 'acu', 'fac', 'com', 'uti', 'dev', 'gd'].forEach(function (k) { $('s-' + k).hidden = k !== sec; });
+    ['res', 'acu', 'fac', 'com', 'ute', 'uti', 'utq', 'dev', 'gd'].forEach(function (k) { $('sx-' + k).setAttribute('aria-selected', String(k === v)); });
+    $('periodo').hidden = v === 'dev' || v === 'gd';   // 760: lo de la comisión mensual se ve completo, sin mes
     modoPer();
     $('subt').textContent = (SECS[v] || {}).s || '';
     if (sub && PILAS_DE[v] && PILAS_DE[v].indexOf(sub) >= 0) pilaGuarda(v, sub);
@@ -983,6 +1011,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     else if (v === 'com') { if (sub) COM.tab = sub; cargaCom(); }
     else if (v === 'uti' || v === 'utq' || v === 'ute') { if (sub) UTI.tab = sub; cargaUti(); }
     else if (v === 'dev') { if (sub) DEV.tab = sub; cargaDev(); }
+    else if (v === 'gd') { if (sub === 'pagos') GD.tab = 'pagos'; else if (sub) { GD.tab = 'facturas'; GD.est = sub; } cargaGd(); }   // 760
     else if (v === 'acu') { if (sub && PILAS_DE.acu.indexOf(sub) >= 0) ACU.tab = sub; acuTope(); cargaAcu(); }
     else cargaRes();
     try { window.scrollTo(0, 0); } catch (e) {}
@@ -3620,6 +3649,189 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       [4, 8, 11, 12, 13], [34, 22, 16, 15, 11, 11, 13, 14, 14, 13, 14, 14, 14, 13, 13]);
   }
 
+
+  /* ---------- 760 (Héctor Daniel Nava, 18-dic-2026): la comisión de la factura mensual de un cliente. Lo que se le debe (cuando
+     el cliente terminó de pagar la factura), sus pagos y si una no la lleva. El costo lo pone el sistema (como el SV); el
+     nombre, el % y qué facturas la llevan llegan de la base. Registran el pago Eva y Héctor Daniel Nava; regresarlo, solo él. */
+  var GD = { tab: 'facturas', d: null, pide: 0, est: '' };
+  var GD_EST = { cobro: 'Falta que pague el cliente', por_pagar: 'Se le debe', pagado: 'Pagada', no_lleva: 'No la lleva' };
+  function gdNom() { return (GD.d && GD.d.nombre) || ''; }
+  var GD_QUIEN = { 'eva.rangel': 'Eva Rangel', 'daniel.nava': 'H\u00e9ctor Daniel Nava' };
+  function gdQuien(u) { return GD_QUIEN[u] || u || ''; }
+  function gdCap() { return !!(GD.d && GD.d.captura) && !CONSULTA; }
+  function gdPct(x) { return String(Number(x || 0)) + ' %'; }
+  function gdSecs() {
+    var N = gdNom();
+    SECS.gd = { t: 'Comisión ' + N, s: 'Lo que se le debe a ' + N + ' de cada factura: el ' + gdPct(GD.d && GD.d.pct) + ' de su subtotal, cerrado a cientos, en cuanto el cliente termina de pagarla. Su costo lo pone el sistema; aquí se registra lo que ya se le pagó.' };
+  }
+  async function gdPrende() {
+    try { GD.d = await rpc('cdir_gd', { p: {} }); } catch (e) { GD.d = null; }
+    var on = !!(GD.d && GD.d.activa);
+    $('sx-gd').hidden = !on;
+    if (!on) return;
+    $('tt-gd').textContent = 'Comisión ' + gdNom(); gdSecs(); gdNumerito();
+    if (VISTA === 'gd') pintaGd();
+  }
+  function gdNumerito() { var n = GD.d && GD.d.activa ? ((GD.d.resumen || {}).n_por_pagar || 0) : 0; $('b-gd').hidden = !n; $('b-gd').textContent = n || ''; }
+  async function cargaGd() {
+    var n = ++GD.pide;
+    if (GD.d) pintaGd();
+    estado('gd-estado', 'Poniendo al día…');
+    try { var r = await rpc('cdir_gd', { p: {} }); if (n !== GD.pide) return; GD.d = r; estado('gd-estado', ''); gdSecs(); gdNumerito(); pintaGd(); }
+    catch (e) { if (n !== GD.pide) return; estado('gd-estado', ''); error(falla(e)); }
+  }
+  function gdVisibles() { var L = (GD.d && GD.d.facturas) || []; return GD.est ? L.filter(function (x) { return x.estado === GD.est; }) : L; }
+  function gdChip(x) {
+    var c = x.estado === 'por_pagar' ? 'chip ojo' : x.estado === 'pagado' ? 'chip ok' : 'chip';
+    return '<span class="' + c + '">' + esc(GD_EST[x.estado] || '') + '</span>'
+      + (x.estado === 'pagado' && x.pagado_el ? '<div class="mut">se le pagó el ' + esc(fecha(x.pagado_el)) + '</div>' : '')
+      + (x.estado === 'no_lleva' && x.motivo ? '<div class="mut">' + esc(x.motivo) + '</div>' : '');
+  }
+  function pintaGd() {
+    var d = GD.d || {}, r = d.resumen || {}, N = gdNom(), cap = gdCap();
+    $('g-pilas').innerHTML = !d.activa ? '' :
+      pila({ l: 'Se le debe a ' + N, acento: true, ir: 'gd', sub: 'por_pagar', v: esc(dinero(r.por_pagar)),
+             d: r.n_por_pagar ? esc(plural(r.n_por_pagar, 'factura ya cobrada', 'facturas ya cobradas')) + ' · cerrado a cientos' : 'Nada por pagar' })
+      + pila({ l: 'Pagado a ' + N, ir: 'gd', sub: 'pagos', v: esc(dinero(r.pagado)),
+             d: r.n_pagos ? esc(plural(r.n_pagos, 'pago', 'pagos')) + ' · el último, el ' + esc(fecha(r.ultimo_pago)) : 'Todavía no hay pagos' })
+      + pila({ l: 'Falta que pague el cliente', ir: 'gd', sub: 'cobro', v: esc(dinero(r.por_cobrar)),
+             d: r.n_por_cobrar ? esc(plural(r.n_por_cobrar, 'factura', 'facturas')) + ' · se le deberá al cobrarse' : 'Todas cobradas' });
+    [].forEach.call(document.querySelectorAll('#s-gd [data-gt]'), function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-gt') === GD.tab)); });
+    [].forEach.call(document.querySelectorAll('#s-gd [data-gp]'), function (el) { el.hidden = el.getAttribute('data-gp') !== GD.tab; });
+    var F = (d.facturas || []), G = (d.pagos || []);
+    $('n-gfac').textContent = F.length; $('n-gpag').textContent = G.length;
+    $('g-pagar').hidden = !cap || !r.n_por_pagar;
+    $('g-fila').hidden = GD.tab !== 'facturas';
+    $('g-est').value = GD.est;
+    var V = gdVisibles();
+    if (GD.tab === 'facturas') {
+      $('h-gd').textContent = 'Facturas con Comisión ' + N;
+      $('gd-sub').textContent = V.length ? plural(V.length, 'factura', 'facturas') + ' · desde el ' + fecha(d.desde) + ' · el ' + gdPct(d.pct) + ' del subtotal, cerrado a cientos' : ' ';
+      $('g-n').textContent = GD.est ? plural(V.length, 'factura', 'facturas') + ' de ' + F.length : '';
+      // las que no la llevan no se suman (no se le deben ni se le pagan)
+      var VL = V.filter(function (x) { return x.lleva; }), hayNo = VL.length < V.length;
+      var sub = VL.reduce(function (s, x) { return s + Number(x.sub || 0); }, 0), com = VL.reduce(function (s, x) { return s + Number(x.monto || 0); }, 0);
+      var suma = VL.length > 1 ? '<td class="w" data-l="">' + (hayNo ? 'Suma de las que la llevan' : 'Suma de lo que se ve') + '</td><td data-l=""></td><td class="monto" data-l="Subtotal">' + esc(dinero(sub)) + '</td><td class="monto" data-l="Comisión">' + esc(dinero(com)) + '</td><td data-l=""></td><td data-l=""></td>' : '';
+      $('t-gfac').tHead.innerHTML = '<tr><th>Factura</th><th>Mes</th><th class="monto">Subtotal</th><th class="monto">Comisión ' + esc(N) + '</th><th>Cobrada</th><th>Cómo va</th></tr>'
+        + (suma ? '<tr class="sumas">' + suma + '</tr>' : '');
+      $('t-gfac').tBodies[0].innerHTML = V.map(function (x) {
+        var f = String(x.fecha || '').slice(0, 10), puede = cap && (x.estado === 'cobro' || x.estado === 'por_pagar');
+        return '<tr>'
+          + '<td class="w" data-l="Factura"><span class="rs">' + esc(x.folio ? 'Folio ' + x.folio : 'Sin folio') + '</span><div class="mut">' + esc(x.razon) + ' · ' + esc(fecha(f)) + '</div></td>'
+          + '<td data-l="Mes" style="white-space:nowrap">' + (f ? esc(mesTxt(+f.slice(0, 4), +f.slice(5, 7))) : '') + '</td>'
+          + '<td class="monto" data-l="Subtotal">' + esc(dinero(x.sub)) + '</td>'
+          + '<td class="monto" data-l="Comisión ' + esc(N) + '"><strong>' + esc(dinero(x.monto)) + '</strong><div class="mut">' + esc(gdPct(x.pct)) + ' = ' + esc(dinero(x.exacto)) + '</div></td>'
+          + '<td data-l="Cobrada">' + (x.cobrada_el ? esc(fecha(x.cobrada_el)) : '<span class="mut">' + (Number(x.saldo) > 0 ? 'le falta ' + esc(dinero(x.saldo)) : '—') + '</span>') + '</td>'
+          + '<td data-l="Cómo va">' + gdChip(x)
+          + (puede ? '<div><button class="lnk" type="button" data-gdno="' + esc(x.factura_id) + '">No la lleva</button></div>' : '')
+          + (cap && x.estado === 'no_lleva' && x.motivo !== 'La factura se canceló' ? '<div><button class="lnk" type="button" data-gdsi="' + esc(x.factura_id) + '">Sí la lleva</button></div>' : '')
+          + '</td></tr>';
+      }).join('');
+      $('t-gfac').tFoot.innerHTML = suma ? '<tr>' + suma + '</tr>' : '';
+      $('gd-vacia').hidden = V.length > 0;
+      $('gd-vacia').textContent = GD.est ? 'No hay facturas que digan «' + (GD_EST[GD.est] || '') + '».' : 'Todavía no hay facturas con esta comisión.';
+    } else {
+      $('h-gd').textContent = 'Pagos a ' + N;
+      var vivos = G.filter(function (g) { return !g.regresado_el; });
+      $('gd-sub').textContent = G.length ? plural(vivos.length, 'pago', 'pagos') + ' · se le ha pagado ' + dinero(r.pagado) : ' ';
+      var sp = vivos.reduce(function (s, g) { return s + Number(g.monto || 0); }, 0);
+      var sumaP = vivos.length > 1 ? '<td data-l="">Suma</td><td data-l=""></td><td data-l=""></td><td class="monto" data-l="Se le pagó">' + esc(dinero(sp)) + '</td><td data-l=""></td><td data-l=""></td>' : '';
+      $('t-gpag').tHead.innerHTML = '<tr><th>Pago</th><th>Se le pagó el</th><th>Facturas</th><th class="monto">Se le pagó</th><th>Cómo</th><th>Cómo va</th></tr>'
+        + (sumaP ? '<tr class="sumas">' + sumaP + '</tr>' : '');
+      $('t-gpag').tBodies[0].innerHTML = G.map(function (g) {
+        var fs = (g.facturas || []).map(function (x) { return (x.folio ? 'Folio ' + x.folio : 'Sin folio') + ' (' + mesTxt(+String(x.fecha).slice(0, 4), +String(x.fecha).slice(5, 7)) + ')'; }).join(', ');
+        return '<tr' + (g.regresado_el ? ' class="mut"' : '') + '>'
+          + '<td data-l="Pago"><strong>#' + esc(g.id) + '</strong>' + (g.nota ? '<div class="mut">' + esc(g.nota) + '</div>' : '') + '<div class="mut">registró ' + esc(gdQuien(g.creado_por)) + '</div></td>'
+          + '<td data-l="Se le pagó el" style="white-space:nowrap">' + esc(fecha(g.fecha)) + '</td>'
+          + '<td data-l="Facturas">' + esc(fs) + '</td>'
+          + '<td class="monto" data-l="Se le pagó"><strong>' + esc(dinero(g.monto)) + '</strong></td>'
+          + '<td data-l="Cómo">' + esc(g.forma ? FORMAS[g.forma] : 'Sin decir') + '</td>'
+          + '<td data-l="Cómo va">' + (g.regresado_el ? '<span class="chip">Se regresó</span><div class="mut">' + esc(g.motivo) + '</div>'
+              : '<span class="chip ok">Pagado</span>' + (d.regresa && !CONSULTA ? '<div><button class="lnk" type="button" data-gdreg="' + esc(g.id) + '">Regresar</button></div>' : '')) + '</td></tr>';
+      }).join('');
+      $('gd-vacia').hidden = G.length > 0;
+      $('gd-vacia').textContent = 'Todavía no hay pagos a ' + N + '.';
+    }
+    $('gd-pie').textContent = 'Solo llevan esta comisión las facturas que dice el sistema, desde el ' + fecha(d.desde) + '. Su costo (el ' + gdPct(d.pct) + ' del subtotal, cerrado a cientos) lo pone el sistema en la factura, igual que el SV de una devolución: no se captura a mano. Se le debe en cuanto el cliente termina de pagar la factura.';
+  }
+  function gdLista(L) {
+    return '<ul class="sg-lista svlis">' + L.map(function (x) {
+      var f = String(x.fecha || '').slice(0, 10);
+      return '<li><span class="t"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" class="svck" data-gdck="' + esc(x.factura_id) + '" checked>'
+        + '<span>' + esc(x.folio ? 'Folio ' + x.folio : 'Sin folio') + '<div class="mut">' + esc(mesTxt(+f.slice(0, 4), +f.slice(5, 7))) + ' · cobrada el ' + esc(fecha(x.cobrada_el)) + '</div></span></label></span>'
+        + '<span class="acciones"><span class="m">' + esc(dinero(x.monto)) + '</span></span></li>';
+    }).join('') + '<li class="tot"><span class="t">Se le paga (cerrado a cientos)</span><span class="m" id="g-tot"></span></li></ul>';
+  }
+  function gdTot() {
+    var L = ((GD.d && GD.d.facturas) || []), s = 0;
+    [].forEach.call(document.querySelectorAll('[data-gdck]'), function (c) { if (c.checked) { var x = L.filter(function (y) { return String(y.factura_id) === c.getAttribute('data-gdck'); })[0]; if (x) s += Number(x.monto || 0); } });
+    if ($('g-tot')) $('g-tot').textContent = dinero(s);
+  }
+  function gdPagaForma() {
+    var L = ((GD.d && GD.d.facturas) || []).filter(function (x) { return x.estado === 'por_pagar'; }), N = gdNom();
+    if (!gdCap() || !L.length) return;
+    EDITA = { tipo: 'gdpaga' };
+    abre({ kick: 'Comisión ' + N, titulo: 'Registrar pago a ' + N, sub: plural(L.length, 'factura ya cobrada', 'facturas ya cobradas'), forma: true,
+      cuerpo: '<div class="sg-campos">'
+        + '<div class="sg-campo"><label for="g-fec">Se le pagó el</label><input type="date" id="g-fec" value="' + esc(String(GD.d.hoy || '').slice(0, 10)) + '" max="' + esc(String(GD.d.hoy || '').slice(0, 10)) + '"></div>'
+        + campo('sv-forma', 'Cómo se pagó', selForma(''))
+        + campo('g-nota', 'Nota (opcional)', '<textarea id="g-nota" maxlength="600" placeholder="A quién se le entregó, la referencia…"></textarea>', true)
+        + '</div>'
+        + sec('Las facturas de este pago', gdLista(L) + '<p class="sg-hint" style="margin-top:8px">Quita la palomita a la que no se le paga ahora; se queda en «Se le debe».</p>')
+        + '<div class="msg" id="v-msg" hidden></div>',
+      acciones: [bot('g-pago-ok', 'Registrar')] });
+    gdTot();
+  }
+  async function gdPaga(b) {
+    if (!EDITA || EDITA.tipo !== 'gdpaga') return;
+    var ids = [].filter.call(document.querySelectorAll('[data-gdck]'), function (c) { return c.checked; }).map(function (c) { return +c.getAttribute('data-gdck'); });
+    var p = { facturas: ids, fecha: $('g-fec').value, forma: $('sv-forma').value, nota: $('g-nota').value.trim() };
+    if (!ids.length) { msgEn('Palomea al menos una factura.'); return; }
+    if (!p.fecha) { msgEn('Escribe la fecha en que se le pagó.'); return; }
+    b.disabled = true;
+    try { var r = await rpc('cdir_gd_paga', { p: p }); GD.d = r; cierra(); gdNumerito(); pintaGd(); avisa('Listo: quedó el pago #' + r.nuevo + ' a ' + gdNom() + ' por ' + dinero(r.monto) + ', del ' + fecha(p.fecha) + '.'); }
+    catch (e) { b.disabled = false; msgEn(falla(e)); }
+  }
+  function gdMotivoForma(tipo, id) {
+    var N = gdNom(), pago = tipo === 'gdreg';
+    EDITA = { tipo: tipo, id: id };
+    abre({ kick: 'Comisión ' + N, titulo: pago ? 'Regresar el pago #' + id : 'Esta factura no lleva la Comisión ' + N, forma: true,
+      cuerpo: '<div class="sg-campos">' + campo('g-mot', pago ? '¿Por qué se regresa?' : '¿Por qué no la lleva?', '<textarea id="g-mot" maxlength="500" placeholder="' + (pago ? 'Ej.: se capturó con otra fecha' : 'Ej.: no es la factura mensual') + '"></textarea>', true) + '</div>'
+        + '<p class="sg-hint">' + (pago ? 'Sus facturas vuelven a «Se le debe».' : 'Se le quita su costo y ya no se le debe nada de ella.') + '</p><div class="msg" id="v-msg" hidden></div>',
+      acciones: [bot('g-mot-ok', pago ? 'Regresar el pago' : 'Guardar')] });
+  }
+  async function gdMotivo(b) {
+    if (!EDITA || (EDITA.tipo !== 'gdreg' && EDITA.tipo !== 'gdno')) return;
+    var mo = $('g-mot').value.trim();
+    if (mo.length < 5) { msgEn('Escribe el porqué (al menos 5 letras).'); return; }
+    b.disabled = true;
+    try {
+      var r = EDITA.tipo === 'gdreg' ? await rpc('cdir_gd_regresa', { p_pago: EDITA.id, p_motivo: mo }) : await rpc('cdir_gd_lleva', { p_factura: EDITA.id, p_lleva: false, p_motivo: mo });
+      var era = EDITA.tipo; GD.d = r; cierra(); gdNumerito(); pintaGd(); avisa(era === 'gdreg' ? 'Listo: se regresó el pago; sus facturas vuelven a «Se le debe».' : 'Listo: esa factura ya no lleva la comisión.');
+    } catch (e) { b.disabled = false; msgEn(falla(e)); }
+  }
+  async function gdSi(id) {
+    if (!(await pregunta('¿Esta factura sí lleva la Comisión ' + gdNom() + '? El sistema le vuelve a poner su costo.'))) return;
+    try { GD.d = await rpc('cdir_gd_lleva', { p_factura: id, p_lleva: true, p_motivo: '' }); gdNumerito(); pintaGd(); avisa('Listo: la factura vuelve a llevar la comisión.'); }
+    catch (e) { error(falla(e)); }
+  }
+  async function excelGd(b) {
+    var d = GD.d || {}, N = gdNom(), r = d.resumen || {};
+    var lin = ['Se le debe: ' + dinero(r.por_pagar) + ' · pagado: ' + dinero(r.pagado) + ' · falta que pague el cliente: ' + dinero(r.por_cobrar)];
+    if (GD.tab === 'pagos') {
+      var G = d.pagos || [];
+      return excel(b, 'Pagos a ' + N, 'Pagos a ' + N, lin, ['Pago', 'Se le pagó el', 'Facturas', 'Se le pagó', 'Cómo', 'Nota', 'Cómo va'],
+        G.map(function (g) { return ['#' + g.id, fecha(g.fecha), (g.facturas || []).map(function (x) { return x.folio || 'Sin folio'; }).join(', '), Number(g.monto), g.forma ? FORMAS[g.forma] : 'Sin decir', g.nota || '', g.regresado_el ? 'Se regresó: ' + (g.motivo || '') : 'Pagado']; }),
+        [4], [10, 14, 30, 16, 16, 40, 34]);
+    }
+    var V = gdVisibles();
+    return excel(b, 'Comision ' + N, 'Comisión ' + N, lin.concat(GD.est ? ['Solo: ' + GD_EST[GD.est]] : []),
+      ['Folio', 'Fecha', 'Cliente', 'Subtotal', '%', 'Exacto', 'Comisión (cerrada a cientos)', 'Cobrada el', 'Cómo va'],
+      V.map(function (x) { return [x.folio || '', fecha(x.fecha), x.razon || '', Number(x.sub), Number(x.pct), Number(x.exacto), Number(x.monto), x.cobrada_el ? fecha(x.cobrada_el) : '', (GD_EST[x.estado] || '') + (x.motivo ? ': ' + x.motivo : '')]; }),
+      [4, 6, 7], [10, 12, 36, 16, 8, 14, 18, 14, 34],
+      (function () { var VL = V.filter(function (x) { return x.lleva; }); return VL.length > 1 ? [[VL.length < V.length ? 'Suma de las que la llevan' : 'Suma', '', '', VL.reduce(function (s, x) { return s + Number(x.sub || 0); }, 0), '', VL.reduce(function (s, x) { return s + Number(x.exacto || 0); }, 0), VL.reduce(function (s, x) { return s + Number(x.monto || 0); }, 0), '', '']] : null; })());
+  }
+
   /* ---------- Excel y PDF (con la marca PROFASE; el PDF sale del mismo libro) ---------- */
   async function excel(b, nombre, titulo, lineas, head, filas, monedas, anchos, extra) {
     filas = PROFASE_ORDEN.filas(b, head, filas);   // en el orden escogido en la tabla de junto (js/ordenar.js)
@@ -3838,6 +4050,8 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   $('p-mes').onchange = function () { cambiaPer(PER.anio, +this.value); };
   $('p-anio').onchange = function () { cambiaPer(+this.value, PER.mes); };
   $('x-sv').onclick = function () { excelSv(this); };
+  $('x-gd').onclick = function () { excelGd(this); };   // 760
+  $('g-est').onchange = function () { GD.est = this.value; pintaGd(); };
   $('x-dev').onclick = function () { if (DEV.tab === 'lista') excelListaDev(this); else if (DEV.tab === 'semanas') excelPagosSv(this); else excelDev(this); };
   $('d-lis-agrega').onclick = function () { devHisForma(null); };
   $('d-lis-pagar').onclick = function () { DEV.tab = 'semanas'; pintaDev(); try { $('h-dev').scrollIntoView({ block: 'nearest' }); } catch (er) {} };
@@ -3883,6 +4097,15 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var eqf = t.closest('tr[data-eqfac]'); if (eqf) { eqCosto(+eqf.getAttribute('data-eqfac')); return; }   // 703
     var at = t.closest('[data-at]'); if (at) { verPila('acu', at.getAttribute('data-at')); return; }   // 560
     var dt = t.closest('[data-dt]'); if (dt) { DEV.tab = dt.getAttribute('data-dt'); pintaDev(); return; }
+    // 760: la comisión de la factura mensual
+    var gt = t.closest('[data-gt]'); if (gt) { GD.tab = gt.getAttribute('data-gt'); pintaGd(); return; }
+    var gno = t.closest('[data-gdno]'); if (gno) { gdMotivoForma('gdno', +gno.getAttribute('data-gdno')); return; }
+    var gsi = t.closest('[data-gdsi]'); if (gsi) { gdSi(+gsi.getAttribute('data-gdsi')); return; }
+    var grg = t.closest('[data-gdreg]'); if (grg) { gdMotivoForma('gdreg', +grg.getAttribute('data-gdreg')); return; }
+    if (t.closest('[data-gdck]')) { gdTot(); return; }
+    if (t.id === 'g-pagar') { gdPagaForma(); return; }
+    if (t.id === 'g-pago-ok') { gdPaga(t); return; }
+    if (t.id === 'g-mot-ok') { gdMotivo(t); return; }
     var isv = t.closest('[data-isrsv]'); if (isv) { if (!isv.disabled) devIsrSv(isv); return; }   // 371
     var nco = t.closest('[data-nocobra]'); if (nco) { if (!nco.disabled) devNoCobra(nco); return; }   // 467
     // 260: las pilas de las devoluciones filtran la lista de todas (la de los totales la deja completa)
