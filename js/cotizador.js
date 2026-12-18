@@ -1253,7 +1253,7 @@
       hoja(hAj, 'Ajustes', [22, 90]);
       hoja(hBit, 'Bitácora', [16, 24, 18, 28, 50, 90]);
       var buf = X.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
-      var nombre = 'Respaldo cotizador DECOMSA ' + hoyISO() + '.xlsx';
+      var nombre = 'Respaldo cotizador DECOMSA ' + fdate(hoyISO()).replace(/\//g, '-') + '.xlsx';   // dd-mm-aaaa, como «Cartera real» (fechas dd/mm/aaaa, 18-dic-2026)
       bajar(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nombre);
       toast('Respaldo listo: ' + nombre);
       await logEv('bk.descarga', '', cots.length + ' cotizaciones, ' + clientes.length + ' clientes, ' + bit.length + ' registros de bitácora');
