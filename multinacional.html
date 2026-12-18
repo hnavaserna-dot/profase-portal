@@ -403,7 +403,7 @@ td.sel input{width:18px;height:18px}
         <tbody id="c-lista"></tbody></table></div>
       <nav class="pgn" id="cot-pag" aria-label="Páginas de cotizaciones"></nav>
     </div>
-    <p class="pie">El precio de cada renglón lo calcula el CRM con los mismos números que la cotización del cliente: nadie copia nada a mano. Las de 2026 que vienen del Excel del control traen sus precios como en el Excel; mientras se siga usando ese Excel, el CRM las pone al día solo (lo que ya se movió aquí, el Excel ya no lo cambia).</p>
+    <p class="pie" id="c-pie">El precio de cada renglón lo calcula el CRM con los mismos números que la cotización del cliente: nadie copia nada a mano. Las de 2026 que vienen del Excel del control traen sus precios como en el Excel; mientras se siga usando ese Excel, el CRM las pone al día solo (lo que ya se movió aquí, el Excel ya no lo cambia).</p>
   </section>
 
   <!-- ===== Cotizador: una nueva o el cambio de una en espera ===== -->
@@ -882,7 +882,7 @@ td.sel input{width:18px;height:18px}
       estH = '<div class="msg bien" id="tm-est">Esta cotización ya tiene su factura. Qué hacer: no hace falta timbrarla otra vez.</div>';
     } else if ((c.falta || []).length) {
       estH = '<div class="msg mal" id="tm-est">Para timbrarla le falta ' + esc(c.falta.join(', ')) + '. Qué hacer: '
-        + (EST && EST.ver_cot && EST.cotiza && !CONSULTA ? 'ábrela en Multinacional › Cotizaciones y pica «Cliente y claves» (si está guardada 🔒, primero «Desbloquear»).' : 'la completa quien captura las cotizaciones, en Multinacional › Cotizaciones.') + '</div>';
+        + (EST && EST.ver_cot && EST.cotiza && !CONSULTA ? 'ábrela en Multinacional › Cotizaciones y pica «Cliente y claves» (si está guardada 🔒, primero «Desbloquear»).' : EST && EST.solo_sube && !CONSULTA && c.origen === 'subida' ? 'ábrela en Multinacional › Cotizaciones y pica «Cambiar» (si está guardada 🔒, primero «Desbloquear»).' : 'la completa quien captura las cotizaciones, en Multinacional › Cotizaciones.') + '</div>';
     } else if (!puede) {
       estH = '<div class="msg" id="tm-est">Aquí solo ves lo que se timbra. Qué hacer: no hace falta hacer nada (la timbran quienes llevan Multinacional).</div>';
     }
@@ -1190,7 +1190,7 @@ td.sel input{width:18px;height:18px}
   function pilasCot() {
     barras();
     if (!window.PROFASE_PILAS) return;
-    var r = cargaCot.r || {}, sub = cargaCot.sub || 0, util = cargaCot.util, cot = !!EST.cotiza && !CONSULTA, fac = !!EST.factor && !CONSULTA;
+    var r = cargaCot.r || {}, sub = cargaCot.sub || 0, util = cargaCot.util, cot = (!!EST.cotiza || !!EST.solo_sube) && !CONSULTA, fac = !!EST.factor && !CONSULTA;
     var ncon = COTS.filter(porConciliar).length, n = { pfac: 0, fac: 0, pag: 0 }, nsg = 0;
     COTS.forEach(function (c) { var e = etapa(c); if (e) n[e]++; if (e === 'pfac' && SUG[c.id]) nsg++; });
     PROFASE_PILAS.pinta($('c-kpis'), {
@@ -1249,17 +1249,20 @@ td.sel input{width:18px;height:18px}
     CUR = 'c' + id;
     var c; try { c = await rpc('mul_cot_ver', { p_id: id }); } catch (e) { error(falla(e)); return; }
     var cot = !!EST.cotiza && !CONSULTA, fac = !!EST.factor && !CONSULTA, esp = c.estatus === 'en_espera', crm = c.origen === 'crm', sub = c.origen === 'subida', fija = !!c.fijada;
+    // 755 (17-dic-2026): quien solo sube (Eva Rangel) arma las subidas —cambiar, estatus, guardar 🔒 y desbloquear— y la base no le manda
+    // costo, sobrecosto ni utilidad; los costos, ligar y quitar la factura siguen siendo de quien cotiza
+    var solo = !!EST.solo_sube, arma = cot || (solo && sub && !CONSULTA);
     var acc = '';
     if (cot && esp && crm && !fija) acc += '<button class="sg-b1" type="button" id="k-editar">Cambiar</button>';
-    if (cot && sub && !fija && !c.factura) acc += '<button class="sg-b1" type="button" id="k-cambia">Cambiar</button>';
-    if (cot && !c.factura) {
+    if (arma && sub && !fija && !c.factura) acc += '<button class="sg-b1" type="button" id="k-cambia">Cambiar</button>';
+    if (arma && !c.factura) {
       if (c.estatus !== 'autorizada') acc += '<button class="sg-b2" type="button" data-est="autorizada">Autorizada</button>';
       if (c.estatus !== 'no_autorizada') acc += '<button class="sg-b2" type="button" data-est="no_autorizada">No autorizada</button>';
       if (c.estatus !== 'en_espera') acc += '<button class="sg-b2" type="button" data-est="en_espera">Regresar a «En espera»</button>';
       if (c.estatus !== 'cancelada') acc += '<button class="sg-b3" type="button" data-est="cancelada">Cancelar</button>';
     }
     var dl = sub ? [['Número', c.numero || '—'], ['Fecha de la cotización', fecha(c.fecha)], ['Folio del documento', c.folio_doc], ['Tipo', c.tipo], ['Quién lo pide', c.solicita],
-      ['Viene de', 'Se subió' + (c.doc && c.doc.nombre ? ' (' + c.doc.nombre + ')' : '')], ['Precio', 'El del documento (sin sobrecosto)'], ['Nota', c.nota]]
+      ['Viene de', 'Se subió' + (c.doc && c.doc.nombre ? ' (' + c.doc.nombre + ')' : '')], ['Precio', solo ? 'El del documento' : 'El del documento (sin sobrecosto)'], ['Nota', c.nota]]
       : [['Número', c.numero || '—'], ['Fecha del pedido', fecha(c.fecha)], ['Tipo', c.tipo], ['Quién lo pide', c.solicita], ['Entregar en', c.entregar_en],
       ['Vueltas', Number(c.vueltas) + ' × ' + dinero(c.costo_vuelta) + ' = ' + dinero(c.envio)], ['Sobrecosto', factorTxt(c.factor)],
       ['Viene de', crm ? 'El CRM' : 'El Excel del control (' + c.nombre + ')'], ['Nota', c.nota]];
@@ -1267,15 +1270,15 @@ td.sel input{width:18px;height:18px}
       var co = color(r);
       return '<tr><td data-l="#">' + r.orden + '</td><td data-l="Unidad">' + esc(r.unidad) + '</td><td data-l="Cantidad" class="monto">' + esc(Number(r.cantidad)) + '</td>'
         + '<td data-l="Producto" class="w"><span class="rs">' + esc(r.producto) + '</span>' + (r.especificacion ? '<div class="mut">' + esc(r.especificacion) + '</div>' : '') + '</td>'
-        + '<td data-l="Costo unitario" class="monto">' + esc(dinero(r.costo_unit)) + '</td><td data-l="Costo + envío" class="monto">' + esc(dinero(r.costo_envio)) + '</td>'
+        + (solo ? '' : '<td data-l="Costo unitario" class="monto">' + esc(dinero(r.costo_unit)) + '</td><td data-l="Costo + envío" class="monto">' + esc(dinero(r.costo_envio)) + '</td>')
         + '<td data-l="Precio unitario" class="monto">' + esc(dinero(r.precio_unit)) + '</td><td data-l="Precio total" class="monto">' + esc(dinero(r.precio_total)) + '</td>'
         + '<td data-l="Clave del SAT" class="nw">' + (r.clave_sat ? esc(r.clave_sat) : '<span class="falta">Falta</span>') + ' <span class="pt ' + co + '" aria-label="' + esc(COLORES[co][0]) + '"></span></td>'
         + '<td data-l="Unidad del SAT">' + (r.clave_unidad ? esc(r.clave_unidad) : '<span class="falta">Falta</span>') + '</td></tr>';
     }).join('');
-    var tot = [['Costo del proveedor', dinero(c.costo)], ['Envío', dinero(c.envio)], ['Costo con envío', dinero(c.costo_envio)],
-      ['Subtotal', dinero(c.subtotal)], ['IVA', dinero(c.iva)], ['Total', dinero(c.total)]];
+    var tot = (solo ? [] : [['Costo del proveedor', dinero(c.costo)], ['Envío', dinero(c.envio)], ['Costo con envío', dinero(c.costo_envio)]])
+      .concat([['Subtotal', dinero(c.subtotal)], ['IVA', dinero(c.iva)], ['Total', dinero(c.total)]]);
     if (c.utilidad != null) tot.push(['Utilidad', dinero(c.utilidad)], ['Margen', c.margen ? pct(c.margen) + ' sobre el costo con envío' : '—']);
-    if (sub && !(Number(c.costo) > 0)) tot.push(['', 'El costo todavía no se captura: con «Capturar costos» sale la utilidad.']);
+    if (sub && !solo && !(Number(c.costo) > 0)) tot.push(['', 'El costo todavía no se captura: con «Capturar costos» sale la utilidad.']);
     var facH = '';
     if (c.factura) {
       var dif = Math.round((Number(c.factura.subtotal) - Number(c.subtotal)) * 100) / 100;
@@ -1312,14 +1315,14 @@ td.sel input{width:18px;height:18px}
         + '<span>Guardada</span><span>' + (fija ? '🔒 ' + esc(fecha(c.fijada)) + (c.fijada_por ? ' · ' + esc(c.fijada_por) : '') : 'No: todavía se puede cambiar') + '</span></div>'
         + '<div class="sg-fila">'
         + (cot && !fija && crm ? '<button class="sg-b2" type="button" id="k-claves">Cliente y claves</button>' : '')
-        + (cot && !fija && lista ? '<button class="sg-b2" type="button" id="k-fija">Guardar 🔒</button>' : '')
-        + (cot && fija && !c.factura ? '<button class="sg-b2" type="button" id="k-desb">Desbloquear</button>' : '')
+        + (arma && !fija && lista ? '<button class="sg-b2" type="button" id="k-fija">Guardar 🔒</button>' : '')
+        + (arma && fija && !c.factura ? '<button class="sg-b2" type="button" id="k-desb">Desbloquear</button>' : '')
         + '<button class="sg-b2" type="button" id="k-ftx"' + (lista ? '' : ' disabled') + '>Excel para Facturita</button>'
         + '<button class="sg-b2" type="button" id="k-ftp"' + (lista ? '' : ' disabled') + '>PDF para Facturita</button>'
         + (cot && sub ? '<button class="sg-b2" type="button" id="k-cost">Capturar costos</button>' : '') + '</div>'
         + timFicha(c)
         + '<div class="mut" style="font-size:12.5px;margin-top:6px">' + (lista ? 'Autorizada, se timbra desde aquí con «Timbrar en Facturita» (con la cuenta de Multinacional; entra sola a Facturas «Por cobrar»). El Excel va en Quo Facturita › Facturar › «Facturación masiva», si se prefiere hacerla allá.'
-          : 'Para el Excel falta el cliente de Quo Facturita o alguna clave del SAT. Qué hacer: ' + (cot && !fija ? 'pica «' + (sub ? 'Cambiar' : 'Cliente y claves') + '» y complétalo.' : cot ? 'pica «Desbloquear» y complétalo.' : 'lo completa quien captura las cotizaciones.')) + '</div></div></div>';
+          : 'Para el Excel falta el cliente de Quo Facturita o alguna clave del SAT. Qué hacer: ' + (arma && !fija ? 'pica «' + (sub ? 'Cambiar' : 'Cliente y claves') + '» y complétalo.' : arma ? 'pica «Desbloquear» y complétalo.' : 'lo completa quien captura las cotizaciones.')) + '</div></div></div>';
     }
     var docH = c.doc ? '<div class="sec"><h3>El documento que se subió</h3><div class="in sg-fila" style="margin-top:0">'
       + (c.doc.tipo !== 'xlsx' ? '<button class="sg-b2" type="button" id="k-dver">Ver</button>' : '') + '<button class="sg-b2" type="button" id="k-dbaja">Bajar</button>'
@@ -1334,7 +1337,7 @@ td.sel input{width:18px;height:18px}
       + '<div class="sec"><h3>Datos</h3><div class="in"><div class="dl">' + dl.filter(function (x) { return x[1]; }).map(function (x) { return '<span>' + esc(x[0]) + '</span><span>' + esc(x[1]) + '</span>'; }).join('') + '</div>'
       + (fac && esp && crm && !fija ? '<div class="campo" style="margin-top:10px"><label for="k-factor">Sobrecosto de esta cotización (solo tú)</label><input type="number" id="k-factor" step="0.01" min="1" max="5" value="' + Number(c.factor) + '" inputmode="decimal"></div>'
          + '<div class="sg-fila"><button class="sg-b2" type="button" id="k-factor-b">Cambiar sobrecosto</button></div>' : '') + '</div></div>',
-      { ancho: true, pestana: !c.factura && sg.length ? 'fac' : null, pestanas: [{ id: 'ren', t: 'Renglones', n: (c.renglones || []).length, html: '<div class="tabla"><table class="resp"><thead><tr><th>#</th><th>Unidad</th><th class="monto">Cant.</th><th>Producto</th><th class="monto">Costo unitario</th><th class="monto">Costo + envío</th><th class="monto">Precio unitario</th><th class="monto">Precio total</th><th>Clave del SAT</th><th>Unidad del SAT</th></tr></thead><tbody>' + ren + '</tbody></table></div>' },
+      { ancho: true, pestana: !c.factura && sg.length ? 'fac' : null, pestanas: [{ id: 'ren', t: 'Renglones', n: (c.renglones || []).length, html: '<div class="tabla"><table class="resp"><thead><tr><th>#</th><th>Unidad</th><th class="monto">Cant.</th><th>Producto</th>' + (solo ? '' : '<th class="monto">Costo unitario</th><th class="monto">Costo + envío</th>') + '<th class="monto">Precio unitario</th><th class="monto">Precio total</th><th>Clave del SAT</th><th>Unidad del SAT</th></tr></thead><tbody>' + ren + '</tbody></table></div>' },
         { id: 'tot', t: 'Totales', html: '<div class="dl">' + tot.map(function (x) { return '<span>' + esc(x[0]) + '</span><span>' + esc(x[1]) + '</span>'; }).join('') + '</div>' },
         { id: 'fac', t: sg.length ? 'Factura sugerida' : 'Factura', html: facH },
         { id: 'bit', t: 'Bitácora', n: (c.bitacora || []).length, html: '<ul class="bit">' + (bit || '<li class="mut">Sin movimientos.</li>') + '</ul>' }] });
@@ -3460,11 +3463,11 @@ td.sel input{width:18px;height:18px}
      «Subir cotizaciones» y «Nueva cotización» la franja crece un renglón en el celular; puesta al llegar la lista, empujaba
      la pantalla ya pintada: 0.106 al cargar. Puesta antes, abajo solo está «Cargando…»). */
   function botones(s) {
-    $('titulo').textContent = TIT[s][0]; $('subt').textContent = TIT[s][1];
+    $('titulo').textContent = TIT[s][0]; $('subt').textContent = s === 'cot' && EST.solo_sube ? 'Las cotizaciones que se suben: súbela, ármala con su cliente y sus claves, guárdala 🔒 y tímbrala.' : TIT[s][1];
     $('b-subir').hidden = s !== 'fac' || !EST.sube || CONSULTA;
     $('b-edo').hidden = s !== 'fac' || !EST.pagos;   // el estado de cuenta para el cliente: quien ve los pagos (también solo consulta: solo baja)
     $('b-nueva').hidden = s !== 'cot' || !EST.cotiza || CONSULTA;
-    $('b-subir-cot').hidden = s !== 'cot' || !EST.cotiza || CONSULTA;
+    $('b-subir-cot').hidden = s !== 'cot' || !(EST.cotiza || EST.solo_sube) || CONSULTA;   // 755: también quien solo sube (Eva Rangel)
     $('b-pago').hidden = s !== 'pag' || !EST.cobra || CONSULTA;
   }
   $('b-nueva').onclick = function () { editor(null); };
@@ -3529,7 +3532,9 @@ td.sel input{width:18px;height:18px}
         return;
       }
       if (SEC === 'cot' || SEC === 'nueva') {
-        if (!EST.ver_cot) throw new Error('Las cotizaciones de Multinacional no están abiertas para tu usuario.');
+        if (!EST.ver_cot && !EST.solo_sube) throw new Error('Las cotizaciones de Multinacional no están abiertas para tu usuario.');
+        // 755: a quien solo sube, la nota de sus cotizaciones (la del Cotizador y el Excel del control no es suya)
+        if (EST.solo_sube && $('c-pie')) $('c-pie').textContent = 'Aquí están las cotizaciones que se suben, con el precio de su documento. Ya autorizada, con su cliente y sus claves, se guarda 🔒 y se timbra desde su ficha; entra sola a Facturas «Por cobrar».';
         await Promise.all([cargaCot(), cargaTim()]);
         $('cargando').hidden = true;
         if (SEC === 'nueva' && EST.cotiza && !CONSULTA) editor(null); else muestra('cot');
