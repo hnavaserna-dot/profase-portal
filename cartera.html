@@ -1262,6 +1262,9 @@ const COLS_K=['mod','cp','saldo','total','fecha','mp','est','tipo','quo','mon','
   'sub','iva','ivaret','isrret','ter','mif','rol','cc','proy','conta','cic','ieps','dsc'];
 const DIC_K=['mon','cl','ver','ser','cta','fp','pl','rol','cc','proy'];
 let SB=null, YO=null, ALCANCE=null, META=null, RANGO={}, UUID_OK=new Set(), K_FIRMA={}, K_N={};
+// (18-dic-2026) lo chico de cada empresa ya armada (su cliente, sus contrapartes y sus diccionarios), para armar solo las que
+// cambian (armaPocas); y cuántas se armaron solas en la última vez que llegaron datos nuevos (0: se armó todo)
+let PARTES=null, POCAS_N=0;
 /* 11-nov-2026 (Héctor Daniel Nava: «más rápido»): lo que baja y guarda la cartera vive en una sola pieza, js/cartera-datos.js,
    la misma que usa la precarga de la vista: descomprimir en un trabajador aparte, tandas parejas varias a la vez, lo guardado
    en este navegador con su firma y escrito después de pintar. */
@@ -1271,6 +1274,46 @@ let ARMANDO=false;
 const guardaYa=()=>CD.guardaYa();
 const bajaDocs=ids=>CD.bajaDocs(SB,ids);
 async function firmas(pref){ const r=await CD.firmas(SB,pref); Object.assign(K_N,r.n); return r.f; }
+/* (18-dic-2026) lo que arma los renglones de una empresa, afuera de cargaCartera para que armaPocas use exactamente lo mismo:
+   armaCols, sus renglones de las columnas con los números de su propio paquete; ensambla, esos mismos renglones con los números
+   de todas (cliente n, contraparte desde off y diccionarios loc), en f y parte. Igual que antes, renglón por renglón. */
+const CI_K={}; COLS_K.forEach((c,i)=>CI_K[c]=i);
+const DPOS=[[11,'mon'],[14,'cta'],[15,'cl'],[16,'fp'],[18,'ser'],[20,'pl'],[21,'ver'],[28,'rol'],[29,'cc'],[30,'proy']];
+async function armaCols(o,cede){
+  const C=o.c, nn=o.n!=null?o.n:(C.length?C[0].length:0), col=k=>C[CI_K[k]]||[];
+  const xMod=col('mod'), xCp=col('cp'), xSal=col('saldo'), xTot=col('total'), xFec=col('fecha'), xMp=col('mp'), xEst=col('est'),
+    xTipo=col('tipo'), xQuo=col('quo'), xTc=col('tc'), xTme=col('tme'), xRegf=col('regf'), xFol=col('folio'), xSub=col('sub'),
+    xIva=col('iva'), xIvr=col('ivaret'), xIsr=col('isrret'), xTer=col('ter'), xMif=col('mif'), xCon=col('conta'), xCic=col('cic'),
+    xIeps=col('ieps'), xDsc=col('dsc');
+  const dMon=col('mon'), dCta=col('cta'), dCl=col('cl'), dFp=col('fp'), dSer=col('ser'), dPl=col('pl'), dVer=col('ver'), dRol=col('rol'),
+    dCc=col('cc'), dProy=col('proy');
+  const rs=new Array(nn);
+  for(let j=0;j<nn;j++){
+    rs[j]=[0,xMod[j],xCp[j],xSal[j],xTot[j],xFec[j],xMp[j],xEst[j],xTipo[j],'',xQuo[j],dMon[j],xTc[j],xTme[j],
+      dCta[j],dCl[j],dFp[j],xRegf[j],dSer[j],xFol[j],dPl[j],dVer[j],xSub[j],xIva[j],xIvr[j],xIsr[j],xTer[j],xMif[j],dRol[j],
+      dCc[j],dProy[j],xCon[j],xCic[j],xIeps[j],xDsc[j]];
+    if((j&4095)===4095) await cede();
+  }
+  return rs;
+}
+async function ensambla(id,o,n,off,loc,rs,f,parte,cede){
+  const ci=CI_K;
+  if(o.c){
+    const pt=id[0]==='p'?'p':'k', Ls=DPOS.map(x=>loc[x[1]]), Ps=DPOS.map(x=>x[0]), nd=Ps.length;
+    for(let j=0;j<rs.length;j++){
+      const r=rs[j]; r[0]=n; r[2]=off+r[2];
+      for(let q=0;q<nd;q++){ const pq=Ps[q], v=r[pq]; r[pq]=v==null?null:Ls[q][v]; }
+      f.push(r); parte.push(pt);
+      if((j&4095)===4095) await cede();
+    }
+  } else for(const r of o.f){
+    const d=k=>{ const v=r[ci[k]]; return v==null?null:loc[k][v]; };
+    f.push([n,r[ci.mod],off+r[ci.cp],r[ci.saldo],r[ci.total],r[ci.fecha],r[ci.mp],r[ci.est],r[ci.tipo],'',r[ci.quo],d('mon'),r[ci.tc],r[ci.tme],
+      d('cta'),d('cl'),d('fp'),r[ci.regf],d('ser'),r[ci.folio],d('pl'),d('ver'),r[ci.sub],r[ci.iva],r[ci.ivaret],r[ci.isrret],r[ci.ter],r[ci.mif],d('rol'),
+      d('cc'),d('proy'),r[ci.conta],r[ci.cic],r[ci.ieps],r[ci.dsc]]);
+    parte.push(id[0]==='p'?'p':'k');
+  }
+}
 /* arma M y D con el mismo formato que usaba la página «Cartera SQL» (un renglón por documento) */
 async function cargaCartera(avance,pre){
   // la ficha general y las firmas, a la vez
@@ -1300,25 +1343,8 @@ async function cargaCartera(avance,pre){
      propio paquete (su contraparte y sus diccionarios). Al final, en el mismo orden de siempre, a ese mismo renglón solo se le
      ponen los números de todas (cliente, contraparte y diccionarios), sin crear otro, y las columnas de diccionario ya no se
      copian a otra lista antes de armar el renglón. Mismo resultado, renglón por renglón. */
-  const DPOS=[[11,'mon'],[14,'cta'],[15,'cl'],[16,'fp'],[18,'ser'],[20,'pl'],[21,'ver'],[28,'rol'],[29,'cc'],[30,'proy']];
   const PRE=new Map();
-  const armaUna=async(id,o)=>{
-    const C=o.c, nn=o.n!=null?o.n:(C.length?C[0].length:0), col=k=>C[ci[k]]||[];
-    const xMod=col('mod'), xCp=col('cp'), xSal=col('saldo'), xTot=col('total'), xFec=col('fecha'), xMp=col('mp'), xEst=col('est'),
-      xTipo=col('tipo'), xQuo=col('quo'), xTc=col('tc'), xTme=col('tme'), xRegf=col('regf'), xFol=col('folio'), xSub=col('sub'),
-      xIva=col('iva'), xIvr=col('ivaret'), xIsr=col('isrret'), xTer=col('ter'), xMif=col('mif'), xCon=col('conta'), xCic=col('cic'),
-      xIeps=col('ieps'), xDsc=col('dsc');
-    const dMon=col('mon'), dCta=col('cta'), dCl=col('cl'), dFp=col('fp'), dSer=col('ser'), dPl=col('pl'), dVer=col('ver'), dRol=col('rol'),
-      dCc=col('cc'), dProy=col('proy');
-    const rs=new Array(nn);
-    for(let j=0;j<nn;j++){
-      rs[j]=[0,xMod[j],xCp[j],xSal[j],xTot[j],xFec[j],xMp[j],xEst[j],xTipo[j],'',xQuo[j],dMon[j],xTc[j],xTme[j],
-        dCta[j],dCl[j],dFp[j],xRegf[j],dSer[j],xFol[j],dPl[j],dVer[j],xSub[j],xIva[j],xIvr[j],xIsr[j],xTer[j],xMif[j],dRol[j],
-        dCc[j],dProy[j],xCon[j],xCic[j],xIeps[j],xDsc[j]];
-      if((j&4095)===4095) await cede();
-    }
-    PRE.set(id,{o,rs});
-  };
+  const armaUna=async(id,o)=>{ PRE.set(id,{o,rs:await armaCols(o,cede)}); };
   // tandas parejas (11-nov-2026; antes de 12 en 12 y 4 a la vez; 6-nov-2026: antes una tras otra). 7-dic-2026 (pieza 1 de
   // «lo que falta tras la noche del 7-dic»): el cupo común de js/cartera-datos.js (16 a la vez con los folios, que pasan
   // primero en cuanto salen) y cada tanda suelta su lugar en cuanto llega: abrirla ya no detiene la siguiente
@@ -1337,11 +1363,12 @@ async function cargaCartera(avance,pre){
   const regs=META.regimenes.slice(), procs=META.procesos.slice(), ixR={}, ixP={};
   regs.forEach((r,i)=>ixR[r]=i); procs.forEach((p,i)=>ixP[p]=i);
   const dic={}, ixD={}; DIC_K.forEach(k=>{ dic[k]=[]; ixD[k]={}; }); dic.mon.push('MXN'); ixD.mon.MXN=0;
-  const cli=[], cp=[], f=[], parte=[], rango={}, kFirma={};
+  const cli=[], cp=[], f=[], parte=[], rango={}, kFirma={}, partes={cli:{},cp:{},dic:{},off:{}};
   const cliIx={};
   for(const id of ids){
     const o=objs[id]; if(!o) continue;
     const c=o.cli, off=cp.length, rfc=c[1];
+    partes.cli[id]=c; partes.cp[id]=o.cp; partes.dic[id]=o.dic; partes.off[id]=off;
     let n=cliIx[rfc];
     if(n==null){ n=cliIx[rfc]=cli.length;
       cli.push([c[0],c[0],rfc,c[2],(c[3]||[]).map(x=>gx(cont,ixC,x)),c[4]==null?null:gx(regs,ixR,c[4]),(c[5]||[]).map(x=>gx(procs,ixP,x)),c[6]||'']); }
@@ -1352,28 +1379,16 @@ async function cargaCartera(avance,pre){
       // por columnas (desde el 13-nov-2026): lo mismo que el renglón de abajo, columna por columna; armado en cuanto llegó
       // (lo guardado en el navegador, aquí) y aquí solo se le ponen los números de todas (7-dic-2026)
       let p=PRE.get(id); if(!p||p.o!==o){ await armaUna(id,o); p=PRE.get(id); }
-      const rs=p.rs, pt=id[0]==='p'?'p':'k', Ls=DPOS.map(x=>loc[x[1]]), Ps=DPOS.map(x=>x[0]), nd=Ps.length;
-      for(let j=0;j<rs.length;j++){
-        const r=rs[j]; r[0]=n; r[2]=off+r[2];
-        for(let q=0;q<nd;q++){ const pq=Ps[q], v=r[pq]; r[pq]=v==null?null:Ls[q][v]; }
-        f.push(r); parte.push(pt);
-        if((j&4095)===4095) await cede();
-      }
+      await ensambla(id,o,n,off,loc,p.rs,f,parte,cede);
       PRE.delete(id);
-    } else for(const r of o.f){
-      const d=k=>{ const v=r[ci[k]]; return v==null?null:loc[k][v]; };
-      f.push([n,r[ci.mod],off+r[ci.cp],r[ci.saldo],r[ci.total],r[ci.fecha],r[ci.mp],r[ci.est],r[ci.tipo],'',r[ci.quo],d('mon'),r[ci.tc],r[ci.tme],
-        d('cta'),d('cl'),d('fp'),r[ci.regf],d('ser'),r[ci.folio],d('pl'),d('ver'),r[ci.sub],r[ci.iva],r[ci.ivaret],r[ci.isrret],r[ci.ter],r[ci.mif],d('rol'),
-        d('cc'),d('proy'),r[ci.conta],r[ci.cic],r[ci.ieps],r[ci.dsc]]);
-      parte.push(id[0]==='p'?'p':'k');
-    }
+    } else await ensambla(id,o,n,off,loc,null,f,parte,cede);
     rango[id]=[ini,f.length]; kFirma[id]=fs[id];
     await cede();
   }
   const meta={generado:META.generado,hora:META.hora,fuente:META.fuente,modLab:META.modLab,refreshedAt:META.refreshedAt,
     id:META.refreshedAt+'|'+ids.map(i=>fs[i]).join(','),contadores:cont,regimenes:regs,procesos:procs};
   // RANGO, K_FIRMA y UUID_OK se ponen junto con los renglones nuevos (arrancaYa), para que nada lea unos con los otros de antes
-  return {meta,filas:f,extra:{cli,cp,dic,mp:META.mp,est:META.est,tipo:META.tipo,parte},rango,kFirma};
+  return {meta,filas:f,extra:{cli,cp,dic,mp:META.mp,est:META.est,tipo:META.tipo,parte},rango,kFirma,partes};
 }
 /* los UUID de un cliente (o de todos) se bajan la primera vez que hacen falta; van en u|RFC (y q|RFC para p|RFC) */
 async function cargaUuids(rfcs,par){
@@ -1418,17 +1433,89 @@ let carListo=null; const CAR_LISTA=new Promise(r=>{ carListo=r; });
 /* ¿La cartera de quien entró sigue igual? (5-dic-2026) Las firmas de todas sus empresas (k|, y p| de la dirección) iguales a las
    que ya están armadas y la ficha general igual salvo la hora. Regresa la ficha nueva, o null si algo cambió o no se pudo saber. */
 async function mismaCartera(){
+  ULT_FICHA=null;
   try{
     const [m,fk,fp]=await Promise.all([SB.from('docs').select('data').eq('col','cartera').eq('id','meta').maybeSingle(),
       CD.firmas(SB,'k'), YO&&YO.rol==='director'?CD.firmas(SB,'p'):Promise.resolve({f:{},n:{}})]);
     if(m.error||!m.data||!m.data.data) return null;
     Object.assign(K_N,fk.n,fp.n);
+    ULT_FICHA={m:m.data.data,fk:fk.f,fp:(YO&&YO.rol==='director')?fp.f:null};   // para armaPocas(), si algo cambió
     const fs=Object.assign({},fk.f,fp.f), a=Object.keys(fs), b=Object.keys(K_FIRMA);
     if(!a.length||a.length!==b.length||a.some(id=>K_FIRMA[id]!==fs[id])) return null;
     const sinHora=o=>{ const c=Object.assign({},o); ['refreshedAt','generado','hora','fuente'].forEach(k=>delete c[k]); return JSON.stringify(c); };
     if(sinHora(m.data.data)!==sinHora(META)) return null;
     return m.data.data;
   }catch(e){ return null; }
+}
+/* Armar solo lo que cambió (18-dic-2026, pieza 2 de «claude/CRM - Depuración de CxC  CxP, al llegar datos nuevos se vuelve a
+   armar toda la cartera (2 s, trabada 0.9 s)»). «Comprobar real» del 18-dic: volver a la opción tardó 2.0 s y se trabó 0.9 s
+   porque cambió UNA empresa y la página volvía a leer de lo guardado y a armar los ~180 mil renglones de todas. Si solo cambiaron
+   unas pocas (las mismas empresas que ya están armadas, la ficha general igual salvo la hora y el mismo día), solo esas se leen
+   (de lo guardado en este navegador o, si no está, de la base) y se arman con lo mismo de cargaCartera (armaCols y ensambla).
+   Las demás se quedan con sus mismos renglones, en un arreglo nuevo: así todo lo que depende de los renglones se vuelve a poner
+   como al armar todo (marcas, aplicaciones, lo de Centauro, las canceladas y «Más de 1 año sin revisión»); su número de
+   contraparte se recorre si la que cambió trae otro número de contrapartes, y las contrapartes y los diccionarios de todas se
+   rehacen en el mismo orden que al armar todo. Sus folios fiscales ya traídos se quedan. Las firmas son las de la base (decide
+   quién ve qué, igual que al armar todo). Si algo no cuadra regresa null y se arma todo como antes. extra/cartera_una.py lo
+   compara renglón por renglón contra armar todo (la dirección, un gerente y un contador). */
+const POCAS_MAX=12;
+let ULT_FICHA=null;   // lo que mismaCartera() acaba de preguntar (la ficha general y las firmas), para no volver a preguntarlo
+async function armaPocas(){
+  const u=ULT_FICHA; ULT_FICHA=null;
+  if(!u||!PARTES||!CARGADA||!META||!M||!D||!ROWS||window.__CARTERA_TODO) return null;
+  const P0=PARTES, R0=RANGO, K0=K_FIRMA, F0=ROWS, U0=UUID_OK;
+  const fs=Object.assign({},u.fk,u.fp||await firmas('p')), ids=Object.keys(fs).sort();
+  if(!ids.length||ids.length!==Object.keys(K0).length||ids.some(id=>!K0[id]||!R0[id]||!P0.cli[id])) return null;
+  const sinHora=o=>{ const c=Object.assign({},o); ['refreshedAt','generado','hora','fuente'].forEach(k=>delete c[k]); return JSON.stringify(c); };
+  if(sinHora(u.m)!==sinHora(META)) return null;
+  const ch=ids.filter(id=>K0[id]!==fs[id]);
+  if(!ch.length||ch.length>POCAS_MAX) return null;
+  let nch=0; ch.forEach(id=>{ nch+=R0[id][1]-R0[id][0]; });
+  if(nch*3>F0.length) return null;   // si cambió más de una tercera parte, se arma todo
+  const t=new Date(); if(new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime()!==P0.dia) return null;   // otro día: los días cambian
+  const objs=await cacheVarios(ch,id=>fs[id]), faltan=ch.filter(id=>!objs[id]);
+  if(faltan.length){
+    const docs=await bajaDocs(faltan);
+    for(const id of faltan){ const d=docs[id]; if(!d) return null; objs[id]=await desDoc(d); guardaLuego(id,d.firma,objs[id]); fs[id]=d.firma; }
+  }
+  const sigue=()=>PARTES===P0&&RANGO===R0&&K_FIRMA===K0&&ROWS===F0&&UUID_OK===U0;   // mientras se leía, ¿llegó otra carga?
+  if(!sigue()) return null;
+  const nuevo=new Set(ch), cliIx={};
+  D.cli.forEach((c,i)=>{ if(c&&!(c[2] in cliIx)) cliIx[c[2]]=i; });
+  for(const id of ch){ const o=objs[id]; if(!o||!o.cli||JSON.stringify(o.cli)!==JSON.stringify(P0.cli[id])||cliIx[o.cli[1]]==null) return null; }
+  const pCli=Object.assign({},P0.cli), pCp=Object.assign({},P0.cp), pDic=Object.assign({},P0.dic);
+  ch.forEach(id=>{ pCli[id]=objs[id].cli; pCp[id]=objs[id].cp; pDic[id]=objs[id].dic; });
+  // las contrapartes y los diccionarios de todas, en el mismo orden que cargaCartera
+  const gx=(arr,ix,v)=>{ if(v==null) return null; if(!(v in ix)){ ix[v]=arr.length; arr.push(v);} return ix[v]; };
+  const dic={}, ixD={}; DIC_K.forEach(k=>{ dic[k]=[]; ixD[k]={}; }); dic.mon.push('MXN'); ixD.mon.MXN=0;
+  const cp=[], off={}, loc={};
+  for(const id of ids){
+    off[id]=cp.length; for(const x of pCp[id]) cp.push(x);
+    const L={}, dd=pDic[id]||{}; DIC_K.forEach(k=>{ L[k]=(dd[k]||[]).map(v=>gx(dic[k],ixD[k],v)); });
+    if(nuevo.has(id)) loc[id]=L;
+  }
+  const cede=(window.PROFASE_MARCA&&window.PROFASE_MARCA.rebanadas)?window.PROFASE_MARCA.rebanadas(40):()=>Promise.resolve();
+  const meta={generado:u.m.generado,hora:u.m.hora,fuente:u.m.fuente,modLab:u.m.modLab,refreshedAt:u.m.refreshedAt,
+    id:u.m.refreshedAt+'|'+ids.map(i=>fs[i]).join(','),contadores:M.contadores,regimenes:M.regimenes,procesos:M.procesos};
+  // parte: cada renglón ya trae la suya (D.parte no se lee)
+  const extra={cli:D.cli,cp,dic,mp:u.m.mp,est:u.m.est,tipo:u.m.tipo,parte:null}, hechas={};
+  for(const id of ch){
+    const o=objs[id], f=[], parte=[];
+    await ensambla(id,o,cliIx[o.cli[1]],off[id],loc[id],o.c?await armaCols(o,cede):null,f,parte,cede);
+    hechas[id]=await armaFilas(meta,f,Object.assign({},extra,{parte}));
+  }
+  if(!sigue()||TODAY.getTime()!==P0.dia) return null;
+  // de aquí en adelante ya no se regresa null: los renglones de las demás son los mismos (con su contraparte recorrida)
+  const out=[], rango={}, kFirma={};
+  for(const id of ids){
+    const ini=out.length;
+    if(nuevo.has(id)){ const h=hechas[id]; for(let i=0;i<h.length;i++) out.push(h[i]); }
+    else{ const [a,b]=R0[id], dl=off[id]-P0.off[id]; for(let i=a;i<b;i++){ const r=F0[i]; if(dl) r.cp+=dl; out.push(r); } }
+    rango[id]=[ini,out.length]; kFirma[id]=fs[id];
+  }
+  const uok=new Set(U0); ch.forEach(id=>uok.delete(id.slice(2)));
+  return {meta,filas:out,armadas:out,nuevas:[].concat(...ch.map(id=>hechas[id])),extra,rango,kFirma,uuidOk:uok,ficha:u.m,partes:{cli:pCli,cp:pCp,dic:pDic,off,dia:P0.dia},
+    cambiadas:ch.length};
 }
 async function arranca(recarga){
   ARMANDO=true;
@@ -1478,6 +1565,7 @@ async function arrancaYa(recarga){
      renglones serían idénticos: no se vuelven a leer de lo guardado ni a armar; solo se toma la hora nueva y se pone al día lo
      demás como siempre (marcas, aplicaciones, lo de Centauro y las canceladas, la tabla y el aviso). Si algo no coincide o no
      se pudo preguntar, se arma todo como antes. */
+  let r=null;
   if(recarga&&CARGADA&&META){
     const nm=await mismaCartera();
     if(nm){
@@ -1498,17 +1586,28 @@ async function arrancaYa(recarga){
       carListo(true);
       return;
     }
+    // (18-dic-2026) si solo cambiaron unas pocas empresas, solo esas se leen y se arman (armaPocas); si no, todo como siempre
+    try{ r=await armaPocas(); }catch(e){ r=null; }
   }
-  let r;
-  if(adel){ try{ const a=await adel; r=a&&!a.nada?a.r:await cargaCartera(avance,pre); }catch(e){ r=await cargaCartera(avance,pre); } }
-  else r=await cargaCartera(avance,pre);
+  if(!r){
+    if(adel){ try{ const a=await adel; r=a&&!a.nada?a.r:await cargaCartera(avance,pre); }catch(e){ r=await cargaCartera(avance,pre); } }
+    else r=await cargaCartera(avance,pre);
+  }
   if(!r){ v.innerHTML='<div class="empty">Todavía no hay datos de la cartera. Llegan con la próxima actualización del portal.</div>'; carListo(false); return; }
   if(recarga&&CARGADA===r.meta.id) return;
   // los renglones se arman por partes, sin tocar lo que ya está en pantalla; luego todo se cambia de una vez (13-nov-2026)
-  const filas=await armaFilas(r.meta,r.filas,r.extra);
+  const filas=r.armadas||await armaFilas(r.meta,r.filas,r.extra);
   const abierto=S.cliente!=null?D.cli[S.cliente][2]:null;
-  RANGO=r.rango; K_FIRMA=r.kFirma; UUID_OK=new Set();
-  aplica(r.meta,r.filas,r.extra); prep(!!recarga,filas); CARGADA=r.meta.id; TODOS_UUID=null;
+  if(r.armadas){
+    // (18-dic-2026, armaPocas) los renglones de las demás son los mismos: lo que se les pone después empieza como en uno recién
+    // armado (las canceladas en el SAT; el estatus, si las marcas todavía no llegan); sus folios fiscales ya traídos se quedan
+    META=r.ficha;
+    SAT_MARC.forEach(x=>{ x.satCan=null; });
+    if(!ESTC.ok) filas.forEach(x=>{ x.st='normal'; x.mk=null; x.rg=null; x.por=null; x.mot=null; });
+  } else if(r.partes) r.partes.dia=TODAY.getTime();
+  POCAS_N=r.armadas?r.cambiadas:0;
+  RANGO=r.rango; K_FIRMA=r.kFirma; UUID_OK=r.uuidOk||new Set(); PARTES=r.partes||null;
+  aplica(r.meta,r.filas,r.extra); prep(!!recarga,filas,r.nuevas); CARGADA=r.meta.id; TODOS_UUID=null;
   r.filas=null;   // ya armados en ROWS: las listas se sueltan aquí y no hasta que termine todo lo de abajo (7-dic-2026)
   await respira(); await cargaMarcas(pre.marcas); aplicaMarcas();
   await respira(); await cargaApl(pre.apl);
@@ -1630,11 +1729,15 @@ async function armaFilas(meta,filas,extra){
 // el renglón que abre la forma de los montos (armaFilas): el primero de verdad con sus diez montos vacíos
 const FILA_MONTOS_IX=[3,4,12,13,22,23,24,25,33,34];
 const FILA_VACIA=r=>{ const d=r.slice(); FILA_MONTOS_IX.forEach(i=>{ d[i]=null; }); return d; };
-function prep(conserva,filas){
+function prep(conserva,filas,nuevas){
   ROWS=filas;
   // (6-dic-2026) en la primera carga todavía no llegan las marcas (ESTC.ok): estatusDe daría a cada renglón lo mismo con que
-  // nace en armaFilas (normal, sin marca ni regla), así que no se recorren de balde; arrancaYa las aplica en cuanto llegan
-  S.sel=new Set(); if(ESTC.ok) aplicaMarcas(); else aplLimpia();
+  // nace en armaFilas (normal, sin marca ni regla), así que no se recorren de balde; arrancaYa las aplica en cuanto llegan.
+  // (18-dic-2026, armaPocas) con nuevas, los demás renglones son los mismos y ya traen su estatus: solo se les pone a los
+  // nuevos (lo demás de aplicaMarcas: con otros renglones, aplLimpia) y arrancaYa los vuelve a poner todos al llegar las marcas
+  S.sel=new Set();
+  if(nuevas&&ESTC.ok){ for(const r of nuevas){ const x=estatusDe(r); r.st=x.st; r.mk=x.m||null; r.rg=x.rg||null; r.por=x.por; r.mot=x.mot; } aplLimpia(); }
+  else if(ESTC.ok) aplicaMarcas(); else aplLimpia();
   document.getElementById('m-corte').textContent=fmtD(M.generado)+' · '+M.hora;
 }
 
