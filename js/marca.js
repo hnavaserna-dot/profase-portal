@@ -306,6 +306,44 @@
       }
     }
   }
+  /* El mismo estilo, un solo objeto (revisión nocturna del 19-dic-2026). ExcelJS se acuerda del número de estilo de cada
+     objeto de estilo que ya vio (WeakMap) y solo arma su XML la primera vez; en el trabajador cada celda trae su propio
+     objeto (pintaRenglones() le pone su letra a cada una y los renglones llegan copiados), así que lo armaba en cada celda:
+     con un libro grande, la mitad de lo que tardaba en escribir. Justo antes de escribir, las celdas con el mismo estilo
+     pasan a compartir un objeto. El mismo archivo: cada objeto toma el número que ExcelJS le daba en su primera celda,
+     porque solo se juntan objetos con el mismo contenido y el mismo tipo en esa primera celda (lo único que ExcelJS mira
+     cuando no trae formato de número: número, fecha u otro; sin tipo cuenta como número); el renglón antes que sus celdas,
+     como al escribir, y el orden en que salen los estilos no cambia. */
+  function estilosUnicos(M) {
+    if (typeof Symbol !== 'function' || typeof Map !== 'function') return;
+    var Y = Symbol('estilo'), por = new Map();
+    function sinDef(k, v) { return v === undefined ? '\u0000' : v; }
+    function una(s, k) {
+      if (!s || typeof s !== 'object') return s;
+      var c = s[Y]; if (c) return c;
+      var q = JSON.stringify(s, sinDef) + '|' + (s.numFmt ? '' : k);
+      c = por.get(q); if (!c) { c = s; por.set(q, s); }
+      s[Y] = c; return c;
+    }
+    function tipo(c) {
+      var t = c.type, r;
+      if (t === 6) {
+        r = c.result;
+        t = r === null || r === undefined ? 0 : (typeof r === 'string' || r instanceof String) ? 3 : typeof r === 'number' ? 2
+          : typeof r === 'boolean' ? 9 : r instanceof Date ? 4 : (r.text && r.hyperlink) ? 5 : r.formula ? 6 : r.error ? 10 : -1;
+      }
+      return !t || t === 2 ? 'n' : t === 4 ? 'd' : 'o';
+    }
+    (M.worksheets || []).forEach(function (w) {
+      var rs = w.rows || [];
+      for (var i = 0; i < rs.length; i++) {
+        var r = rs[i]; if (!r) continue;
+        if (r.style) r.style = una(r.style, 'n');
+        var cs = r.cells || [];
+        for (var j = 0; j < cs.length; j++) { var x = cs[j]; if (x && x.style) x.style = una(x.style, tipo(x)); }
+      }
+    });
+  }
   function renglones(ws, b) {
     var libre = b.filas.length >= DIFERIR;
     for (var k = 0; libre && k < b.filas.length; k++) if (ws.findRow(b.r0 + k)) libre = false;
@@ -330,7 +368,7 @@
      la pantalla responda («Comprobar real»: el Excel del Panel de trabajo y el de la Configuración del WorkFlow, trabados 0.7
      a 1.4 s al bajarlos); en el trabajador, el mismo archivo y la pantalla sigue respondiendo. */
   var XLSX_APARTE = 1000;
-  var TRABAJO_XLSX = "importScripts(" + JSON.stringify(EXCELJS_URL) + ");" + pintaRenglones.toString() + ";var M=null;"
+  var TRABAJO_XLSX = "importScripts(" + JSON.stringify(EXCELJS_URL) + ");" + pintaRenglones.toString() + ";" + estilosUnicos.toString() + ";var M=null;"
     + "onmessage=async function(e){var d=e.data;try{"
     + "if(d.t==='base'){M=d.m;M.worksheets.forEach(function(w){w.rows=[];w.__b=[];w.__x=[];});return;}"
     + "if(d.t==='filas'){var a=M.worksheets[d.h].rows,f=d.f;for(var i=0;i<f.length;i++)a.push(f[i]);return;}"
@@ -342,7 +380,7 @@
     + "delete w.__b;delete w.__x;"
     // las dimensiones de cada hoja, como las saca ExcelJS (Range.expand renglón por renglón)
     + "var r=new Rg();w.rows.forEach(function(x){r.expand(x.number,x.min,x.number,x.max);});w.dimensions=r;});"
-    + "var X=Object.getPrototypeOf(W.xlsx).constructor,b=await new X({model:M}).writeBuffer();M=null;"
+    + "estilosUnicos(M);var X=Object.getPrototypeOf(W.xlsx).constructor,b=await new X({model:M}).writeBuffer();M=null;"
     + "var ab=b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);postMessage({ok:ab},[ab]);"
     + "}catch(x){postMessage({err:String(x&&x.message||x)});}};";
   function xlsxAparte(wb) {
