@@ -657,7 +657,16 @@
       return await bajar(new Blob([datos], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nombre);
     } finally { ORIGINAL = 0; }
   }
+  /* La fecha del nombre del archivo, siempre dd-mm-aaaa («Fechas: siempre dd/mm/aaaa»; revisión nocturna 20-dic-2026, como el
+     respaldo del Cotizador y la Cartera real): «IMPI Plazos corriendo 2026-12-19.xlsx» baja como «IMPI Plazos corriendo
+     19-12-2026.xlsx». Una sola pieza para todo lo que baja guardar() (el Excel y su PDF); lo de adentro del archivo no cambia. */
+  function nombreDmy(n) {
+    if (typeof n !== 'string') return n;
+    return n.replace(/(^|[^\d])(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?!\d)/g,
+      function (m, a, y, mo, d) { return a + d + '-' + mo + '-' + y; });
+  }
   async function bajar(blob, nombre) {
+    nombre = nombreDmy(nombre);
     var dl = null;
     try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
     if (dl) { await dl.save({ filename: nombre, data: blob }); return; }
@@ -969,7 +978,7 @@
 
   window.PROFASE_MARCA = { logo: LOGO, marcaAgua: MARCA_AGUA, tablaPDF: tablaPDF, colores: C, fuente: FUENTE, subtitulo: SUB,
     excelJS: excelJS, libro: libro, pesos: pesos, encabezado: encabezado, cabecera: cabecera, cuerpo: cuerpo, borde: borde,
-    impresion: impresion, guardar: guardar, escribeXlsx: escribeXlsx, cede: cede, rebanadas: rebanadas,
+    impresion: impresion, guardar: guardar, nombreDmy: nombreDmy, escribeXlsx: escribeXlsx, cede: cede, rebanadas: rebanadas,
     renglones: renglones, materializa: materializa,
     pdfJS: pdfJS, marcaPDF: marcaPDF, encabezadoPDF: encabezadoPDF, marcaAguaPDF: marcaAguaPDF, sellaPDF: sellaPDF,
     precargaSello: precargaSello, pdfDeLibro: pdfDeLibro, empareja: empareja,
