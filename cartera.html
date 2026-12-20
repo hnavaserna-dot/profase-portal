@@ -3908,13 +3908,13 @@ function relSigue(ci0){
   if(sig==null) return;
   setTimeout(()=>{ if(SIGUE&&S.cliente===ci0) adelantaRelSat(sig); },3000);
 }
-function adelantaRelSat(ci){
-  const va=(RELQ_EN||Promise.resolve()).then(()=>relTrae(ci)).catch(()=>{});
+function adelantaRelSat(ci,sinFicha){
+  const va=(RELQ_EN||Promise.resolve()).then(()=>relTrae(ci,sinFicha)).catch(()=>{});
   RELQ_EN=va; va.then(()=>{ if(RELQ_EN===va) RELQ_EN=null; });
   return va;
 }
-async function relTrae(ci){
-  if(ci==null||!D.cli[ci]||S.cliente==null) return;
+async function relTrae(ci,sinFicha){
+  if(ci==null||!D.cli[ci]||(S.cliente==null&&!sinFicha)) return;
   const rfc=D.cli[ci][2], ya=RELQ.get(rfc);
   if(ya&&Date.now()-ya.t<RELQ_VIVE) return;
   const rows0=ROWS, ids=UUID_OK.has(rfc)?[]:['k|','p|'].map(t=>t+rfc).filter(id=>RANGO[id]);
@@ -3929,6 +3929,38 @@ async function relTrae(ci){
   const p=Promise.resolve().then(()=>SB.rpc('cartera_sat',{p:{rfc,uuids:us,solo_con_algo:true}})).catch(e=>({error:e}));
   RELQ.set(rfc,{k,p,t:Date.now()});
   await p;
+}
+/* «Empezar por la primera empresa» sin esperar a Centauro (20-dic-2026, revisión nocturna). «Comprobar real» midió «Empezar a
+   revisar» en 2.9 a 5.0 s: casi todo es cartera_sat (2.6 s) leyendo en frío lo del SAT de la primera empresa (la siguiente ya
+   llega adelantada, relSigue). Ahora, con «Por depurar» a la vista y la pantalla libre, en la computadora y el iPad (el mismo
+   criterio de la precarga, PROFASE_CARTERA.toca()), se pide de fondo lo de la empresa que abriría el botón: sus folios (la pieza
+   común los guarda, sin ponerlos) y su respuesta de cartera_sat (RELQ), igual que relSigue; cargaRelSat la usa solo si es de los
+   mismos folios y de hace menos de 3 minutos. La ficha enseña lo mismo, solo que ya no espera. Una vez por empresa y a lo más 3
+   por carga; con la ficha abierta o la pantalla escondida no pide nada. */
+var PRIM_YA=null, PRIM_T=0;   // var: pintaPend puede correr antes de que el script llegue aquí
+function primeraDe(prim){
+  if(S.pend===prim) return EMP_ORDEN.length?EMP_ORDEN[0]:null;
+  if(!PEND||!PEND.emp) return null;
+  // con otra pila (o ninguna), la que el botón pondría primero: la que tiene más de esa pila (empate: la que va antes en la lista)
+  const ord=new Map(EMP_ORDEN.map((k,i)=>[k,i])), pos=k=>ord.has(k)?ord.get(k):1e9;
+  let mejor=null, n=0;
+  PEND.emp.forEach((o,k)=>{ const v=(o&&o[prim])||0; if(v>0&&(v>n||(v===n&&pos(k)<pos(mejor)))){ mejor=k; n=v; } });
+  return mejor;
+}
+function primeraAdelanta(prim){
+  clearTimeout(PRIM_T); if(!PRIM_YA) PRIM_YA=new Set();
+  if(!prim||prim==='pap'||PRIM_YA.size>=3) return;
+  let toca=false; try{ toca=!!(window.PROFASE_CARTERA&&PROFASE_CARTERA.toca()); }catch(e){ toca=false; }
+  if(!toca) return;
+  PRIM_T=setTimeout(()=>{
+    const va=()=>{
+      if(S.cliente!=null||PRIM_YA.size>=3) return;
+      const ve=window.PORTAL&&PORTAL.aLaVista?PORTAL.aLaVista():!document.hidden; if(!ve) return;
+      const ci=primeraDe(prim); if(ci==null||PRIM_YA.has(ci)||!D.cli[ci]) return;
+      PRIM_YA.add(ci); adelantaRelSat(ci,true);
+    };
+    if(window.requestIdleCallback) requestIdleCallback(va,{timeout:2000}); else va();
+  },1200);
 }
 async function cargaRelSat(ci,soloApl){
   if(ci==null||!D.cli[ci]) return false;
@@ -4136,6 +4168,7 @@ function pintaPend(host){
       if(EMP_ORDEN.length) abreCliente(EMP_ORDEN[0],{pend:prim,sigue:true}); }}:null,
     nota:prim?'La ficha abre directo en lo pendiente; «Empresa siguiente ›» te lleva a la que sigue.':'Nada por depurar con estos filtros.'
   });
+  primeraAdelanta(prim);
 }
 // la factura que sustituyó a una cancelada (si se sabe y está en la cartera con saldo)
 function sustitutaDe(d){
