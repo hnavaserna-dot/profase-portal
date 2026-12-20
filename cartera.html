@@ -3936,7 +3936,9 @@ async function relTrae(ci,sinFicha){
    criterio de la precarga, PROFASE_CARTERA.toca()), se pide de fondo lo de la empresa que abriría el botón: sus folios (la pieza
    común los guarda, sin ponerlos) y su respuesta de cartera_sat (RELQ), igual que relSigue; cargaRelSat la usa solo si es de los
    mismos folios y de hace menos de 3 minutos. La ficha enseña lo mismo, solo que ya no espera. Una vez por empresa y a lo más 3
-   por carga; con la ficha abierta o la pantalla escondida no pide nada. */
+   por carga; con la ficha abierta o la pantalla escondida no pide nada. Sale a los 0.4 s de pintar «Por depurar» (con la pantalla
+   libre, o a más tardar 1 s después) y toma la empresa de ese momento: si se vuelve a pintar mientras espera, no se recorre
+   (a las 03:03, «Comprobar real» picó el botón antes de que saliera la de 1.2 s). */
 var PRIM_YA=null, PRIM_T=0;   // var: pintaPend puede correr antes de que el script llegue aquí
 function primeraDe(prim){
   if(S.pend===prim) return EMP_ORDEN.length?EMP_ORDEN[0]:null;
@@ -3947,20 +3949,24 @@ function primeraDe(prim){
   PEND.emp.forEach((o,k)=>{ const v=(o&&o[prim])||0; if(v>0&&(v>n||(v===n&&pos(k)<pos(mejor)))){ mejor=k; n=v; } });
   return mejor;
 }
-function primeraAdelanta(prim){
-  clearTimeout(PRIM_T); if(!PRIM_YA) PRIM_YA=new Set();
-  if(!prim||prim==='pap'||PRIM_YA.size>=3) return;
+function primeraAdelanta(){
+  if(!PRIM_YA) PRIM_YA=new Set();
+  if(PRIM_T||PRIM_YA.size>=3) return;   // ya hay una en camino: al salir toma la empresa de ese momento
   let toca=false; try{ toca=!!(window.PROFASE_CARTERA&&PROFASE_CARTERA.toca()); }catch(e){ toca=false; }
   if(!toca) return;
   PRIM_T=setTimeout(()=>{
     const va=()=>{
-      if(S.cliente!=null||PRIM_YA.size>=3) return;
+      PRIM_T=0;
+      if(S.cliente!=null||PRIM_YA.size>=3||!PEND) return;
       const ve=window.PORTAL&&PORTAL.aLaVista?PORTAL.aLaVista():!document.hidden; if(!ve) return;
+      // la pila del botón, como pintaPend
+      const prim=S.pend&&S.pend!=='pap'?S.pend:(PEND_DEF.find(x=>PEND.tot[x.k])||{}).k;
+      if(!prim||prim==='pap') return;
       const ci=primeraDe(prim); if(ci==null||PRIM_YA.has(ci)||!D.cli[ci]) return;
       PRIM_YA.add(ci); adelantaRelSat(ci,true);
     };
-    if(window.requestIdleCallback) requestIdleCallback(va,{timeout:2000}); else va();
-  },1200);
+    if(window.requestIdleCallback) requestIdleCallback(va,{timeout:1000}); else va();
+  },400);
 }
 /* (20-dic-2026, revisión nocturna) con lo del SAT ya traído de fondo, la ficha recién abierta se pinta primero y luego se pone lo
    del SAT: sin esta pausa, abrir, armar lo del SAT y volver a pintar eran un solo bloque (1.3 s trabada en «Comprobar real»).
@@ -4175,7 +4181,7 @@ function pintaPend(host){
       if(EMP_ORDEN.length) abreCliente(EMP_ORDEN[0],{pend:prim,sigue:true}); }}:null,
     nota:prim?'La ficha abre directo en lo pendiente; «Empresa siguiente ›» te lleva a la que sigue.':'Nada por depurar con estos filtros.'
   });
-  primeraAdelanta(prim);
+  if(prim) primeraAdelanta();
 }
 // la factura que sustituyó a una cancelada (si se sabe y está en la cartera con saldo)
 function sustitutaDe(d){
