@@ -2283,12 +2283,13 @@ function abreModal(){
   const ci0=S.cliente;
   if(SEG.rfc!==rfc){ SEG.ok=false; SEG.rfc=rfc; }
   canAbre(rfc);   // «Canceladas» (311): lo de esta empresa, si hace falta
-  cargaSeg(rfc).then(ok=>{ if(ok&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); });
+  cargaSeg(rfc).then(ok=>fichaApl().then(()=>ok)).then(ok=>{ if(ok&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); });
   // (10-dic-2026, revisión nocturna) con sus folios ya bajados y sus relaciones ya traídas (cargaRelSat da null: no hizo
   // nada), no cambió nada desde la pintada de abajo: ya no se vuelve a pintar la ficha completa en la misma tarea
   const uOk=UUID_OK.has(rfc);
   (uOk?Promise.resolve():cargaUuids([rfc])).then(()=>cargaRelSat(ci0)).then(cambio=>{
-    if(cambio){ if(fichaPagina()){ pintaModal(); listaLuego(); } else render(); }
+    if(cambio){ if(!fichaPagina()) render();
+      else { LISTA_SUCIA=true; return fichaAplArma(ci0).then(()=>{ if(fichaPagina()) pintaModal(); if(LISTA_SUCIA) listaLuego(); }); } }
     else if((cambio!==null||!uOk)&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{})
     .then(()=>relSigue(ci0));
   // la ficha de la empresa es una página completa (5-nov-2026, nueva vista que pidió Fernando): «‹ Empresas» regresa
@@ -3990,6 +3991,22 @@ function fichaPagina(){
   const ov=document.getElementById('ov');
   return !!(ov&&!ov.hidden&&ov.classList.contains('pag')&&S.cliente!=null&&document.getElementById('modal'));
 }
+/* (21-dic-2026, 04:0x; la traza de «Empezar a revisar»: de 1.05 s trabada, ~0.5 s era aplEmp de la empresa, que las relaciones
+   del SAT recién puestas dejan por armar, armado de un jalón dentro de la siguiente vuelta de la ficha, la de las canceladas o
+   el seguimiento) con la ficha como página, «Se pueden aplicar» de esa empresa se arma por partes (aplEmpEnPartes, el mismo
+   cálculo de aplCalienta) antes de volver a pintarla; las vueltas de la ficha que llegan mientras (canceladas, seguimiento)
+   esperan a que termine (fichaApl). La lista queda marcada para ponerse al día: si la ficha se cierra antes, se pinta ahí
+   mismo como siempre. Lo que se ve al final es lo mismo. */
+var FICHA_APL=null;
+function fichaApl(){ return FICHA_APL||Promise.resolve(); }
+function fichaAplArma(ci){
+  const M=window.PROFASE_MARCA, cede=(M&&M.cede)?M.cede:()=>Promise.resolve();
+  let t=performance.now();
+  const respira=async()=>{ if(performance.now()-t>=40){ await cede(); t=performance.now(); } };
+  const p=FICHA_APL=Promise.resolve().then(()=>aplEmpEnPartes(ci,respira)).catch(()=>{})
+    .then(()=>{ if(FICHA_APL===p) FICHA_APL=null; });
+  return p;
+}
 function listaYa(){
   LISTA_SUCIA=false; LISTA_EP++;   // lo que iba por partes (listaPartes) ya no se usa
   if(LISTA_ID){ try{ if(LISTA_ID.i!=null) cancelIdleCallback(LISTA_ID.i); else clearTimeout(LISTA_ID.t); }catch(e){} LISTA_ID=null; }
@@ -4296,7 +4313,7 @@ function canAbre(rfc){
   // volver a pintar aquí era otra vuelta completa de la ficha en la misma tarea (al abrir una empresa ya vista, 3 vueltas:
   // 0.55 s trabada en la laptop con los datos de verdad). Lo que se ve, igual.
   const ya=CAN.det.has(rfc);
-  canTrae(rfc).then(d=>{ if(!ya&&d&&S.cliente!=null&&D.cli[S.cliente]&&D.cli[S.cliente][2]===rfc) pintaModal(); });
+  canTrae(rfc).then(d=>fichaApl().then(()=>d)).then(d=>{ if(!ya&&d&&S.cliente!=null&&D.cli[S.cliente]&&D.cli[S.cliente][2]===rfc) pintaModal(); });
 }
 // el resumen de una empresa: de sus documentos, si ya llegaron; si no, del resumen de todas
 function canRes(rfc){
