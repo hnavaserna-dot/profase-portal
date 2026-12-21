@@ -2022,7 +2022,7 @@ function render(o){
   if(S.vista!=='res') return;
   listaYa();
   armaBarra();
-  const P3=pasa3(), base=P3.sinMod;
+  const P3=(o&&o.P3)||pasa3(), base=P3.sinMod;   // o.P3 y o.PEND: ya calculados por partes (listaPartes, 21-dic-2026)
   const rows=base.filter(r=>S.mod.has(r.mod));
   N_RES=rows.length;
   const ex=document.getElementById('exslot'); if(ex){ ex.innerHTML=''; if(ESTC.ok){ ex.appendChild(botonExcluidos()); ex.appendChild(botonBitacora()); } }
@@ -2036,9 +2036,9 @@ function render(o){
   // arriba solo tres cifras; lo demás (rubros, antigüedad e impuestos) con «Ver más del resumen» (5-nov-2026, pedido de Fernando)
   // «Por depurar»: las pilas de lo que hay que atender en las empresas (5-nov-2026); la línea de las canceladas en el SAT
   // pasó a ser su primera pila
-  PEND=pendLista(P3.sinEst);
+  PEND=(o&&o.PEND)||pendLista(P3.sinEst);
   const pl=el('section'); pl.id='car-pend'; v.appendChild(pl); pintaPend(pl);
-  v.appendChild(resumenArriba(base,rows,P3.sinAge));
+  v.appendChild((o&&o.RES)||resumenArriba(base,rows,P3.sinAge));
   v.appendChild(tablaEmpresas(S.pend&&S.pend!=='pap'?rows.filter(r=>((PEND.emp.get(r.cli)||{})[S.pend]||0)>0):rows));
   if(!(o&&o.sinModal) && S.cliente!=null && !document.getElementById('ov').hidden) pintaModal();
   pintaAplAv(); aplPideSiHace();   // con muchas empresas, lo «Confirmado (CFDI)» se trae cuando algo de la pantalla ya lo usa (10-nov-2026)
@@ -3985,26 +3985,41 @@ function dejaPintar(){
    está libre (a más tardar 1.5 s después). Antes de que la lista se vuelva a ver o de usar su orden («‹ Empresas», ‹ ›,
    la siguiente de fondo) se pone al día ahí mismo (listaAlDia), y el «N de M» de la ficha sale de la lista ya al día.
    Lo que se ve al final es lo mismo. */
-var LISTA_SUCIA=false, LISTA_ID=null;   // var: render() puede correr antes de que el script llegue aquí (como PRIM_YA)
+var LISTA_SUCIA=false, LISTA_ID=null, LISTA_EP=0;   // var: render() puede correr antes de que el script llegue aquí (como PRIM_YA)
 function fichaPagina(){
   const ov=document.getElementById('ov');
   return !!(ov&&!ov.hidden&&ov.classList.contains('pag')&&S.cliente!=null&&document.getElementById('modal'));
 }
 function listaYa(){
-  LISTA_SUCIA=false;
+  LISTA_SUCIA=false; LISTA_EP++;   // lo que iba por partes (listaPartes) ya no se usa
   if(LISTA_ID){ try{ if(LISTA_ID.i!=null) cancelIdleCallback(LISTA_ID.i); else clearTimeout(LISTA_ID.t); }catch(e){} LISTA_ID=null; }
 }
 function listaLuego(){
   LISTA_SUCIA=true;
   if(LISTA_ID) return;
-  const va=()=>{ LISTA_ID=null; listaAlDia(); };
+  const va=()=>{ LISTA_ID=null; listaPartes(); };
   LISTA_ID={t:setTimeout(()=>{ if(!LISTA_ID) return;   // después de que se pinte la ficha
     if(window.requestIdleCallback) LISTA_ID={i:requestIdleCallback(va,{timeout:1500})}; else va(); },0)};
 }
-function listaAlDia(){
+/* (21-dic-2026, 02:5x) la lista de detrás, por partes: los filtros (pasa3), las pilas (pendLista) y, ya con eso, pintarla;
+   entre una y otra el navegador respira (en la laptop, un bloque de ~0.8 s pasa a tres de menos de ~0.3 s). Si en medio se
+   pinta todo (render) o hace falta ya (listaAlDia), lo que iba por partes no se usa. Lo mismo que render() de una vez. */
+const listaRespira=()=>new Promise(ok=>{ try{ if(window.PROFASE_MARCA&&PROFASE_MARCA.cede){ PROFASE_MARCA.cede().then(ok,ok); return; } }catch(e){} setTimeout(ok,0); });
+async function listaPartes(){
+  if(!LISTA_SUCIA) return;
+  const ep=LISTA_EP, sigue=()=>LISTA_SUCIA&&ep===LISTA_EP&&S.vista==='res';
+  try{
+    const P3=pasa3(); await listaRespira(); if(!sigue()) return;
+    const pend=pendLista(P3.sinEst); await listaRespira(); if(!sigue()) return;
+    // el resumen de arriba, ya armado (aparte, sin ponerlo): render() lo pone tal cual
+    const base=P3.sinMod, res=resumenArriba(base,base.filter(r=>S.mod.has(r.mod)),P3.sinAge); await listaRespira(); if(!sigue()) return;
+    listaAlDia({P3,PEND:pend,RES:res});
+  }catch(e){ if(sigue()) listaAlDia(); }
+}
+function listaAlDia(ya){
   if(!LISTA_SUCIA){ listaYa(); return; }
   const m=document.getElementById('modal'), conFicha=S.cliente!=null&&!!m&&fichaPagina();
-  render({sinModal:true});   // listaYa() adentro
+  render(Object.assign({sinModal:true},ya||{}));   // listaYa() adentro
   if(conFicha){ const v=m.querySelector('.fnav'); if(v){ const f=document.activeElement, id=f&&v.contains(f)?f.id:null;
     const nv=navFicha(); v.replaceWith(nv); if(id){ const x=nv.querySelector('#'+id); if(x&&!x.disabled) try{ x.focus({preventScroll:true}); }catch(e){} } } }
 }
