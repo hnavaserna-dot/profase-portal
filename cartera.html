@@ -2020,6 +2020,7 @@ function menuMas(){
 /* ── vista resumen ── */
 function render(o){
   if(S.vista!=='res') return;
+  listaYa();
   armaBarra();
   const P3=pasa3(), base=P3.sinMod;
   const rows=base.filter(r=>S.mod.has(r.mod));
@@ -2277,7 +2278,7 @@ function abreCliente(ci,o){
   if(o.pend) setTimeout(()=>{ const x=document.querySelector('#modal .fpend'); if(x) x.scrollIntoView({block:'start'}); },80);
 }
 function abreModal(){
-  const m=el('div','modal'); m.id='modal'; abreOv(m,()=>{S.cliente=null;S.doc=null;quitaVF();});
+  const m=el('div','modal'); m.id='modal'; abreOv(m,()=>{S.cliente=null;S.doc=null;quitaVF();listaAlDia();});
   const rfc=D.cli[S.cliente][2];
   const ci0=S.cliente;
   if(SEG.rfc!==rfc){ SEG.ok=false; SEG.rfc=rfc; }
@@ -2287,7 +2288,8 @@ function abreModal(){
   // nada), no cambió nada desde la pintada de abajo: ya no se vuelve a pintar la ficha completa en la misma tarea
   const uOk=UUID_OK.has(rfc);
   (uOk?Promise.resolve():cargaUuids([rfc])).then(()=>cargaRelSat(ci0)).then(cambio=>{
-    if(cambio) render(); else if((cambio!==null||!uOk)&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{})
+    if(cambio){ if(fichaPagina()){ pintaModal(); listaLuego(); } else render(); }
+    else if((cambio!==null||!uOk)&&S.cliente!=null&&D.cli[S.cliente][2]===rfc) pintaModal(); }).catch(()=>{})
     .then(()=>relSigue(ci0));
   // la ficha de la empresa es una página completa (5-nov-2026, nueva vista que pidió Fernando): «‹ Empresas» regresa
   const ov=document.getElementById('ov'); ov.classList.add('pag'); ov.scrollTop=0;
@@ -2415,14 +2417,15 @@ function navFicha(){
   const ix=EMP_ORDEN.indexOf(S.cliente);
   if(ix>=0&&EMP_ORDEN.length>1){
     const pg=el('div','fpg');
-    const ve=k=>{ const ci=EMP_ORDEN[k]; if(ci==null) return; const tab=['apl','can'].includes(S.tab)?'todos':S.tab;
+    // (21-dic-2026) con la lista de detrás al día (listaAlDia) y la empresa de ese momento: la misma a la que llevaba antes
+    const ve=d=>{ listaAlDia(); const j=EMP_ORDEN.indexOf(S.cliente), ci=j>=0?EMP_ORDEN[j+d]:null; if(ci==null) return; const tab=['apl','can'].includes(S.tab)?'todos':S.tab;
       abreCliente(ci,S.pend&&S.pend!=='pap'?{pend:S.pend,lado:S.lado,sigue:true}:{tab,lado:S.lado,sigue:true}); };
     const a=el('button','mx','‹'); a.type='button'; a.id='car-ant'; a.title='Empresa anterior'; a.setAttribute('aria-label','Empresa anterior');
-    a.disabled=ix===0; a.onclick=()=>ve(ix-1); pg.appendChild(a);
+    a.disabled=ix===0; a.onclick=()=>ve(-1); pg.appendChild(a);
     const dep=S.pend&&S.pend!=='pap'?PEND_DEF.find(x=>x.k===S.pend):null;
     pg.appendChild(el('span',null,F.int.format(ix+1)+' de '+F.int.format(EMP_ORDEN.length)+(dep?' · '+dep.corto:'')));
     const s2=el('button','mx'+(dep?' sigemp':''),dep?'Empresa siguiente ›':'›'); s2.type='button'; s2.id='car-sig'; s2.title='Empresa siguiente'; s2.setAttribute('aria-label','Empresa siguiente');
-    s2.disabled=ix===EMP_ORDEN.length-1; s2.onclick=()=>ve(ix+1); pg.appendChild(s2);
+    s2.disabled=ix===EMP_ORDEN.length-1; s2.onclick=()=>ve(1); pg.appendChild(s2);
     n.appendChild(pg);
   }
   return n;
@@ -3904,9 +3907,9 @@ let SIGUE=false, RELQ_EN=null;   // RELQ_EN: la que se está pidiendo de fondo (
 const RELQ=new Map(), RELQ_VIVE=3*60e3;   // rfc → {k: la llave de sus folios, p: la respuesta de cartera_sat, t}
 function relSigue(ci0){
   if(!SIGUE) return;
-  const ix=EMP_ORDEN.indexOf(ci0), sig=ix>=0?EMP_ORDEN[ix+1]:null;
-  if(sig==null) return;
-  setTimeout(()=>{ if(SIGUE&&S.cliente===ci0) adelantaRelSat(sig); },3000);
+  // (21-dic-2026) la siguiente, con la lista de detrás ya al día (listaLuego): la misma que abrirá «Empresa siguiente ›»
+  setTimeout(()=>{ if(!SIGUE||S.cliente!==ci0) return; listaAlDia();
+    const ix=EMP_ORDEN.indexOf(ci0), sig=ix>=0?EMP_ORDEN[ix+1]:null; if(sig!=null) adelantaRelSat(sig); },3000);
 }
 function adelantaRelSat(ci,sinFicha){
   const va=(RELQ_EN||Promise.resolve()).then(()=>relTrae(ci,sinFicha)).catch(()=>{});
@@ -3974,6 +3977,36 @@ function primeraAdelanta(){
 function dejaPintar(){
   return new Promise(ok=>{ let ya=false; const sigue=()=>{ if(!ya){ ya=true; ok(); } };
     try{ requestAnimationFrame(()=>setTimeout(sigue,0)); }catch(e){} setTimeout(sigue,60); });
+}
+/* (21-dic-2026, revisión nocturna) «Empezar a revisar» se trababa 1.2 s en «Comprobar real»: con lo del SAT ya traído de fondo,
+   la ficha abría y enseguida, en la misma tarea, se volvía a armar toda la Depuración (render(): las pilas, el resumen y la lista
+   de empresas, ~2/3 del bloque) y la ficha otra vez. Con la ficha abierta como página completa la lista de detrás no se ve
+   (la tapa la página, con su fondo): primero se pinta la ficha y la lista se pone al día en otra tarea, cuando el navegador
+   está libre (a más tardar 1.5 s después). Antes de que la lista se vuelva a ver o de usar su orden («‹ Empresas», ‹ ›,
+   la siguiente de fondo) se pone al día ahí mismo (listaAlDia), y el «N de M» de la ficha sale de la lista ya al día.
+   Lo que se ve al final es lo mismo. */
+var LISTA_SUCIA=false, LISTA_ID=null;   // var: render() puede correr antes de que el script llegue aquí (como PRIM_YA)
+function fichaPagina(){
+  const ov=document.getElementById('ov');
+  return !!(ov&&!ov.hidden&&ov.classList.contains('pag')&&S.cliente!=null&&document.getElementById('modal'));
+}
+function listaYa(){
+  LISTA_SUCIA=false;
+  if(LISTA_ID){ try{ if(LISTA_ID.i!=null) cancelIdleCallback(LISTA_ID.i); else clearTimeout(LISTA_ID.t); }catch(e){} LISTA_ID=null; }
+}
+function listaLuego(){
+  LISTA_SUCIA=true;
+  if(LISTA_ID) return;
+  const va=()=>{ LISTA_ID=null; listaAlDia(); };
+  LISTA_ID={t:setTimeout(()=>{ if(!LISTA_ID) return;   // después de que se pinte la ficha
+    if(window.requestIdleCallback) LISTA_ID={i:requestIdleCallback(va,{timeout:1500})}; else va(); },0)};
+}
+function listaAlDia(){
+  if(!LISTA_SUCIA){ listaYa(); return; }
+  const m=document.getElementById('modal'), conFicha=S.cliente!=null&&!!m&&fichaPagina();
+  render({sinModal:true});   // listaYa() adentro
+  if(conFicha){ const v=m.querySelector('.fnav'); if(v){ const f=document.activeElement, id=f&&v.contains(f)?f.id:null;
+    const nv=navFicha(); v.replaceWith(nv); if(id){ const x=nv.querySelector('#'+id); if(x&&!x.disabled) try{ x.focus({preventScroll:true}); }catch(e){} } } }
 }
 async function cargaRelSat(ci,soloApl){
   if(ci==null||!D.cli[ci]) return false;
