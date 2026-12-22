@@ -452,6 +452,10 @@ select.blq.n{background:var(--surface-2);color:var(--muted)}
   <div class="ok-msg" id="okmsg" hidden></div>
   <div class="cargando" id="cargando">Cargando las comisiones…</div>
 
+  <section class="card pet" id="pagado-c" aria-labelledby="h-pagado" hidden>
+    <header><div><h2 id="h-pagado">Cambiar responsables de un mes ya pagado</h2><div class="sub" id="pagado-sub">&nbsp;</div></div></header>
+    <div id="lista-pagado"></div>
+  </section>
   <div id="p-mes" role="tabpanel" aria-labelledby="t-mes" hidden>
     <div class="ceq-bar" id="ceq-bar"><div class="seg" role="group" aria-label="Agrupar"><button type="button" id="v-per" aria-pressed="true">Por persona</button><button type="button" id="v-mes" aria-pressed="false">Por mes</button></div><div class="fbar" id="fb-mes"></div><button class="btn" type="button" id="x-mes" data-excel>Excel</button></div>
     <div id="kpis"></div>
@@ -1203,6 +1207,37 @@ select.blq.n{background:var(--surface-2);color:var(--muted)}
       };
     });
   }
+  // 764 (Héctor Daniel Nava, 22-dic-2026: «si»): lo que alguien pidió cambiar en un trabajo cuya comisión ya se pagó. Solo la dirección.
+  var PAGADO = null;
+  function cambioTxt(t) {
+    var a = t.antes || {}, d = t.datos || {}, v = [];
+    if (d.resp_nombre !== undefined) v.push('Responsable: ' + (a.resp_nombre || 'nadie') + ' → ' + (d.resp_nombre || 'nadie'));
+    if (d.aut_nombre !== undefined) v.push('Autoriza: ' + (a.aut_nombre || 'nadie') + ' → ' + (d.aut_nombre || 'nadie'));
+    if (d.activa !== undefined) v.push(d.activa ? 'Se activa' : 'Se desactiva');
+    return v.join(' · ');
+  }
+  async function cargaPagado() {
+    try { PAGADO = await rpc('ceq_pagado_lista'); } catch (e) { PAGADO = null; }
+    var G = (PAGADO && PAGADO.grupos) || [], dir = !!(PAGADO && PAGADO.autoriza) && !P.consulta;
+    $('pagado-c').hidden = !G.length;
+    $('pagado-sub').textContent = G.length + (G.length === 1 ? ' petición' : ' peticiones') + ' · todavía no se cambió nada; si autorizas, se mueve lo que ya se depositó';
+    $('lista-pagado').innerHTML = G.map(function (g, i) {
+      var n = g.tareas.length;
+      return '<div class="relig" data-pagado="' + esc(g.id) + '"><div><div class="t">' + esc(g.pidio) + ' · ' + esc(mesTxt(+String(g.per).slice(0, 4) * 100 + +String(g.per).slice(5, 7))) + ' · ' + n + (n === 1 ? ' tarea' : ' tareas') + '</div>'
+        + g.tareas.map(function (t) { return '<div class="d">' + esc(t.rs) + ' · ' + esc(t.act) + '<br><b>' + esc(cambioTxt(t)) + '</b></div>'; }).join('') + '</div>'
+        + '<div class="bts">' + (dir ? '<button class="btn" type="button" data-pno="' + i + '">No</button><button class="btn acento" type="button" data-psi="' + i + '">Autorizar</button>' : '<span class="chip ojo">espera el sí</span>') + '</div></div>';
+    }).join('');
+    Array.prototype.forEach.call($('lista-pagado').querySelectorAll('[data-psi],[data-pno]'), function (b) {
+      b.onclick = async function () {
+        var si = b.hasAttribute('data-psi'), g = G[+(si ? b.dataset.psi : b.dataset.pno)];
+        var ok = await dialogo(si ? 'Autorizar el cambio' : 'No autorizar', (si ? 'Se cambian ' + g.tareas.length + ' tareas de un mes ya pagado y se recalculan las comisiones: a quien entra le sale por pagar y a quien sale no se le descuenta solo.' : 'Las tareas se quedan como están.') + ' A ' + g.pidio + ' le llega el aviso.', false, si ? 'Autorizar' : 'No autorizar');
+        if (!ok) return;
+        b.disabled = true;
+        try { await rpc('ceq_pagado_resuelve', { p_ids: g.ids, p_autoriza: si }); bien(si ? 'Autorizado: ya quedaron cambiadas; en un minuto se recalculan las comisiones.' : 'Listo: se quedan como estaban.'); await cargaPagado(); }
+        catch (e) { mal(errTxt(e)); } finally { b.disabled = false; }
+      };
+    });
+  }
   async function irMes(r) {
     if (!r || !r.per) return;
     var ym = +String(r.per).slice(0, 4) * 100 + +String(r.per).slice(5, 7), s = $('l-mes');
@@ -1218,7 +1253,7 @@ select.blq.n{background:var(--surface-2);color:var(--muted)}
   // Desde un aviso de la campanita (acc_com_tab.js, PROFASE_ABRE['access-comisiones']): «?relig=<número>» abre esa
   // petición para contestarla; «?ver=<qué>» enseña lo nuevo que avisó Claude (regla de Daniel, 2-nov-2026, 12:27).
   // «?varias=AAAA-MM» (405, 17-nov-2026): el aviso de los trabajos a los que les tocaban varias facturas abre ese mes con su filtro.
-  var ABRE = (function () { try { var u = new URLSearchParams(location.search); return { relig: u.get('relig') || '', ver: u.get('ver') || '', varias: u.get('varias') || '' }; } catch (e) { return { relig: '', ver: '', varias: '' }; } })();
+  var ABRE = (function () { try { var u = new URLSearchParams(location.search); return { relig: u.get('relig') || '', ver: u.get('ver') || '', varias: u.get('varias') || '', pagado: u.get('pagado') || '' }; } catch (e) { return { relig: '', ver: '', varias: '', pagado: '' }; } })();
   var NUEVO = {
     'ligas-desligar': { tab: 'lig', el: 'nuevo-lig', texto: '<b>Nuevo:</b> lo que quitas aquí se queda «desligado» (el CRM ya no lo vuelve a ligar solo) y volver a ligar esa misma factura le pide el «sí» a Héctor Daniel Nava. Desde octubre de 2026 la factura de cada mes se liga sola con sus 3 bloques (cierre, Coordinación y nómina); el bloque de cada plantilla está en «Servicios de cada plantilla».' },
     'bloques': { tab: 'sw', el: 'pie-sw' },
@@ -1226,6 +1261,12 @@ select.blq.n{background:var(--surface-2);color:var(--muted)}
   };
   async function abreDeAviso() {
     if (!E || !E.todo) return;
+    await cargaPagado();
+    if (/^[0-9]{1,12}$/.test(ABRE.pagado)) {
+      var q = $('lista-pagado').querySelector('[data-pagado="' + ABRE.pagado + '"]');
+      if (q) ilumina(q); else bien('Esa petición ya se contestó.');
+      return;
+    }
     if (/^[0-9]{1,12}$/.test(ABRE.relig)) {
       await muestra('lig');
       var r = ((LIG && LIG.relig) || []).find(function (x) { return String(x.id) === ABRE.relig; });
