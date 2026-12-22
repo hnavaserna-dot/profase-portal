@@ -52,6 +52,7 @@
     usr: '<rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/><circle cx="12" cy="16" r="1.5"/>',
     mul: '<path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>',   // Multinacional: una caja (la comercializadora)
     mkt: '<path d="M3.5 10.5v3a1 1 0 0 0 1 1h2.5l5.5 4.5v-14L7 9.5H4.5a1 1 0 0 0-1 1Z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/>',   // Marketing: un megáfono
+    aud: '<rect x="5" y="4.5" width="14" height="16" rx="2"/><path d="M9 4.5V3h6v1.5M8.5 10.5l1.5 1.5 2.5-2.5M8.5 16l1.5 1.5 2.5-2.5M14.5 11.5h2M14.5 17h2"/>',   // Auditorías: una lista con palomitas
     est: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6.5-6.5M15.5 5.5h3v3"/>',   // Estrategias fiscales: una diana con su flecha
     bib: '<path d="M4 4.5h6a2 2 0 0 1 2 2V20a1.5 1.5 0 0 0-1.5-1.5H4z"/><path d="M20 4.5h-6a2 2 0 0 0-2 2V20a1.5 1.5 0 0 1 1.5-1.5H20z"/>',   // Biblioteca legal: un libro abierto
     cen: '<path d="M4 4.5h16v4H4z"/><path d="M5.5 8.5v11h13v-11"/><path d="M10 12.5h4"/><path d="m9 16 2 2 4-4"/>',   // Centauro: la bóveda de XML (una caja de archivo con palomita)
@@ -205,6 +206,10 @@
       // 331 (9-nov-2026; petición de Frank, Héctor Daniel: «Sí, así es.»): la e.firma y los sellos de cada cliente contra el SAT
       { k: 'centauro-certificados', v: 'cent', t: 'Certificados', d: 'La e.firma y los sellos de cada cliente contra el SAT: estatus, vencimiento y si coinciden con la ficha.' },
       { k: 'centauro-reportes', v: 'cenr', t: 'Reportes', d: 'Lo que sale de los XML: resumen por mes, XML Datos 4.0, Nómina 1.2, método de pago, tablero anual y pagos.' }] },
+    /* Auditorías (Héctor Daniel Nava, 22-dic-2026: «Sí, así es», a la petición de Fernando Gutiérrez; 765_vax.sql): la gerencia de
+       auditorías, su equipo y la Dirección (vax_estado(); bloque vax_tab.js). Las auditorías internas, en una segunda etapa, van aquí. */
+    { k: 'aud', t: 'Auditorías', d: 'Las VAX: en qué día va cada una, qué falta, quién lo debe y qué sigue.', subs: [
+      { k: 'auditorias-vax', v: 'vax', t: 'Cronología VAX', d: 'Cada empresa con su VAX: en qué día va, qué falta, quién lo debe y qué sigue, con sus documentos.' }] },
     /* Estrategias fiscales (Héctor Daniel Nava, 9-nov-2026, a la petición de Fernando Barbosa; 329_estrategias_fiscales.sql):
        marcas registradas, indemnizaciones y premios de cada cliente, año por año. Solo la Gerencia Contable y la Dirección
        (est_estado()). Es una sola pantalla (estrategias.html, vista estf) con una opción por tipo de estrategia (p: la clave
@@ -293,7 +298,7 @@
   function svg(d, cls) { return '<svg class="' + cls + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
   var FLECHA = '<path d="m9 6 6 6-6 6"/>';
 
-  var CORTO = { wf: 'Workflow', clis: 'Clientes', msj: 'Chat', agd: 'Agenda', rep: 'Reportes', cen: 'Centauro', est: 'Estrategias', bib: 'Biblioteca', adm: 'Admin', usr: 'Usuarios', rh: 'RH', tes: 'Tesorería', quo: 'QUO', mkt: 'Marketing', mul: 'Multi', access: 'Access', ayuda: 'SuperConta (IA)', mas: 'Más' };
+  var CORTO = { wf: 'Workflow', clis: 'Clientes', msj: 'Chat', agd: 'Agenda', rep: 'Reportes', cen: 'Centauro', est: 'Estrategias', aud: 'Auditorías', bib: 'Biblioteca', adm: 'Admin', usr: 'Usuarios', rh: 'RH', tes: 'Tesorería', quo: 'QUO', mkt: 'Marketing', mul: 'Multi', access: 'Access', ayuda: 'SuperConta (IA)', mas: 'Más' };
   // Una sombrita arriba o abajo cuando quedan opciones por deslizar (se va sola al llegar a la orilla)
   var SOMBRAS = 'background:linear-gradient(var(--surface,#fff) 30%,transparent) top/100% 28px no-repeat local,'
     + 'linear-gradient(transparent,var(--surface,#fff) 70%) bottom/100% 28px no-repeat local,'
