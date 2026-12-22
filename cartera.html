@@ -2198,6 +2198,7 @@ function ordEmp(a,b){
 }
 // el orden de la lista de empresas, para pasar a la anterior o la siguiente desde la ficha de una empresa
 let EMP_ORDEN=[];
+var EMP_ORDEN_PEND=null;   // (22-dic-2026) la pila con la que se armó EMP_ORDEN (null: sin pila, el orden de las columnas)
 function barraAge(ag){
   const t=ag.reduce((a,x)=>a+x,0), b=el('span','agmini');
   if(t) ag.forEach((x,i)=>{ if(!x) return; const z=el('i'); z.style.width=Math.max(2,x/t*100)+'%'; z.style.background=`var(${AGE4[i].c})`;
@@ -2208,7 +2209,7 @@ function tablaEmpresas(rows){
   const c=el('div','card'); c.id='car-emp';
   const lst=porEmpresa(rows).sort(ordEmp);
   if(S.pend&&PEND) lst.sort((a,b)=>((PEND.emp.get(b.k)||{})[S.pend]||0)-((PEND.emp.get(a.k)||{})[S.pend]||0));
-  EMP_ORDEN=lst.map(o=>o.k);
+  EMP_ORDEN=lst.map(o=>o.k); EMP_ORDEN_PEND=S.pend&&S.pend!=='pap'?S.pend:null;
   const h=el('div','card-h bd'); const ht=el('div','eh'); ht.appendChild(el('h2',null,'Empresas')); ht.appendChild(el('span','cnt',plural(lst.length,'empresa','empresas')));
   h.appendChild(ht);
   const bc=el('button','xls colsb',PV.cols?'− IVA, por aplicar y docs.':'+ IVA, por aplicar y docs.'); bc.type='button'; bc.id='car-cols';
@@ -3910,9 +3911,12 @@ function relSigue(ci0){
   if(!SIGUE) return;
   // (21-dic-2026) la siguiente, con la lista de detrás ya al día (listaLuego): la misma que abrirá «Empresa siguiente ›»
   setTimeout(()=>{ if(!SIGUE||S.cliente!==ci0) return; listaAlDia();
-    const ix=EMP_ORDEN.indexOf(ci0), sig=ix>=0?EMP_ORDEN[ix+1]:null; if(sig!=null) adelantaRelSat(sig); },3000);
+    const ix=EMP_ORDEN.indexOf(ci0), sig=ix>=0?EMP_ORDEN[ix+1]:null;
+    // (22-dic-2026) la pestaña en que abrirá «Empresa siguiente ›» (navFicha), para traer de fondo sus «Canceladas» si las va a pedir
+    if(sig!=null) adelantaRelSat(sig,false,S.pend&&S.pend!=='pap'?tabDePila(S.pend):(['apl','can'].includes(S.tab)?'todos':S.tab)); },3000);
 }
-function adelantaRelSat(ci,sinFicha){
+function adelantaRelSat(ci,sinFicha,tab){
+  canAdelanta(ci,tab);
   const va=(RELQ_EN||Promise.resolve()).then(()=>relTrae(ci,sinFicha)).catch(()=>{});
   RELQ_EN=va; va.then(()=>{ if(RELQ_EN===va) RELQ_EN=null; });
   return va;
@@ -3967,7 +3971,7 @@ function primeraAdelanta(){
       const prim=S.pend&&S.pend!=='pap'?S.pend:(PEND_DEF.find(x=>PEND.tot[x.k])||{}).k;
       if(!prim||prim==='pap') return;
       const ci=primeraDe(prim); if(ci==null||PRIM_YA.has(ci)||!D.cli[ci]) return;
-      PRIM_YA.add(ci); adelantaRelSat(ci,true);
+      PRIM_YA.add(ci); adelantaRelSat(ci,true,tabDePila(prim));
     };
     if(window.requestIdleCallback) requestIdleCallback(va,{timeout:1000}); else va();
   },400);
@@ -4006,6 +4010,18 @@ function fichaAplArma(ci){
   const p=FICHA_APL=Promise.resolve().then(()=>aplEmpEnPartes(ci,respira)).catch(()=>{})
     .then(()=>{ if(FICHA_APL===p) FICHA_APL=null; });
   return p;
+}
+/* (22-dic-2026, revisión nocturna, paso 4 de «Empezar a revisar») sin pila puesta, el botón ponía la pila y volvía a armar toda la
+   Depuración (render(): ~0.3 s en «Comprobar real», en la misma tarea del clic) antes de abrir la ficha. Con la lista sin pila y
+   al día, el orden que tendrá con la pila puesta se sabe sin armarla: las mismas empresas que deja tablaEmpresas (las de la lista
+   con algo en esa pila) y en el mismo orden (primero las que tienen más de esa pila; empate: como van en la lista, que es el orden
+   de las columnas). Así se abre primero la ficha (la misma empresa y el mismo «N de M») y la lista de detrás se pone al día
+   después (listaLuego). Si no se puede saber así (otra pila puesta o la lista por ponerse al día), null: como siempre. */
+function ordenConPila(prim){
+  if(EMP_ORDEN_PEND!=null||LISTA_SUCIA||!PEND||!PEND.emp||S.vista!=='res'||S.cliente!=null) return null;
+  const n=k=>(PEND.emp.get(k)||{})[prim]||0;
+  const lst=EMP_ORDEN.filter(k=>n(k)>0);
+  return lst.length?lst.sort((a,b)=>n(b)-n(a)):null;
 }
 function listaYa(){
   LISTA_SUCIA=false; LISTA_EP++;   // lo que iba por partes (listaPartes) ya no se usa
@@ -4242,7 +4258,12 @@ function pintaPend(host){
     alPicar:k=>{ if(k==='pap'){ abreExcluidos('fuera',{solo:'por_aprobar'}); return; }
       S.pend=S.pend===k?null:k; S.doc=null; render(); },
     boton:prim?{t:'Empezar por la primera empresa',n:null,alPicar:()=>{
-      if(S.pend!==prim){ S.pend=prim; render(); }
+      if(S.pend!==prim){
+        // (22-dic-2026) sin pila puesta: primero la ficha y la lista de detrás después (ordenConPila, listaLuego)
+        const ord=ordenConPila(prim);
+        if(ord){ S.pend=prim; EMP_ORDEN=ord; EMP_ORDEN_PEND=prim; listaLuego(); aplPideSiHace();
+          abreCliente(ord[0],{pend:prim,sigue:true}); return; }
+        S.pend=prim; render(); }
       if(EMP_ORDEN.length) abreCliente(EMP_ORDEN[0],{pend:prim,sigue:true}); }}:null,
     nota:prim?'La ficha abre directo en lo pendiente; «Empresa siguiente ›» te lleva a la que sigue.':'Nada por depurar con estos filtros.'
   });
@@ -4284,17 +4305,18 @@ function cenCanceladas(){ try{ const b=window.top.document.querySelector('.vsw b
    al 100 %. Lo calcula el reloj de la base (311: qd_sat_tablero, tabla cerrada car_can) y la página solo lo lee por una sola
    puerta, cartera_can: solo las empresas que ve quien entró, y lo que el SAT dice de lo reservado, solo a la dirección (la
    novena excepción no pasa a la Cartera). No cambia ningún monto: lo cancelado ya no sumaba. ── */
-const CAN={ok:false,emp:new Map(),det:new Map(),pide:new Map(),err:new Set()};
+const CAN={ok:false,emp:new Map(),det:new Map(),pide:new Map(),err:new Set(),pre:new Map()};   // pre: lo traído de fondo (canAdelanta, 22-dic-2026)
 let CAN_PG=null, CAN_VIS=[], CAN_DOC=new Map(), CAN_AYUDA=false;
 async function cargaCan(pq){
   let q; try{ q=await (pq||SB.rpc('cartera_can',{p:{}})); }catch(e){ q={error:e}; }
   if(!q||q.error||!q.data){ CAN.ok=false; return false; }
-  CAN.ok=true; CAN.emp=new Map((q.data.empresas||[]).map(x=>[x.rfc,x])); CAN.det=new Map(); CAN.err=new Set();
+  CAN.ok=true; CAN.emp=new Map((q.data.empresas||[]).map(x=>[x.rfc,x])); CAN.det=new Map(); CAN.err=new Set(); CAN.pre=new Map();
   return true;
 }
 // lo de una empresa (sus documentos): una sola vez por empresa mientras no lleguen datos nuevos de la cartera
 function canTrae(rfc){
   if(!CAN.ok||!rfc) return Promise.resolve(null);
+  if(CAN.pre.size) canDeFondo(rfc);
   if(CAN.det.has(rfc)) return Promise.resolve(CAN.det.get(rfc));
   let p=CAN.pide.get(rfc);
   if(!p){
@@ -4307,8 +4329,39 @@ function canTrae(rfc){
   return p;
 }
 // al abrir una empresa: si no viene en el resumen (puede traer solo lo de Sincronizados) o abre en «Canceladas», se trae
+/* (22-dic-2026, revisión nocturna) «Empezar a revisar» y «Empresa siguiente ›» con la pila «Canceladas»: la ficha abre en su
+   pestaña «Canceladas» y pide cartera_can de esa empresa (0.2 a 0.5 s en «Comprobar real»); al llegar, se volvía a pintar toda la
+   ficha (0.6 s trabada en la laptop). Ahora, cuando se trae de fondo lo del SAT de la empresa que abrirá el botón o la siguiente
+   (adelantaRelSat), también se trae su respuesta de cartera_can si al abrirla la va a pedir (lo mismo que decide canAbre: no viene
+   en el resumen o abrirá en «Canceladas»), tal cual y aparte (CAN.pre), sin ponerla: la lista y las pilas no la ven antes de
+   tiempo. Se pone (canDeFondo) en el momento en que antes se pedía (canAbre o canTrae de esa empresa), si es de los mismos datos
+   (CAN.pre se vacía cuando llegan nuevos) y de hace menos de 3 minutos; si sigue en camino, se espera esa misma respuesta; si
+   falló, se pide como siempre. Al abrirla ya la tiene y la ficha se pinta de una vez con ella. */
+const tabDePila=k=>((PEND_DEF.find(x=>x.k===k)||{}).tab)||'todos';
+function canAdelanta(ci,tab){
+  try{
+    if(ci==null||!D.cli[ci]||!CAN.ok) return;
+    const rfc=D.cli[ci][2];
+    if(!rfc||CAN.det.has(rfc)||CAN.pide.has(rfc)||(CAN.emp.has(rfc)&&tab!=='can')) return;
+    const ya=CAN.pre.get(rfc); if(ya&&Date.now()-ya.t<RELQ_VIVE) return;
+    const x={t:Date.now(),d:undefined};
+    x.p=Promise.resolve().then(()=>SB.rpc('cartera_can',{p:{rfc}}))
+      .then(q=>{ x.d=(!q||q.error||!q.data)?null:q.data; return x.d; },()=>{ x.d=null; return null; });
+    CAN.pre.set(rfc,x);
+  }catch(e){}
+}
+function canDeFondo(rfc){
+  const x=CAN.pre.get(rfc); if(!x) return;
+  CAN.pre.delete(rfc);
+  if(Date.now()-x.t>=RELQ_VIVE||CAN.det.has(rfc)||CAN.pide.has(rfc)) return;
+  if(x.d!==undefined){ if(x.d){ CAN.err.delete(rfc); CAN.det.set(rfc,x.d); } return; }   // si falló, canTrae la pide como siempre
+  const pre=CAN.pre;
+  const p=x.p.then(d=>{ CAN.pide.delete(rfc); if(d&&CAN.pre===pre){ CAN.err.delete(rfc); CAN.det.set(rfc,d); return d; } return canTrae(rfc); });
+  CAN.pide.set(rfc,p);
+}
 function canAbre(rfc){
   if(!CAN.ok||(CAN.emp.has(rfc)&&S.tab!=='can')) return;
+  if(CAN.pre.size) canDeFondo(rfc);   // (22-dic-2026) lo traído de fondo, ya puesto: la ficha se pinta de una vez con ello
   // (10-dic-2026, revisión nocturna) si ya estaban, quien la llama pinta enseguida con ellas (abreModal, «Volver a intentar»):
   // volver a pintar aquí era otra vuelta completa de la ficha en la misma tarea (al abrir una empresa ya vista, 3 vueltas:
   // 0.55 s trabada en la laptop con los datos de verdad). Lo que se ve, igual.
