@@ -635,26 +635,51 @@
     if (d > 2) return 'no';
     return /#,##0\.00/.test(s) && d === 2 ? 'miles2' : 'otro';
   }
-  function pesos(wb) {
+  // (23-dic-2026, como en los sistemas Quo desde su revisión nocturna del 21-dic-2026) Con un Excel de cientos de miles de renglones,
+  // esta revisión recorría todas las celdas de un jalón y la pantalla se quedaba sin responder. Es una sola versión que se puede
+  // pausar (function*): pesos() la corre completa y pesosCede() (la que usan guardar(), escribeXlsx() y pdfDeLibro()) cede el paso
+  // cada 40 ms. Los renglones se recorren como ws.eachRow({ includeEmpty: false }) de ExcelJS 4.4.0 (los de ws._rows que traen
+  // algo, en orden) y la cabecera de cada celda se busca por mitades (cabDe, abajo): lo mismo, en el mismo orden.
+  function pesos(wb) { var it = pesosPasos(wb); while (!it.next().done) { /* completa, sin pausas */ } }
+  async function pesosCede(wb) {
+    var it = pesosPasos(wb), reb = rebanadas(40);
+    while (!it.next().done) await reb();
+  }
+  function* pesosPasos(wb) {
     if (!wb || wb.__pesos) return; wb.__pesos = true;
-    (wb.worksheets || []).forEach(function (ws) {
+    var hojas = wb.worksheets || [];
+    for (var h = 0; h < hojas.length; h++) {
+      var ws = hojas[h];
       try {
-        if (ws.__sinPesos) return;
+        if (ws.__sinPesos) continue;
         var no = ws.__noPesos || [], cabs = [], vistos = {};
         // los renglones de títulos: los de cabecera() y los que se ven como títulos (dos o más textos y nada más, con relleno)
         ((ws.__mk && ws.__mk.cab) || []).forEach(function (x) { if (!vistos[x.fila]) { vistos[x.fila] = 1; cabs.push({ fila: x.fila, desde: x.desde, hasta: x.hasta }); } });
-        ws.eachRow({ includeEmpty: false }, function (row, r) {
-          if (vistos[r]) return;
+        var R = ws._rows || [];
+        for (var ri = 0; ri < R.length; ri++) {
+          if ((ri & 1023) === 1023) yield;
+          var row = R[ri];
+          if (!(row && row.hasValues)) continue;
+          var r = row.number;
+          if (vistos[r]) continue;
           var tx = 0, otra = false, rell = 0, c1 = 0, c2 = 0;
           row.eachCell({ includeEmpty: false }, function (x, c) {
             var v = x.value; if (v == null || v === '') return;
             if (typeof v === 'string' || (v && v.richText)) { tx++; if (x.fill && x.fill.type === 'pattern' && x.fill.pattern === 'solid') rell++; c1 = c1 || c; c2 = c; } else otra = true;
           });
           if (!otra && tx >= 2 && rell >= 2) { vistos[r] = 1; cabs.push({ fila: r, desde: c1, hasta: c2 }); }
-        });
+        }
         cabs.sort(function (a, b) { return a.fila - b.fila; });
         cabs.forEach(function (k) { k.t = {}; var row = ws.getRow(k.fila); for (var c = k.desde; c <= k.hasta; c++) k.t[c] = pTxt(row.getCell(c).value).replace(/\d+(\.\d+)? ?%/g, ' ').trim(); });   // «IVA 16%», «Base IVA 0%»: el % es la tasa del dinero de la columna
-        function cabDe(r, c) { var h = null; for (var i = 0; i < cabs.length && cabs[i].fila < r; i++) if (c >= cabs[i].desde && c <= cabs[i].hasta) h = cabs[i]; return h; }
+        // la cabecera de una celda: la última, de las de arriba de su renglón, que cubre su columna (antes, con una vuelta a todas
+        // las cabeceras por celda; ahora con las de cada columna, en orden, y una búsqueda por mitades: la misma)
+        var porCol = {};
+        function cabDe(r, c) {
+          var l = porCol[c] || (porCol[c] = cabs.filter(function (k) { return c >= k.desde && c <= k.hasta; }));
+          var a = 0, b = l.length;
+          while (a < b) { var m = (a + b) >> 1; if (l[m].fila < r) a = m + 1; else b = m; }
+          return a ? l[a - 1] : null;
+        }
         var G = {}, lista = [], solos = [];
         function grupo(r, c) {
           var h = cabDe(r, c), k = h ? h.fila + ':' + c : null;
@@ -671,16 +696,20 @@
           if (g) { g.n++; if (v) g.nz++; if (Math.abs(v) >= 100) g.gr++; if (Math.abs(v - Math.round(v)) > 1e-9) g.cen = true; if (tipo === 'miles2') g.m2++; g.max = Math.max(g.max, Math.abs(v)); }
           return tipo;
         }
-        ws.eachRow({ includeEmpty: false }, function (row, r) {
-          if (vistos[r]) return;
-          row.eachCell({ includeEmpty: false }, function (x, c) {
+        for (var rj = 0; rj < R.length; rj++) {
+          if ((rj & 1023) === 1023) yield;
+          var row2 = R[rj];
+          if (!(row2 && row2.hasValues)) continue;
+          var r2 = row2.number;
+          if (vistos[r2]) continue;
+          row2.eachCell({ includeEmpty: false }, function (x, c) {
             if (no.indexOf(c) >= 0) return;
             var v = pNum(x.value); if (v == null) return;
-            var g = grupo(r, c), tipo = anota(g, v, x.numFmt || ws.getColumn(c).numFmt);
+            var g = grupo(r2, c), tipo = anota(g, v, x.numFmt || ws.getColumn(c).numFmt);
             if (tipo === false) return;
             if (g) g.celdas.push(x); else if (tipo === 'miles2') solos.push({ x: x, c: c, v: v });
           });
-        });
+        }
         (ws.__renglones || []).forEach(function (b) {
           var est = b.estilos || [], ancho = est.length;
           (b.filas || []).forEach(function (f) { if (f && f.length > ancho) ancho = f.length; });
@@ -736,11 +765,11 @@
           else { var e = s.b.estilos || (s.b.estilos = []); e[s.i] = Object.assign({}, e[s.i] || {}, { numFmt: PESOS_FMT }); }
         });
       } catch (e) { /* si algo no se pudo leer, la hoja baja como siempre */ }
-    });
+    }
   }
 
   async function escribeXlsx(wb, op) {
-    pesos(wb);
+    await pesosCede(wb);
     var n = 0;
     wb.worksheets.forEach(function (ws) { n += ws.rowCount; (ws.__renglones || []).forEach(function (b) { n += b.filas.length; }); });
     if (((op && op.aparte) || n >= XLSX_APARTE) && typeof Worker !== 'undefined' && typeof MessageChannel !== 'undefined') {
@@ -808,7 +837,7 @@
 
   async function guardar(wb, nombre, op) {
     try {
-      pesos(wb);   // formato de pesos en toda columna de dinero, con marca u original (8-dic-2026)
+      await pesosCede(wb);   // formato de pesos en toda columna de dinero, con marca u original (8-dic-2026)
       if (PIDE_PDF && Date.now() - PIDE_PDF < 180000) {
         PIDE_PDF = 0;
         var base = String(nombre || 'PROFASE').replace(/\.xls[xm]?$/i, '');
@@ -1052,7 +1081,7 @@
   }
   /* El PDF de un libro de Excel ya armado (todas sus hojas visibles), con la marca PROFASE */
   async function pdfDeLibro(wb) {
-    pesos(wb);
+    await pesosCede(wb);
     materializa(wb);   // los renglones anotados con renglones() (12-nov-2026), antes de leer el libro
     var jsPDF = await pdfJS();
     var hojas = wb.worksheets.filter(function (ws) { return ws.state !== 'hidden' && ws.state !== 'veryHidden' && !(ws.__pdf && ws.__pdf.omitir); }).map(bloquesDe);
