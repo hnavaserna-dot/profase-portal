@@ -559,6 +559,8 @@ tr.fila:hover td{background:var(--navy-soft)}
   // Workflow › Auditoría SAT vs WF, aunque no sea responsable ni autorice (la lista la da la base: wf_coord_cierra_mias)
   var CIERRA = {};
   var A = [], POR_ID = {}, ASIG = {}, ASIGU = {}, mostrar = PAGINA, ABIERTA = null, DOCS = {};
+  // 23-dic-2026 (vigilante, caída 325): los documentos que esta pantalla está subiendo en este momento; no llevan «Borrar»
+  var SUBIENDO = {};
   // 441: también el timbrado de nómina (los recibos y la lista de raya de Quo Nominita); la base lo decide igual (env_preparar)
   var ENV = { visible: false, modo: 'apagado' }, ENVIABLES = { 22: 1, 19: 1, 37: 1, 129: 1, 151: 1, 152: 1, 153: 1, 149: 1, 155: 1, 156: 1, 164: 1 }, ENVD = {}, ENV_IDS = [], ENV_TODOS = [];
   // configuración del mes (portal/sql/70_wf_config.sql): Reiniciar, Borrar, «Tareas a tiempo», editar el mes y agregar tarea;
@@ -2368,7 +2370,7 @@ tr.fila:hover td{background:var(--navy-soft)}
         ? '<span class="no">No se encontró en SharePoint</span>' : '<span class="no">Se está pasando al CRM</span>';
       else if (d.bytes) acc = '<span class="no">Todavía subiendo</span>';
       else acc = '<span class="no">Sin archivo</span>';
-      if (!CONSULTA && d.origen === 'portal' && (d.subio_usuario === YO || jefe())) acc += '<button class="btn peligro" type="button" data-dborra="' + esc(d.id) + '">Borrar</button>';
+      if (!CONSULTA && d.origen === 'portal' && (d.subio_usuario === YO || jefe()) && !SUBIENDO[d.id]) acc += '<button class="btn peligro" type="button" data-dborra="' + esc(d.id) + '">Borrar</button>';
       return '<div class="doc"><div class="izq"><div class="t">' + esc(d.nombre) + '</div>'
         + (d.descripcion && d.descripcion !== d.nombre ? '<div class="d">' + esc(d.descripcion) + '</div>' : '')
         + (d.comentario ? '<div class="d">Comentario: ' + esc(d.comentario) + '</div>' : '')
@@ -2562,7 +2564,7 @@ tr.fila:hover td{background:var(--navy-soft)}
   }
   // subir: los archivos que se escogen o se arrastran a la ficha (11-nov-2026: «Arrastra aquí tus archivos»)
   async function sube(lista) {
-    var a = POR_ID[ABIERTA], out = $('fe-sube-msg'), L = Array.prototype.slice.call(lista || []), hechos = 0, malos = [];
+    var a = POR_ID[ABIERTA], out = $('fe-sube-msg'), L = Array.prototype.slice.call(lista || []), hechos = 0, malos = [], cancel = [];
     if (!a || !L.length) { if (out) out.textContent = 'Escoge uno o varios archivos.'; return; }
     var b = $('fe-escoge'); if (b) b.disabled = true;
     try {
@@ -2572,8 +2574,16 @@ tr.fila:hover td{background:var(--navy-soft)}
         var r = await P.sb.rpc('wf_doc_nuevo', { p_act: a.id, p_nombre: f.name, p_bytes: f.size });
         if (r.error) throw r.error;
         var nid = r.data;
-        var u = await P.sb.storage.from('wfdocs').upload(String(nid), f, { contentType: f.type || 'application/octet-stream', upsert: false });
-        if (u.error) throw u.error;
+        SUBIENDO[nid] = true;
+        var u;
+        try { u = await P.sb.storage.from('wfdocs').upload(String(nid), f, { contentType: f.type || 'application/octet-stream', upsert: false }); }
+        finally { delete SUBIENDO[nid]; }
+        if (u.error) {
+          // si lo borraron mientras se subía (desde otra ventana), no es una falla: se dice y se sigue con los demás
+          var sigue = null; try { sigue = await P.sb.from('wf_docs').select('id').eq('id', nid).maybeSingle(); } catch (er3) { sigue = null; }
+          if (sigue && !sigue.error && !sigue.data) { cancel.push('«' + f.name + '»'); continue; }
+          throw u.error;
+        }
         var l = await P.sb.rpc('wf_doc_listo', { p_id: nid });
         if (l.error) throw l.error;
         hechos++;
@@ -2586,7 +2596,8 @@ tr.fila:hover td{background:var(--navy-soft)}
         }
       }
       if ($('fe-sube-msg')) $('fe-sube-msg').textContent = (hechos === 1 ? 'Listo: se subió 1 documento.' : 'Listo: se subieron ' + hechos + ' documentos.')
-        + (malos.length ? ' Ojo: ' + malos.join(' ') + ' Con ese documento no se puede terminar: bórralo y sube el correcto.' : '');
+        + (malos.length ? ' Ojo: ' + malos.join(' ') + ' Con ese documento no se puede terminar: bórralo y sube el correcto.' : '')
+        + (cancel.length ? ' No se subió ' + cancel.join(', ') + ' porque se borró mientras se subía. Qué hacer: si sí lo querías, vuelve a escogerlo.' : '');
     } catch (er) { if ($('fe-sube-msg')) $('fe-sube-msg').textContent = (hechos ? 'Se subieron ' + hechos + '. ' : '') + falla(er); }
     a.n_docs = (a.n_docs || 0) + hechos; if ($('fe-arch')) $('fe-arch').value = ''; if ($('fe-escoge')) $('fe-escoge').disabled = false;
     pinta(); if (ABIERTA === a.id) pintaDocs(a);
