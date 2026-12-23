@@ -336,6 +336,49 @@ function cifras(r){
   return { v: r[4], ap, ac, dif, acr, aum, cero: !!r[16] || /^CONTRA CERO/.test(r[9]||"") };
 }
 
+/* a quien está en «solo sus empresas en Reportes», solo las suyas (vivía en variaciones.html; se movió aquí el 23-dic-2026 para que
+   el trabajador aparte quite lo mismo que la pantalla) */
+function soloMias(B, mias){
+  if(!B || !B.mov) return B;   // un archivo de antes, ya calculado: se deja igual
+  const ok = new Set(); (B.clientes||[]).forEach((c,i)=>{ if(mias.has(String(c[1]||"").toUpperCase())) ok.add(i); });
+  const f = a => Array.isArray(a) ? a.filter(x=>ok.has(x[0])) : a;
+  return Object.assign({}, B, {mov:f(B.mov), sal:f(B.sal), ca:f(B.ca), totalClientes:ok.size});
+}
+
+/* Revisión nocturna del 23-dic-2026: construir() es la tarea más larga de Variaciones al abrir (en la laptop lenta de «Comprobar
+   real», ~0.35 s con la pantalla trabada) y es puro cálculo. trabajador() nace un trabajador aparte con esta misma pieza (este mismo
+   archivo, no una copia) y construir({txt, rfcs, crit}) le pasa el texto de las balanzas tal cual llegó: allá se lee, se quitan
+   las empresas que no le tocan y se calcula, mientras la pantalla lee lo capturado. Regresa lo mismo que construir(B, C). Si el
+   navegador no deja, si falla o si tarda más de 6 s, regresa null y la pantalla lo calcula aquí, como siempre. */
+const YO = (typeof document!=="undefined" && document.currentScript && document.currentScript.src) || "";
+function trabajador(){
+  let w = null, url = null;
+  const cierra = () => { try{ if(w) w.terminate(); }catch(e){} try{ if(url) URL.revokeObjectURL(url); }catch(e){} w = null; url = null; };
+  try{
+    if(YO && typeof Worker==="function"){
+      url = URL.createObjectURL(new Blob(["self.window=self;importScripts("+JSON.stringify(YO)+");onmessage=async function(e){try{"
+        + "var m=e.data,V=self.PROFASE_VARCALC,B=await V.desempaca(JSON.parse(m.txt));"
+        + "if(m.rfcs)B=V.soloMias(B,new Set(m.rfcs));postMessage({d:V.construir(B,m.crit)});"
+        + "}catch(x){postMessage({err:1});}};"], {type:"text/javascript"}));
+      w = new Worker(url);
+      w.onerror = cierra;
+    }
+  }catch(e){ cierra(); }
+  return {
+    construir(m){
+      if(!w || !m || typeof m.txt!=="string") { cierra(); return Promise.resolve(null); }
+      return new Promise(ok=>{
+        const fin = d => { clearTimeout(t); cierra(); ok(d || null); }, t = setTimeout(fin, 6000);
+        // lo que manda el trabajador no trae origen ni ventana; lo que sí los trae viene de otro lado y no cuenta
+        w.onmessage = function(e){ if(e.origin || e.source) return; fin(e.data && e.data.d); };
+        w.onerror = e => { try{ e.preventDefault(); }catch(x){} fin(null); };
+        try{ w.postMessage(m); }catch(e){ fin(null); }
+      });
+    },
+    cierra
+  };
+}
+
 window.PROFASE_VARCALC = { CRIT_EXCEL, normCrit, rangosDe, enRango, acreedoraDe, r2, sentidoDe, cargarCriterios, MESES_ES, rubroDe,
-  mesesVacios, construir, desempaca, cifras };
+  mesesVacios, construir, desempaca, cifras, soloMias, trabajador };
 })();

@@ -21,10 +21,25 @@
     try { return window.PROFASE_HORA && PROFASE_HORA.fechaHora ? PROFASE_HORA.fechaHora(t) : new Date(t).toLocaleString('es-MX', { hourCycle: 'h23', timeZone: 'America/Monterrey' }); }
     catch (e) { return ''; }
   }
+  /* (23-dic-2026, revisión nocturna) El renglón se ponía hasta que contestaba la base y empujaba toda la página (en el celular,
+     Variaciones se movía 0.113 al cargar; el límite es 0.1). Ahora su lugar se aparta desde el principio, sin verse (con una hora del
+     mismo largo), y al contestar la base solo aparece. Si no contesta, se quita y la página sigue igual, como siempre. */
+  function aparta() {
+    if (caja || !document.body) return;
+    pon('00/00/0000 00:00'); caja.style.visibility = 'hidden';
+    // arriba de todo, como siempre: la franja del título (js/portal.js) se pone en el mismo momento y no debe quedar encima
+    if (!window.MutationObserver) return;
+    var o = new MutationObserver(function () { if (caja && document.body.firstChild !== caja) document.body.insertBefore(caja, document.body.firstChild); });
+    o.observe(document.body, { childList: true }); setTimeout(function () { o.disconnect(); }, 8000);
+  }
+  function quita() { if (caja && !ult) { caja.remove(); caja = null; } }
   function pinta(t) {
     var txt = t ? fh(t) : '';
-    if (!txt || txt === ult && caja) return;
-    ult = txt;
+    if (!txt) return quita();
+    if (txt === ult && caja) return;
+    ult = txt; pon(txt); caja.style.visibility = '';
+  }
+  function pon(txt) {
     if (!caja) {
       caja = document.createElement('div');
       caja.id = 'al-dia-quo';
@@ -51,10 +66,16 @@
     falta = false;
     Promise.resolve(P.listo).then(function () { return P.sb.rpc('rep_al_dia'); }).then(function (q) {
       var d = q && q.data;
-      if (d && d[QUE]) pinta(d[QUE]);
-    }).catch(function () { /* sin la hora, la página sigue igual */ });
+      if (d && d[QUE]) pinta(d[QUE]); else quita();
+    }).catch(quita);   // sin la hora, la página sigue igual
   }
   window.PROFASE_ALDIA = { pide: pide, que: QUE };
+  // en cuanto hay página (antes de que se pinte por primera vez), no hasta que termina de cargar
+  if (document.body) aparta();
+  else if (window.MutationObserver) {
+    var espera = new MutationObserver(function () { if (document.body) { espera.disconnect(); aparta(); } });
+    espera.observe(document.documentElement, { childList: true });
+  } else document.addEventListener('DOMContentLoaded', aparta);
   if (document.body) pide(); else document.addEventListener('DOMContentLoaded', pide);
   setInterval(pide, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) pide(); });

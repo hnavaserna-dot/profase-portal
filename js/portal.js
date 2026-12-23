@@ -736,8 +736,37 @@
       pcad_estado: 1, ev_estado: 1, cumple_aviso: 1, cal_mis_eventos: 1, agenda_cierre_mias: 1,
       // revisión nocturna del 25-nov-2026 (portal/sql/523): las de lo nuevo de esos días, que salían sueltas al entrar
       bib_estado: 1, vq_estado: 1, mul_timbra_yo: 1, cen_hall_veo: 1 };
-    var COLA = null, SIN_LOTE = false, TANDA = 22;
+    /* (23-dic-2026, revisión nocturna; portal/sql/769) Las ligeras: preguntas de «quién la ve» de lo nuevo, de unos cuantos
+       milisegundos en la base, que salían sueltas en el mismo instante que otras ~15 llamadas y hacían fila (0.45 a 0.5 s cada
+       una al entrar en la laptop). Van juntas en su propia llamada, aparte de las tandas de arriba, para no esperar a las
+       pesadas (con ellas esperaban de más: se probó el 1-dic). Las mismas reglas: cada parte recibe lo suyo, con su copia, y si
+       algo falla la pide sola, como siempre. */
+    var LIGERAS = { quo_clientes_yo: 1, qmv_yo: 1, qpa_mia: 1, vax_estado: 1, enc_estado: 1, hnrp_estado: 1 };
+    var COLA = null, COLA_L = null, SIN_LOTE = false, TANDA = 22;
     function sola(fn) { return rpcBase(fn); }
+    /* (23-dic-2026, revisión nocturna) Lo que se va a preguntar un momento después: el aviso de cumpleaños, las peticiones, el reporte
+       de eventos, los eventos por confirmar y qué puede cada quien (salas, conectados, «Actualizar») se preguntan siempre al entrar, pero hasta que contestan las tandas de arriba, y cada
+       una sumaba otra vuelta a la base al final de la entrada. Van desde la primera tanda y su respuesta espera aquí a quien la
+       pide (una sola vez y si es de hace menos de 5 s; después, a la base como siempre). Si no llegó bien, quien la pide la pide
+       sola, como siempre. Solo leen. */
+    var PRONTO = ['cumple_aviso', 'pcad_estado', 'ev_estado', 'cal_mis_eventos', 'chat_sala_puedo', 'chat_veo_conectados', 'puedo_actualizar'],
+      ESPERAN = {}, YA_PRONTO = false;
+    function adelanta(c, fns) {
+      if (YA_PRONTO || fns.length < 12) return;   // la tanda grande de una vista (una pantalla suelta pide unas cuantas)
+      YA_PRONTO = true;
+      PRONTO.forEach(function (fn) {
+        if (fns.indexOf(fn) >= 0) return;
+        var e = { t: 0, p: null };
+        e.p = new Promise(function (ok) { c.push({ fn: fn, antes: true, ok: function (r) { e.t = performance.now(); ok(r); } }); });
+        ESPERAN[fn] = e; fns.push(fn);
+      });
+    }
+    function esperada(fn) {
+      var e = ESPERAN[fn]; if (!e) return null;
+      delete ESPERAN[fn];
+      if (e.t && performance.now() - e.t > 5000) return null;
+      return e.p.then(function (r) { return r || sola(fn); });
+    }
     function copiaDe(d) { return d != null && typeof d === 'object' ? JSON.parse(JSON.stringify(d)) : d; }
     function manda(c) {
       var fns = [];
@@ -751,7 +780,7 @@
           if (e && Object.prototype.hasOwnProperty.call(e, 'd')) {
             try { x.ok({ data: copiaDe(e.d), error: null, count: null, status: 200, statusText: 'OK' }); return; } catch (er) { /* abajo, sola */ }
           }
-          x.ok(sola(x.fn));
+          x.ok(x.antes ? null : sola(x.fn));
         });
       };
       Promise.resolve(rpcBase('portal_estados', { p_fns: fns })).then(cada, function () { cada(null); });
@@ -761,6 +790,7 @@
       if (!c || !c.length) return;
       var fns = [];
       c.forEach(function (x) { if (fns.indexOf(x.fn) < 0) fns.push(x.fn); });
+      adelanta(c, fns);
       if (fns.length <= TANDA) { manda(c); return; }
       // muchas: en dos tandas parejas que van al mismo tiempo (la base trabaja con dos a la vez)
       var mitad = Math.ceil(fns.length / 2), a = fns.slice(0, mitad);
@@ -769,9 +799,16 @@
     }
     function rpc(fn, args, opc) {
       if (!SIN_LOTE && LOTE[fn] && sinArgs(args) && opc === undefined && alEntrar()) {
+        var ya = esperada(fn); if (ya) return ya;
         return new Promise(function (ok) {
           if (!COLA) { COLA = []; setTimeout(sale, 12); }
           COLA.push({ fn: fn, ok: ok });
+        });
+      }
+      if (!SIN_LOTE && LIGERAS[fn] && sinArgs(args) && opc === undefined && alEntrar()) {
+        return new Promise(function (ok) {
+          if (!COLA_L) { COLA_L = []; setTimeout(function () { var c = COLA_L; COLA_L = null; if (c && c.length) manda(c); }, 12); }
+          COLA_L.push({ fn: fn, ok: ok });
         });
       }
       return rpcBase.apply(null, arguments);
@@ -2991,7 +3028,12 @@
       }
     };
   }
-  function foto(id, fila) { return { id: id, exists: !!fila, data: function () { return fila ? fila.data : undefined; } }; }
+  function foto(id, fila) {
+    var f = { id: id, exists: !!fila, data: function () { return fila ? fila.data : undefined; } };
+    // (23-dic-2026) el texto tal cual llegó, si todavía nadie lo leyó (para pasárselo a un trabajador aparte: Variaciones)
+    if (fila && typeof fila.texto === 'function') f.texto = fila.texto;
+    return f;
+  }
   function mezcla(base, cambios) {
     var out = {}, k;
     for (k in base) if (Object.prototype.hasOwnProperty.call(base, k)) out[k] = base[k];
@@ -3028,7 +3070,14 @@
     try { var c = yoCasa(); if (!c.__profaseDocs) c.__profaseDocs = new c.Object(); return c.__profaseDocs; } catch (e) { return null; }
   }
   function docOlvida(col, id) { try { var m = docsCasa(); if (m) delete m[col + '/' + id]; } catch (e) {} }
-  function deTexto(txt, ver) { return { data: txt == null ? null : JSON.parse(txt), version: ver }; }
+  /* (23-dic-2026, revisión nocturna) el texto se vuelve objeto la primera vez que alguien pide `data` (antes, siempre, al llegar):
+     así la pantalla puede pasarle el texto a un trabajador aparte antes de leerlo aquí. El mismo objeto cada vez; ya leído, el
+     texto se suelta. */
+  function deTexto(txt, ver) {
+    var leido = false, obj = null;
+    return { get data() { if (!leido) { obj = txt == null ? null : JSON.parse(txt); leido = true; txt = null; } return obj; },
+      version: ver, texto: function () { return leido ? null : txt; } };
+  }
   async function leeTexto(col, id) {
     if (CON_TEXTO) {
       try {
@@ -3204,6 +3253,13 @@
   async function leeGuardado(col, id) {
     var uid = uidCols(), k = uid + '|doc|' + col + '/' + id, g = null;
     if (!uid) return leeTexto(col, id);
+    /* (23-dic-2026, revisión nocturna) La primera vez en un navegador nuevo (sin la marca de que ya se guardó algo, como las
+       colecciones: hayMarcaCols), la bajada sale al mismo tiempo que se revisa el almacén; antes lo esperaba y en la laptop lenta
+       las balanzas salían ~0.45 s después que lo demás. Se había probado el 12-dic y se regresó porque Variaciones pintaba su
+       tabla dos veces cuando lo capturado tardaba; ahora la pantalla lo espera (variaciones.html, PRIMERA). Si sí había algo
+       guardado y sigue igual, se usa como siempre y la bajada adelantada no se usa. */
+    var adel = hayMarcaCols() ? null : leeTexto(col, id);
+    if (adel) adel.catch(function () {});
     try { if (await duenoCols(uid)) g = await almacenCols().lee(k); } catch (e) { g = null; }
     if (g && g.ver != null && g.upd != null && typeof g.txt === 'string') {
       try {
@@ -3213,10 +3269,7 @@
         }
       } catch (e) { /* abajo: completo, como siempre */ }
     }
-    /* (12-dic-2026, revisión nocturna) Se probó pedirlo de una vez cuando no hay nada guardado (sin esperar a revisar el almacén):
-       en la laptop lenta de «Comprobar real» las balanzas llegaban antes que lo capturado de Variaciones y la tabla se pintaba dos
-       veces (6.5 s en lugar de 3.2 s). Se regresó a esperar al almacén; lo que sí quedó es la precarga de la vista (P.precargaDoc). */
-    var f = await leeTexto(col, id);
+    var f = await (adel || leeTexto(col, id));
     if (f && f.hay && f.version != null && f.upd != null && typeof f.txt === 'string') {
       // se guarda un momento después, sin competir con lo que la pantalla está pintando
       setTimeout(function () { if (uidCols() === uid) almacenCols().pon(k, { ver: f.version, upd: f.upd, txt: f.txt, t: Date.now() }); }, 1500);

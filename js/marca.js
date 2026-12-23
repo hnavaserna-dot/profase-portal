@@ -344,6 +344,172 @@
       }
     });
   }
+  /* El trabajador, más rápido (revisión nocturna del 23-dic-2026; «Comprobar real»: el Excel general de la Depuración, 18 a 21 s).
+     Con el perfilador, de lo que tardaba, casi la mitad era comprimir con el compresor en JavaScript que trae ExcelJS y otra
+     buena parte crear, celda por celda, objetos que solo se leían una vez. Dos piezas, solo en el trabajador:
+       · modelosRapidos(): los renglones de datos (los anotados con renglones()) como los deja ExcelJS (row.model), sin crear sus
+         celdas: el molde de cada columna lo hace ExcelJS una vez (pintaRenglones) y a cada celda solo se le ponen su lugar, su tipo
+         y su valor. Con algo que no sea texto, número, fecha, verdadero/falso, vacío o una fórmula sencilla (los días de atraso)
+         regresa null y ese bloque se arma como antes.
+       · libroRapido(): escribe el mismo libro con las piezas de ExcelJS (preparar, estilos, textos, tablas, dibujos…); solo el XML
+         de los renglones sencillos se arma aquí de corrido (los que traen ligas, texto con formato o fórmulas compartidas los arma ExcelJS y
+         van en su lugar) y se comprime con el compresor del navegador (CompressionStream).
+     El mismo archivo, archivo por archivo dentro del .xlsx (extra/cartera_excel_partes.py). Si el navegador no trae ese compresor o
+     algo falla, se escribe como antes. */
+  function modelosRapidos(hoja, d, G) {
+    var F = d.filas, e = d.estilos || [], n = 0, i, j, f, v, t;
+    for (i = 0; i < F.length; i++) if (F[i].length > n) n = F[i].length;
+    if (!n) return [];
+    var q = JSON.stringify(e) + '|' + n;
+    if (G.q !== q) {
+      var T = hoja(), vacia = []; for (i = 0; i < n; i++) vacia.push(null);
+      pintaRenglones(T, { r0: 1, filas: [vacia], estilos: e });
+      var m = T.findRow(1).model;
+      if (!m || m.cells.length !== n) return null;
+      G.q = q; G.fila = m;
+      // el mismo estilo en tres objetos: con número, con fecha y con lo demás (ExcelJS le da a cada objeto el número de su primera celda)
+      G.col = m.cells.map(function (c) {
+        return { l: c.address.replace(/\d+$/, ''), n: c.style, d: JSON.parse(JSON.stringify(c.style)), o: JSON.parse(JSON.stringify(c.style)) };
+      });
+    }
+    var C = G.col, R = G.fila, out = [];
+    for (i = 0; i < F.length; i++) {
+      f = F[i]; if (!f.length) continue;
+      var nr = d.r0 + i, cs = new Array(f.length);
+      for (j = 0; j < f.length; j++) {
+        v = f[j]; t = typeof v;
+        if (v === null || v === undefined) cs[j] = { address: C[j].l + nr, type: 0, style: C[j].n };
+        else if (t === 'number') cs[j] = { address: C[j].l + nr, type: 2, value: v, style: C[j].n };
+        else if (t === 'string') cs[j] = { address: C[j].l + nr, type: 3, value: v, style: C[j].o };
+        else if (v instanceof Date) cs[j] = { address: C[j].l + nr, type: 4, value: v, style: C[j].d };
+        else if (t === 'boolean') cs[j] = { address: C[j].l + nr, type: 9, value: v, style: C[j].o };
+        else if (typeof v.formula === 'string' && v.formula && (t = Object.keys(v)).length <= 2 && (t.length < 2 || 'result' in v)
+                 && (v.result === null || v.result === undefined || typeof v.result === 'number' || typeof v.result === 'string'))   // los días de atraso
+          cs[j] = { address: C[j].l + nr, type: 6, shareType: undefined, ref: undefined, formula: v.formula, sharedFormula: undefined, result: v.result,
+            style: typeof v.result === 'string' ? C[j].o : C[j].n };
+        else return null;
+      }
+      out.push(Object.assign({}, R, { cells: cs, number: nr, min: 1, max: f.length }));
+    }
+    return out;
+  }
+  async function libroRapido(x, M) {
+    var lista = [], hay = {}, te = new TextEncoder(), LETRAS = 1 << 20;
+    function pon(nombre, datos) {
+      // las carpetas, como las pone el .zip de ExcelJS
+      for (var i = nombre.indexOf('/'); i >= 0; i = nombre.indexOf('/', i + 1)) {
+        var c = nombre.slice(0, i + 1); if (!hay[c]) { hay[c] = 1; lista.push({ n: c, dir: true }); }
+      }
+      lista.push({ n: nombre, d: datos });
+    }
+    function sencilla(r) {
+      var cs = r.cells;
+      for (var i = 0; i < cs.length; i++) {
+        var c = cs[i], t = c.type;
+        if (!(t === 0 || t === 2 || (t === 3 && c.ssId !== undefined) || (t === 4 && !c.date1904)
+              || (t === 6 && c.formula && !c.shareType && !c.sharedFormula && c.si === undefined && !c.ref
+                  && (c.result === null || c.result === undefined || typeof c.result === 'number' || typeof c.result === 'string'))) || c.comment) return false;
+      }
+      return true;
+    }
+    // lo que va pegado al XML, pasado por la misma regla que ExcelJS (xmlEncode); un número va tal cual
+    var RARO = /[&<>"']/, LETRA = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+    function esc(v) { return typeof v === 'number' || !RARO.test(v) ? v : String(v).replace(/[&<>"']/g, function (q) { return LETRA[q]; }); }
+    // un texto libre: además, sin las letras de control que ExcelJS quita
+    function escT(v) { return esc(String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')); }
+    // el XML de un renglón sencillo, letra por letra como RowXform y CellXform de ExcelJS 4.4.0
+    function filaXml(r) {
+      var s = '<row r="' + esc(r.number) + '"', t = '', cs = r.cells;
+      if (r.height) s += ' ht="' + esc(r.height) + '" customHeight="1"';
+      if (r.hidden) s += ' hidden="1"';
+      if (r.min > 0 && r.max > 0 && r.min <= r.max) s += ' spans="' + esc(r.min) + ':' + esc(r.max) + '"';
+      if (r.styleId) s += ' s="' + esc(r.styleId) + '" customFormat="1"';
+      s += ' x14ac:dyDescent="0.25"';
+      if (r.outlineLevel) s += ' outlineLevel="' + esc(r.outlineLevel) + '"';
+      if (r.collapsed) s += ' collapsed="1"';
+      for (var i = 0; i < cs.length; i++) {
+        var c = cs[i], a = '<c r="' + esc(c.address) + (c.styleId ? '" s="' + esc(c.styleId) : '');
+        if (c.type === 0) { if (c.styleId) t += a + '"/>'; }
+        else if (c.type === 3) t += a + '" t="s"><v>' + esc(c.ssId) + '</v></c>';
+        else if (c.type === 6) t += a + (typeof c.result === 'string' ? '" t="str"><f>' : '"><f>') + escT(c.formula) + '</f>'
+          + (c.result === null || c.result === undefined ? '' : '<v>' + (typeof c.result === 'string' ? escT(c.result) : esc(c.result)) + '</v>') + '</c>';
+        else t += a + '"><v>' + esc(c.type === 4 ? 25569 + c.value.getTime() / 864e5 : c.value) + '</v></c>';
+      }
+      return s + (t ? '>' + t + '</row>' : '/>');
+    }
+    // la hoja: lo de ExcelJS con los renglones que no son sencillos, y los sencillos en su lugar
+    function* hojaXml(xml, w) {
+      var i = xml.indexOf('<sheetData>'), k = xml.indexOf('</sheetData>'), cab, pie, otros = [], corr = '';
+      if (i < 0) { i = xml.indexOf('<sheetData/>'); if (i < 0) throw new Error('hoja sin renglones'); cab = xml.slice(0, i); pie = xml.slice(i + 12); }
+      else {
+        cab = xml.slice(0, i); pie = xml.slice(k + 12);
+        for (var a = xml.indexOf('<row r="', i), b; a >= 0 && a < k; a = b) { b = xml.indexOf('<row r="', a + 1); if (b < 0 || b > k) b = k; otros.push(xml.slice(a, b)); if (b === k) break; }
+      }
+      var rs = w.__todas, o = 0; w.__todas = null;
+      if (otros.length !== w.rows.length) throw new Error('renglones distintos');
+      if (!rs.length) { yield xml; return; }
+      corr = cab + '<sheetData>';
+      for (var j = 0; j < rs.length; j++) {
+        corr += rs[j] === w.rows[o] ? otros[o++] : filaXml(rs[j]);
+        rs[j] = null;
+        if (corr.length > LETRAS) { yield corr; corr = ''; }
+      }
+      yield corr + '</sheetData>' + pie;
+    }
+    function* deTexto(t) {
+      for (var i = 0, b; i < t.length; i = b) {
+        b = Math.min(t.length, i + LETRAS); var c = t.charCodeAt(b - 1);
+        if (b < t.length && c >= 0xD800 && c < 0xDC00) b++;   // no se parte una letra de dos piezas
+        yield t.slice(i, b);
+      }
+    }
+    async function comprime(partes) {
+      var cs = new CompressionStream('gzip'), w = cs.writable.getWriter(), l = cs.readable.getReader(), out = [], n = 0, u = 0;
+      var lee = (async function () { for (;;) { var q = await l.read(); if (q.done) return; out.push(q.value); n += q.value.length; } })();
+      for (var p of partes) { var b = typeof p === 'string' ? te.encode(p) : p; u += b.length; await w.ready; w.write(b).catch(function () {}); }
+      await w.close(); await lee;
+      var z = new Uint8Array(n), k = 0; out.forEach(function (q) { z.set(q, k); k += q.length; });
+      // el .gz trae adelante 10 letras fijas y atrás la suma (CRC32) y el largo: en medio, lo mismo que va en el .zip
+      if (n < 18 || z[0] !== 31 || z[1] !== 139 || z[3] !== 0) throw new Error('compresor');
+      var v = new DataView(z.buffer, n - 8);
+      return { z: z.subarray(10, n - 8), crc: v.getUint32(0, true), u: u };
+    }
+    var zip = { append: function (d, op) {
+      if (typeof d === 'string' && op.base64) { var q = atob(d), u = new Uint8Array(q.length); for (var i = 0; i < q.length; i++) u[i] = q.charCodeAt(i); d = [u]; }
+      else if (typeof d === 'string') { var m = /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(op.name), w = m && M.worksheets.filter(function (y) { return String(y.id) === m[1]; })[0]; d = w && w.__todas ? hojaXml(d, w) : deTexto(d); }
+      else d = [d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength)];
+      pon(op.name, d);
+    } };
+    // los mismos pasos que XLSX.write() de ExcelJS 4.4.0, en su orden
+    x.prepareModel(M, {});
+    await x.addContentTypes(zip, M); await x.addOfficeRels(zip, M); await x.addWorkbookRels(zip, M);
+    M.worksheets.forEach(function (w) { w.__todas = w.rows; w.rows = w.rows.filter(function (r) { return !sencilla(r); }); });
+    await x.addWorksheets(zip, M); await x.addSharedStrings(zip, M); await x.addDrawings(zip, M); await x.addTables(zip, M);
+    await Promise.all([x.addThemes(zip, M), x.addStyles(zip, M)]); await x.addMedia(zip, M);
+    await Promise.all([x.addApp(zip, M), x.addCore(zip, M)]); await x.addWorkbook(zip, M);
+    // el .zip
+    var f = new Date(), hora = f.getHours() << 11 | f.getMinutes() << 5 | f.getSeconds() >> 1, dia = f.getFullYear() - 1980 << 9 | f.getMonth() + 1 << 5 | f.getDate();
+    var trozos = [], cen = [], pos = 0, tc = 0;
+    function cabeza(central, a) {
+      var nom = te.encode(a.n), b = new Uint8Array((central ? 46 : 30) + nom.length), v = new DataView(b.buffer), k = central ? 6 : 4;
+      v.setUint32(0, central ? 0x02014b50 : 0x04034b50, true); if (central) v.setUint16(4, 20, true);
+      v.setUint16(k, a.dir ? 10 : 20, true); v.setUint16(k + 4, a.dir ? 0 : 8, true); v.setUint16(k + 6, hora, true); v.setUint16(k + 8, dia, true);
+      v.setUint32(k + 10, a.crc || 0, true); v.setUint32(k + 14, a.z ? a.z.length : 0, true); v.setUint32(k + 18, a.u || 0, true); v.setUint16(k + 22, nom.length, true);
+      if (central) { v.setUint32(38, a.dir ? 16 : 0, true); v.setUint32(42, a.pos, true); }
+      b.set(nom, central ? 46 : 30); return b;
+    }
+    for (var i = 0; i < lista.length; i++) {
+      var a = lista[i]; if (!a.dir) { var c = await comprime(a.d); a.d = null; a.z = c.z; a.crc = c.crc; a.u = c.u; }
+      a.pos = pos; var h = cabeza(false, a); trozos.push(h); pos += h.length; if (a.z) { trozos.push(a.z); pos += a.z.length; }
+      cen.push(cabeza(true, a)); a.z = a.z ? { length: a.z.length } : null;
+    }
+    cen.forEach(function (b) { tc += b.length; });
+    var fin = new Uint8Array(22), vf = new DataView(fin.buffer);
+    vf.setUint32(0, 0x06054b50, true); vf.setUint16(8, cen.length, true); vf.setUint16(10, cen.length, true); vf.setUint32(12, tc, true); vf.setUint32(16, pos, true);
+    var todo = new Uint8Array(pos + tc + 22), p = 0;
+    trozos.concat(cen, [fin]).forEach(function (b) { todo.set(b, p); p += b.length; });
+    return todo;
+  }
   function renglones(ws, b) {
     var libre = b.filas.length >= DIFERIR;
     for (var k = 0; libre && k < b.filas.length; k++) if (ws.findRow(b.r0 + k)) libre = false;
@@ -368,22 +534,25 @@
      la pantalla responda («Comprobar real»: el Excel del Panel de trabajo y el de la Configuración del WorkFlow, trabados 0.7
      a 1.4 s al bajarlos); en el trabajador, el mismo archivo y la pantalla sigue respondiendo. */
   var XLSX_APARTE = 1000;
-  var TRABAJO_XLSX = "importScripts(" + JSON.stringify(EXCELJS_URL) + ");" + pintaRenglones.toString() + ";" + estilosUnicos.toString() + ";var M=null;"
+  var TRABAJO_XLSX = "importScripts(" + JSON.stringify(EXCELJS_URL) + ");" + pintaRenglones.toString() + ";" + estilosUnicos.toString() + ";"
+    + modelosRapidos.toString() + ";" + libroRapido.toString() + ";var M=null,G={},LENTO=false,VA=typeof CompressionStream==='function';"
     + "onmessage=async function(e){var d=e.data;try{"
-    + "if(d.t==='base'){M=d.m;M.worksheets.forEach(function(w){w.rows=[];w.__b=[];w.__x=[];});return;}"
+    + "if(d.t==='base'){M=d.m;LENTO=!!d.lento||!VA;M.worksheets.forEach(function(w){w.rows=[];w.__b=[];w.__x=[];});return;}"
     + "if(d.t==='filas'){var a=M.worksheets[d.h].rows,f=d.f;for(var i=0;i<f.length;i++)a.push(f[i]);return;}"
     // los anotados: se arman en una hoja aparte, igual que aquí, y se toma su row.model
-    + "if(d.t==='bloque'){var T=new ExcelJS.Workbook().addWorksheet('t'),w=M.worksheets[d.h];pintaRenglones(T,d);"
+    + "if(d.t==='bloque'){var w=M.worksheets[d.h],mr=LENTO?null:modelosRapidos(function(){return new ExcelJS.Workbook().addWorksheet('t');},d,G);"
+    + "if(mr){w.__b.push([d.r0,d.r0+d.filas.length-1]);for(var q=0;q<mr.length;q++)w.__x.push(mr[q]);return;}"
+    + "var T=new ExcelJS.Workbook().addWorksheet('t');pintaRenglones(T,d);"
     + "w.__b.push([d.r0,d.r0+d.filas.length-1]);for(var k=0;k<d.filas.length;k++){var r=T.findRow(d.r0+k),rm=r&&r.model;if(rm)w.__x.push(rm);}return;}"
     + "var W=new ExcelJS.Workbook(),Rg=Object.getPrototypeOf(W.addWorksheet('x').dimensions).constructor;"
     + "M.worksheets.forEach(function(w){if(w.__x.length){w.rows=w.rows.concat(w.__x).sort(function(a,b){return a.number-b.number;});}"
     + "delete w.__b;delete w.__x;"
     // las dimensiones de cada hoja, como las saca ExcelJS (Range.expand renglón por renglón)
     + "var r=new Rg();w.rows.forEach(function(x){r.expand(x.number,x.min,x.number,x.max);});w.dimensions=r;});"
-    + "estilosUnicos(M);var X=Object.getPrototypeOf(W.xlsx).constructor,b=await new X({model:M}).writeBuffer();M=null;"
+    + "estilosUnicos(M);var X=Object.getPrototypeOf(W.xlsx).constructor,x=new X({model:M}),b=await(LENTO?x.writeBuffer():libroRapido(x,M));M=null;"
     + "var ab=b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);postMessage({ok:ab},[ab]);"
     + "}catch(x){postMessage({err:String(x&&x.message||x)});}};";
-  function xlsxAparte(wb) {
+  function xlsxAparte(wb, lento) {
     return new Promise(function (ok, ko) {
       var w = null, url = null, fin = false;
       function cierra() { fin = true; try { w.terminate(); } catch (e) {} try { URL.revokeObjectURL(url); } catch (e) {} }
@@ -401,7 +570,7 @@
           m.dimensions = null;
           m.tables = m.tables.map(function (t) { return Object.assign({}, t, { rows: [] }); });
         });
-        w.postMessage({ t: 'base', m: base });
+        w.postMessage({ t: 'base', m: base, lento: !!lento });
         var t = performance.now();
         for (var h = 0; h < hojas.length && !fin; h++) {
           // los renglones ya armados, como los junta ExcelJS (row.model de cada uno que tenga algo), por partes
@@ -575,8 +744,10 @@
     var n = 0;
     wb.worksheets.forEach(function (ws) { n += ws.rowCount; (ws.__renglones || []).forEach(function (b) { n += b.filas.length; }); });
     if (((op && op.aparte) || n >= XLSX_APARTE) && typeof Worker !== 'undefined' && typeof MessageChannel !== 'undefined') {
-      try { return await xlsxAparte(wb); }
+      try { return await xlsxAparte(wb, op && op.lento); }
       catch (e) { if (op && op.sinRespaldo) throw e; }
+      // (23-dic-2026) si lo rápido no pudo, otra vez en el trabajador como antes; y si tampoco, aquí mismo (abajo)
+      try { return await xlsxAparte(wb, true); } catch (e) { /* abajo */ }
     }
     materializa(wb);
     return wb.xlsx.writeBuffer();
