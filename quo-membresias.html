@@ -949,6 +949,11 @@ tr.total-row td{border-top:1px solid var(--line);font-weight:700;color:var(--ink
 .cq-aviso .btn{margin-left:8px}
 #cq-pilas,#cq-barra{margin-bottom:16px}
 #cq-tb tr{cursor:pointer}
+#cq-tb tr.cq-esq{cursor:default}
+#cq-root[data-espera] .ppl-n{min-width:3ch;text-align:right}   /* el lugar del número, para que el nombre no cambie de renglón al llegar */
+#cq-tb tr.cq-esq td{height:52px;vertical-align:middle}
+#cq-tb tr.cq-esq td:nth-child(6) i{margin-left:auto}
+#cq-tb tr.cq-esq i{display:block;height:10px;border-radius:5px;background:var(--velo-2)}
 #cq-tb tr:focus-visible{outline:2px solid var(--naranja);outline-offset:-2px}
 #cq-tb td b{color:var(--ink)}
 .cq-vacio{text-align:center;padding:28px 16px!important;color:var(--tenue)}
@@ -1626,7 +1631,7 @@ function nuevoId(pre){ return pre+Date.now().toString(36)+Math.floor(Math.random
 async function iniciar(){
   // lo de Quo (unos segundos: la función le pregunta a la base de Quo) se pide de una vez, junto con lo de la membresía, en
   // lugar de esperar a que llegue todo lo demás (22-nov-2026, revisión nocturna; «Comprobar real»: se pedía a los ~0.4 s,
-  // ya con lo demás en la pantalla). Lo mismo en la pantalla: mientras llega, «Trayendo los clientes de Quo…», como siempre.
+  // ya con lo demás en la pantalla). Mientras llega, el lugar de las pilas y de la tabla ya está puesto (cqPintaEspera).
   if(vista==='cq' && !CQ.d && !CQ.cargando) cqCarga();
   try{ db = await claude.use('db'); }catch(e){ db=null; }
   if(!db){ conexion='sin-db'; render(); return; }
@@ -5290,7 +5295,6 @@ function cqVista(v){
     v.innerHTML='<div id="cq-root">'
       +'<div id="cq-barra"></div>'
       +'<div id="cq-aviso" class="cq-aviso" role="status" hidden></div>'
-      +'<section class="card cq-espera" id="cq-espera" hidden><div class="card-body"><b>Trayendo los clientes de Quo…</b><div class="cq-mu">Las membresías, sus cuentas, sus usuarios y lo de Gold, en un momento.</div></div></section>'
       +'<div id="cq-pilas"></div>'
       +'<section class="card cq-card"><div class="card-head"><h2>Clientes Quo</h2><span id="cq-n" class="hint"></span></div>'
       +'<div class="tablescroll"><table class="cq-t" id="cq-tabla"><thead><tr><th>Cliente</th><th>Sistemas</th><th>Plan</th><th>Vence</th><th>Fecha pagado</th><th class="r">Usuarios</th><th>Cómo está</th></tr></thead>'
@@ -5352,16 +5356,36 @@ function cqArmaBarra(){
   });
 }
 let CQ_LISTA=[];
+/* Mientras llega lo de Quo (23-dic-2026): lo que no depende de la lista se pinta de una vez —las pilas con su nombre, los títulos de
+   la tabla y el lugar de los renglones— y nada a medias: todos los números cuentan cuentas de Quo, así que dicen «…» hasta que llegan
+   todos juntos, en el mismo lugar. Picar una pila ya la deja escogida para cuando llegue. */
+function cqPintaEspera(root){
+  const llave='p:'+CQ.pila+(COT?'c':'');
+  if(root.getAttribute('data-espera')===llave) return;   // cada colección que llega vuelve a pintar: el lugar ya está puesto
+  root.setAttribute('data-espera', llave);
+  const donde=document.getElementById('cq-pilas');
+  window.PROFASE_PILAS.pinta(donde, {
+    titulo:'Tu trabajo · clientes de Quo', compacta:true, meta:'Trayendo los clientes de Quo…',
+    pilas:CQ_PILAS.map(function(p){ return { k:p.k, t:p.k==='prospecto'&&!COT?'Prospectos':p.t, d:p.d, tono:p.tono, n:0, txt:'…', on:CQ.pila===p.k,
+      mini:p.k==='enlinea'?[{v:1, tono:'gris'}]:null,   // el lugar de su barrita
+      tag:(p.toca && !(window.PORTAL&&PORTAL.consulta))?'Te toca':'' }; }),
+    alPicar:function(k){ CQ.pila=CQ.pila===k?'':k; if(CQ.pg) CQ.pg.inicio(); cqPinta(); },
+    boton:{ t:'Empezar a revisar', n:0, alPicar:function(){} }
+  });
+  const go=donde.querySelector('.ppl-go'); if(go) go.textContent='Empezar a revisar ›';   // apagado y sin «(0)»: todavía no se sabe
+  document.getElementById('cq-n').textContent='Trayendo los clientes de Quo…';
+  const an=['70%','60%','55%','60%','60%','40%','65%'];
+  document.getElementById('cq-tb').innerHTML=Array(8).fill('<tr class="cq-esq" aria-hidden="true">'+an.map(function(w){ return '<td><i style="width:'+w+'"></i></td>'; }).join('')+'</tr>').join('');
+}
 function cqPinta(){
   const root=document.getElementById('cq-root'); if(!root) return;
   const av=document.getElementById('cq-aviso'), espera=!CQ.d && !CQ.err && !CQ.paciencia;
-  document.getElementById('cq-espera').hidden=!espera;
-  document.getElementById('cq-pilas').style.display=espera?'none':'';
-  root.querySelector('.cq-card').hidden=espera;
+  root.setAttribute('aria-busy', espera?'true':'false');
   if(CQ.err){ av.hidden=false; av.className='cq-aviso mal'; av.innerHTML=esc(CQ.err)+' <button type="button" class="btn sm" id="cq-otra">Volver a intentar</button>';
     document.getElementById('cq-otra').onclick=function(){ cqCarga(); }; }
   else av.hidden=true;
-  if(espera) return;
+  if(espera){ cqPintaEspera(root); return; }
+  root.removeAttribute('data-espera');
   const filas=cqFilas(), toca=!soloLectura();
   window.PROFASE_PILAS.pinta(document.getElementById('cq-pilas'), {
     titulo:'Tu trabajo · clientes de Quo', compacta:true,   // pilas chicas en dos filas (Fernando Cadengo, 16-dic-2026)
@@ -5573,6 +5597,7 @@ function cqEstado(r){
 }
 function cqPintaTabla(){
   const tb=document.getElementById('cq-tb'); if(!tb) return;
+  if(!CQ.d && !CQ.err && !CQ.paciencia) return;   // todavía llega lo de Quo: el lugar lo puso cqPintaEspera
   const L=CQ_LISTA, pag=CQ.pg?CQ.pg.corta(L):L;
   document.getElementById('cq-n').textContent=L.length+' de '+cqFilas().length;
   if(!L.length){ tb.innerHTML='<tr><td colspan="7" class="cq-vacio">'+(CQ.q||CQ.pila||CQ.f.cartera.length||CQ.f.sistema.length||CQ.f.estado.length||CQ.f.cuenta.length
