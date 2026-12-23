@@ -452,6 +452,12 @@ option{background:#0B2632;color:var(--ink)}
 .field .help{font-size:.62rem;color:var(--tenue);line-height:1.5}
 .field.wide{grid-column:1/-1}
 .picker{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+/* ¿Qué fue este pago? (22-dic-2026) */
+.sg-conf.qf>div{max-width:460px;max-height:calc(100dvh - 32px);overflow-y:auto}
+.qf-ops{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.btn.qf-op{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;height:auto;min-height:48px;padding:9px 12px;text-align:left;white-space:normal;line-height:1.35}
+.btn.qf-op b{margin:0;font-size:.86rem;font-weight:600;color:inherit}
+.btn.qf-op span{font-size:.76rem;font-weight:400;opacity:.8}
 .picker button{border:1px solid rgba(255,255,255,.1);background:var(--velo);border-radius:.5rem;
   padding:.35rem .6rem;cursor:pointer;font-size:.62rem;font-weight:650;color:var(--dim);transition:.15s}
 .picker button:hover{color:#fff;border-color:rgba(255,255,255,.18)}
@@ -1294,9 +1300,12 @@ function pagosQueCubren(c, lista){
 /** Vigencia recalculada desde cero con todos los pagos de la cuenta.
  *  Es idempotente: guardar dos veces no acumula días, porque varios movimientos
  *  que arrancan el mismo día cuentan como un solo ciclo. */
-function vigenciaDesdePagos(c, lista){
+function vigenciaDesdePagos(c, lista){ return corteDePagos(c, lista).corte; }
+/** El corte de la cuenta y cuántos pagos anuales quedan «encima»: los que empezarían más de 60 días después de su fecha porque la
+ *  cuenta ya estaba pagada (22-dic-2026: así salían cuentas pagadas hasta 2028 y 2030). La base hace lo mismo en quo_vig() (776). */
+function corteDePagos(c, lista){
   const ps=pagosQueCubren(c, lista);
-  if(!ps.length) return '';
+  if(!ps.length) return {corte:'', encima:0};
   // Cada ciclo se mide con la cuenta que lo pagó: si una cuenta del grupo paga por
   // todas, las demás quedan con exactamente su mismo corte.
   const ciclos=[];
@@ -1311,14 +1320,61 @@ function vigenciaDesdePagos(c, lista){
     if(ciclos.some(function(x){ return x.k===k; })) return;
     ciclos.push({ k:k, ini:ini, dias:dias });
   });
-  if(!ciclos.length) return '';
-  ciclos.sort(function(a,b){ return a.ini<b.ini?-1:(a.ini>b.ini?1:0); });
-  let corte='';
+  if(!ciclos.length) return {corte:'', encima:0};
+  ciclos.sort(function(a,b){ return a.ini<b.ini?-1:(a.ini>b.ini?1:a.dias-b.dias); });
+  let corte='', encima=0;
   ciclos.forEach(function(x){
     const arranque=(corte && diasEntre(x.ini,corte)>0)?corte:x.ini;
+    if(x.dias>=180 && diasEntre(x.ini,arranque)>60) encima++;
     corte=sumarDiasISO(arranque,x.dias);
   });
-  return corte;
+  return {corte:corte, encima:encima};
+}
+/* Qué fue un pago que no abre otro año. Ninguno suma vigencia; su monto y su comprobante se quedan igual. */
+const QUE_FUE={ ano:'Un año completo', abono:'Un abono del mismo año', adicional:'Algo adicional', repetido:'Está repetido' };
+function queFueDe(p){ return !p?'':(p.queFue || (p.abono?'abono':'')); }
+function plazoTexto(p, c){
+  if(p && p.abono) return ({adicional:'Adicional: no suma vigencia', repetido:'Repetido: no suma vigencia'})[p.queFue] || 'Abono: no suma vigencia';
+  return (Number(p.dias)>0?Number(p.dias):diasDelCiclo(c))+' días';
+}
+/** Un pago anual en una cuenta que ya está pagada en esas fechas pregunta qué fue antes de sumarle otro año (Héctor Daniel Nava,
+ *  22-dic-2026, 22:37). Regresa '' si no hace falta preguntar, 'ano', 'abono', 'adicional' o 'repetido', o null si se arrepintió.
+ *  La base lo vuelve a revisar al guardar (quo_pagos_encima, 776). */
+function queFueElPago(c, id, datos, lista, existe, nota){
+  if(!c || esFacturita(datos) || datos.abono || datos.queFue) return Promise.resolve('');
+  const sin=(lista||pagos).filter(function(p){ return p.id!==id; });
+  const con=corteDePagos(c, sin.concat([Object.assign({id:id||'__nuevo__', clienteId:c.id}, datos)])), antes=corteDePagos(c, sin);
+  if(con.encima<=antes.encima || !VENT) return Promise.resolve('');
+  const op=function(v,t,d){ return '<button type="button" class="btn qf-op" data-qf="'+v+'"><b>'+t+'</b><span>'+d+'</span></button>'; };
+  return new Promise(function(listo){
+    const o=document.createElement('div'), foco=document.activeElement;
+    o.className='sg-conf qf'; o.setAttribute('role','dialog'); o.setAttribute('aria-modal','true'); o.setAttribute('aria-labelledby','qf-t');
+    o.innerHTML='<div><b id="qf-t">'+esc(c.nombre)+' ya está pagada hasta el '+subirDia(antes.corte)+'</b>'+
+      '<p>'+(nota?esc(nota)+' ':'')+'¿Qué fue este pago de '+money(datos.monto)+' del '+subirDia(datos.fecha)+'?</p><div class="qf-ops">'+
+      op('ano','Otro año, por adelantado','Queda pagada hasta el '+subirDia(con.corte)+'.')+
+      op('abono','Un abono del año que ya tiene','Se guarda y la fecha no cambia.')+
+      op('adicional','Algo adicional (RFC, usuarios, Drive u otra cosa)','Se guarda y la fecha no cambia.')+
+      op('repetido','Está repetido', existe?'Se queda marcado como repetido y la fecha no cambia.':'No se guarda: ese depósito ya estaba capturado.')+
+      '</div><div class="sg-acts"><button type="button" class="btn" data-qf="">Regresar</button></div></div>';
+    const fin=function(v){ window.removeEventListener('keydown', tecla, true); o.remove(); try{ if(foco) foco.focus(); }catch(e){} listo(v); };
+    // Esc regresa sin guardar; el tabulador no se sale de la pregunta
+    const tecla=function(ev){
+      if(!document.body.contains(o)){ window.removeEventListener('keydown', tecla, true); listo(null); return; }
+      if(ev.key==='Escape'){ ev.preventDefault(); ev.stopImmediatePropagation(); fin(null); return; }
+      if(ev.key==='Tab'){ const b=Array.from(o.querySelectorAll('button')), i=b.indexOf(document.activeElement);
+        ev.preventDefault(); ev.stopImmediatePropagation(); b[(i+(ev.shiftKey?-1:1)+b.length)%b.length].focus(); }
+    };
+    window.addEventListener('keydown', tecla, true);
+    o.addEventListener('click', function(ev){ ev.stopPropagation(); const b=ev.target.closest('[data-qf]'); if(b) fin(b.getAttribute('data-qf')||null); });
+    VENT.scrim.appendChild(o); o.querySelector('[data-qf="abono"]').focus();
+  });
+}
+/** Pone en el pago lo que se contestó: solo un año suma vigencia. */
+function ponQueFue(datos, v){
+  if(!v) return datos;
+  datos.queFue=v; datos.abono=v!=='ano';
+  if(v!=='ano') datos.dias=0;
+  return datos;
 }
 /** La lista de pagos tal como quedaría con un movimiento agregado o sustituido. */
 function pagosCon(id, datos){
@@ -3138,7 +3194,7 @@ function filaDetallePago(p,c){
   d+='<div class="dato"><span>Fecha del comprobante</span><b>'+fechaLarga(p.fecha)+'</b></div>';
   d+='<div class="dato"><span>Importe</span><b>'+money(p.monto)+'</b></div>';
   d+='<div class="dato"><span>Plazo que cubre</span><b>'+
-     (Number(p.dias)>0?Number(p.dias):diasDelCiclo(c))+' días</b></div>';
+     esc(plazoTexto(p,c))+'</b></div>';
   d+='<div class="dato"><span>Vigencia de la cuenta</span><b>'+fechaLarga(c.vigenciaHasta)+'</b></div>';
   if(p.facturaRazon) d+='<div class="dato"><span>Facturado a</span><b>'+esc(p.facturaRazon)+'</b></div>';
   if(p.pagadoPor)    d+='<div class="dato"><span>Pagado por</span><b>'+esc(p.pagadoPor)+'</b></div>';
@@ -4217,6 +4273,10 @@ function modalPago(idCliente, idPago){
               'style="--c:var(--t-azul)">'+o[1]+' · '+o[2]+'</button>'; }).join('')+
      '</div><span class="help">Es lo que se le suma a la vigencia. No tiene que coincidir con el esquema '+
      'del plan: un cliente anual puede abonar un mes, y uno mensual pagar el año completo.</span></div>';
+  if(p && !esFacturita(p) && queFueDe(p))
+    b+=campo('¿Qué fue este pago?','<select id="f-quefue">'+Object.keys(QUE_FUE).map(function(k){
+      return '<option value="'+k+'"'+(queFueDe(p)===k?' selected':'')+'>'+esc(QUE_FUE[k])+'</option>'; }).join('')+'</select>',
+      'Solo «Un año completo» suma vigencia, con el plazo de aquí arriba.');
   b+=campo('Método','<select id="f-metodo">'+['Transferencia SPEI','Depósito en ventanilla','Tarjeta','Efectivo','Traspaso interno','Otro']
       .map(m=>'<option'+(p&&p.metodo===m?' selected':'')+'>'+m+'</option>').join('')+'</select>');
   b+=campo('Folio de la factura','<input type="text" id="f-fac" value="'+esc(p?p.facturaFolio:'')+'" placeholder="A-1234">',
@@ -4253,7 +4313,7 @@ function modalPago(idCliente, idPago){
             '<button class="btn" data-cerrar>Cancelar</button>'+
             '<button class="btn accent" id="f-guardar">'+(p?'Guardar cambios':'Guardar pago y extender vigencia')+'</button>';
   abrirModal(p?'Editar pago':'Registrar pago',
-    p?'Editar un pago no modifica la vigencia ya aplicada; si hace falta corregirla, hazlo desde la ficha del cliente.'
+    p?'La vigencia se vuelve a calcular al guardar.'
      :'La vigencia se recalcula automáticamente al guardar.', b, pie,
     p?'Editar pago':'Registro de pago');
   actualizarPreview();
@@ -4383,6 +4443,8 @@ async function guardarCombinacion(){
     comprobanteBytes:base.comprobanteBytes||0, comprobanteTipo:base.comprobanteTipo||'',
     cubreGrupo:base.cubreGrupo===true, ampara:Array.isArray(base.ampara)?base.ampara:[]
   };
+  if(base.queFue) datos.queFue=base.queFue;
+  if(base.abono){ datos.abono=true; datos.dias=0; }   // un abono combinado sigue sin sumar vigencia
 
   if(!(await guardarDoc('pagos/'+base.id, datos, false))){
     guardando=false; if(btn){ btn.disabled=false; btn.textContent='Combinar los '+orden.length; }
@@ -4569,8 +4631,9 @@ function actualizarPreview(){
   const ini=inicioDeCiclo(c,fecha);
   const plazo=plazoSeleccionado(c);
   const sv=servicioSeleccionado();
+  const qf=document.getElementById('f-quefue'), noSuma=!!(qf && sv!=='facturita' && qf.value!=='ano');
   const proyeccion=pagosCon(pagoEditando||'__nuevo__',
-    {clienteId:c.id, fecha:fecha, dias:plazo, servicio:sv, cubreGrupo:cubreGrupoMarcado(c)});
+    {clienteId:c.id, fecha:fecha, dias:plazo, servicio:sv, abono:noSuma, cubreGrupo:cubreGrupoMarcado(c)});
   const nueva=vigenciaDesdePagos(c, proyeccion);
   const hermanas=cuentasDelGrupo(c);
   h+='<div class="desglose">';
@@ -4578,7 +4641,7 @@ function actualizarPreview(){
      (estadoVigencia(c).dias<0?' (vencida)':'')+'</span></div>';
   h+='<div class="row"><span>Arranque del ciclo</span><span>'+fechaLarga(ini)+
      (cicloInterno(c)?' · día 1 del mes (interno)':'')+'</span></div>';
-  h+='<div class="row"><span>Plazo que cubre</span><span>'+plazo+' días</span></div>';
+  h+='<div class="row"><span>Plazo que cubre</span><span>'+(noSuma?'No suma vigencia':plazo+' días')+'</span></div>';
   h+= sv==='facturita'
     ? '<div class="row total"><span>Vigencia</span><span style="color:var(--t-azul)">No aplica · es compra de timbres</span></div>'
     : '<div class="row total"><span>Vigencia hasta</span><span style="color:var(--ok)">'+
@@ -4621,6 +4684,19 @@ async function guardarPago(){
            : (plazoSeleccionado(c)>=180 ? 'Anual '+partes(fecha).a : periodoMes(fecha))
   };
 
+  // Qué fue este pago: lo que se escogió al editarlo o, si le sumaría otro año a una cuenta ya pagada, lo que se conteste (22-dic-2026)
+  const anterior = pagoEditando ? pagos.find(function(x){ return x.id===pagoEditando; }) : null;
+  const selQf=document.getElementById('f-quefue');
+  if(selQf && !esFacturita(datos)) ponQueFue(datos, selQf.value);
+  else if(!(anterior && anterior.abono)){
+    const mismo = anterior && anterior.clienteId===datos.clienteId && anterior.fecha===datos.fecha && Number(anterior.dias||0)===Number(datos.dias||0) &&
+      String(anterior.servicio||'')===String(datos.servicio||'');
+    const v = mismo ? '' : await queFueElPago(c, pagoEditando||'', datos, pagos, !!anterior);
+    if(v===null){ terminarGuardado(); return; }
+    if(v==='repetido' && !anterior){ terminarGuardado(); avisar('Listo: ese pago ya estaba capturado; todo se quedó como estaba.'); return; }
+    ponQueFue(datos, v);
+  }
+
   // Subir los archivos nuevos
   async function subir(file, esComp){
     const tipo=tipoDeArchivo(file, esComp);
@@ -4654,9 +4730,9 @@ async function guardarPago(){
   // Campos que ya no se capturan: si el movimiento los traía de la carga inicial, se conservan.
   if(existente){
     ['referencia','pagadoPor','facturaRazon','facturaFecha','abono','origen','banco','partes'].forEach(function(k){
-      if(existente[k]) datos[k]=existente[k];
+      if(existente[k] && !(k==='abono' && datos.queFue)) datos[k]=existente[k];
     });
-    if(existente.abono) datos.dias=0;   // un abono sigue sin abrir ciclo aunque se edite (4-dic-2026)
+    if(datos.abono) datos.dias=0;   // un abono sigue sin abrir ciclo aunque se edite (4-dic-2026)
     if(existente.etiquetas && existente.etiquetas.length) datos.etiquetas=existente.etiquetas;
   }
 
@@ -9007,8 +9083,11 @@ async function ecGuarda(i, btn){
   if(!c){ avisar('Falta la cuenta. Qué hacer: escoge de quién es este depósito (o márcalo «No es de Quo»).'); return; }
   guardando=true; if(btn){ btn.disabled=true; btn.textContent='Guardando…'; }
   try{
-    const comp=await ecSubeArchivo();
     const tim=x.que==='tim', dias=tim?0:(x.que==='a360'?360:30);
+    const qf=await queFueElPago(c, '', { clienteId:c.id, fecha:x.fecha, monto:x.monto, servicio:tim?'facturita':'membresia', dias:dias, cubreGrupo:cuentasDelGrupo(c).length>1 }, pagos, false);
+    if(qf===null) return;
+    if(qf==='repetido'){ avisar('Listo: ese depósito ya estaba capturado; todo se quedó como estaba.'); return; }
+    const comp=await ecSubeArchivo();
     const datos=Object.assign({
       clienteId:c.id, fecha:x.fecha, monto:x.monto, metodo:ecMetodo(x), servicio:tim?'facturita':'membresia', dias:dias,
       periodo: tim ? periodoMes(x.fecha) : (dias>=180 ? 'Anual '+partes(x.fecha).a : periodoMes(x.fecha)),
@@ -9017,6 +9096,7 @@ async function ecGuarda(i, btn){
       facturaFolio:'', facturaArchivoId:'', facturaArchivoNombre:'', facturaArchivoBytes:0, facturaArchivoTipo:'',
       banco:ecBanco(x)
     }, comp);
+    ponQueFue(datos, qf);
     const id=nuevoId('pg');
     if(!(await guardarDoc('pagos/'+id, datos, false))) return;
     x.p=Object.assign({id:id, capturado:{por:ecYo(), el:new Date().toISOString()}}, datos);
@@ -9102,7 +9182,7 @@ function ecCandados(p){
   const sc=VENT&&VENT.scrim; if(!sc||!p) return;
   if(!ecPuedeEditar()){
     const asignado=!!(p.clienteId && cliente(p.clienteId));
-    const apaga=['#f-monto','#f-fecha'].concat(asignado?['#f-cliente','#f-metodo','#pick-plazo button','#pick-servicio button','[data-ampara]','#f-grupocubre']:[])
+    const apaga=['#f-monto','#f-fecha'].concat(asignado?['#f-cliente','#f-metodo','#f-quefue','#pick-plazo button','#pick-servicio button','[data-ampara]','#f-grupocubre']:[])
       .concat(p.comprobanteId?['#f-archivo','#quitar-comp']:[]);
     apaga.forEach(function(q){ sc.querySelectorAll(q).forEach(function(el){ el.disabled=true; el.setAttribute('aria-disabled','true'); }); });
     const body=sc.querySelector('.body');
@@ -9346,10 +9426,23 @@ function subirPinta(nombre, hoja){
 }
 async function subirGuarda(){
   if(guardando) return;
-  const L=(SUBIR_LISTA||[]).filter(function(x){ return x.estado==='nuevo'||x.estado==='completa'; });
+  let L=(SUBIR_LISTA||[]).filter(function(x){ return x.estado==='nuevo'||x.estado==='completa'; });
   if(!L.length) return;
   guardando=true;
   const btn=document.getElementById('subir-ok');
+  // antes de guardar nada: los anuales que le sumarían otro año a una cuenta ya pagada, uno por uno
+  let sim=pagos.slice(), rep=0;
+  for(let i=0;i<L.length;i++){
+    const x=L[i]; x.qf=''; if(!x.c) continue;
+    const id=x.estado==='completa'?x.p.id:'__sim'+i;
+    const d={ clienteId:x.c.id, fecha:x.fecha, monto:x.monto, servicio:x.facturita?'facturita':'membresia', dias:x.dias, abono:!!x.abono, cubreGrupo:cuentasDelGrupo(x.c).length>1 };
+    const v=await queFueElPago(x.c, id, d, sim, x.estado==='completa', 'Renglón '+x.n+' del Excel.');
+    if(v===null){ guardando=false; avisar('No se guardó nada. Qué hacer: revisa el Excel y vuelve a picar «Guardar».'); return; }
+    x.qf=v; if(v==='repetido' && x.estado!=='completa'){ x.salta=true; rep++; continue; }
+    sim=sim.filter(function(p){ return p.id!==id; }).concat([Object.assign({id:id}, ponQueFue(d, v))]);
+  }
+  L=L.filter(function(x){ return !x.salta; });
+  if(!L.length){ guardando=false; SUBIR_LISTA=null; cerrarOverlay(); avisar('Listo: ya estaban capturados; todo se quedó como estaba.'); return; }
   const lista=pagos.slice(), tocadas={}, conRfc={};
   let hechos=0, fallo=null;
   const marca='Subido desde Excel el '+subirDia(HOY);
@@ -9377,6 +9470,7 @@ async function subirGuarda(){
       periodo: x.facturita ? periodoMes(x.fecha) : (x.dias>=180 ? 'Anual '+partes(x.fecha).a : periodoMes(x.fecha)),
       origen:'excel'
     };
+    ponQueFue(datos, x.qf);
     if(x.cliente) datos.facturaRazon=x.cliente;
     if(x.ffac) datos.facturaFecha=x.ffac;
     let id, ok;
@@ -9408,7 +9502,7 @@ async function subirGuarda(){
   }
   guardando=false; SUBIR_LISTA=null; cerrarOverlay();
   if(fallo) avisar('Se guardaron '+hechos+' de '+L.length+' pagos y se detuvo en el renglón '+fallo.n+'. Qué hacer: vuelve a subir el mismo Excel; lo que ya entró sale como «Ya estaba» y no se repite.');
-  else avisar('Listo: '+hechos+' pago'+(hechos===1?'':'s')+' guardado'+(hechos===1?'':'s')+' y '+ids.length+' vigencia'+(ids.length===1?'':'s')+' recalculada'+(ids.length===1?'':'s')+
+  else avisar('Listo: '+hechos+' pago'+(hechos===1?'':'s')+' guardado'+(hechos===1?'':'s')+(rep?', '+rep+' repetido'+(rep===1?'':'s')+' que no se guard'+(rep===1?'ó':'aron'):'')+' y '+ids.length+' vigencia'+(ids.length===1?'':'s')+' recalculada'+(ids.length===1?'':'s')+
     '. Lo que sigue: revisa la pila «Sin asignar» para ponerle cuenta a los que no la tienen.');
   render();
 }
@@ -9867,7 +9961,7 @@ document.addEventListener('change', function(ev){
     }
     render(); return;
   }
-  if(['f-cliente','f-fecha','f-monto'].includes(ev.target.id)) actualizarPreview();
+  if(['f-cliente','f-fecha','f-monto','f-quefue'].includes(ev.target.id)) actualizarPreview();
 });
 
 document.addEventListener('submit', async function(ev){
