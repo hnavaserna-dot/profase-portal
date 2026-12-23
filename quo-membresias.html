@@ -450,7 +450,7 @@ option{background:#0B2632;color:var(--ink)}
 .field{display:grid;gap:7px;min-width:0}
 .field label{font-size:.6rem;font-weight:750;letter-spacing:.11em;text-transform:uppercase;color:var(--dim)}
 .field .help{font-size:.62rem;color:var(--tenue);line-height:1.5}
-.field.wide{grid-column:1/-1}
+.field.wide{grid-column:1/-1;grid-template-columns:minmax(0,1fr)}
 .picker{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 /* ¿Qué fue este pago? (22-dic-2026) */
 .sg-conf.qf>div{max-width:460px;max-height:calc(100dvh - 32px);overflow-y:auto}
@@ -627,8 +627,7 @@ label.soltar,label.soltar b,label.soltar small,label.soltar span{
 .soltar.cargado .ic{background:rgba(110,231,183,.14);color:var(--ok)}
 .soltar .ic svg{height:18px;width:18px}
 .soltar .tx{min-width:0;flex:1}
-.soltar .tx b{display:block;font-size:.74rem;font-weight:600;color:var(--ink);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.soltar .tx b{display:block;font-size:.74rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .soltar .tx small{display:block;margin-top:3px;font-size:.62rem;color:var(--tenue);line-height:1.5}
 .soltar .ac{flex:none;font-size:.65rem;font-weight:650;color:var(--azul-claro)}
 .soltar input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -1369,6 +1368,73 @@ function queFueElPago(c, id, datos, lista, existe, nota){
     VENT.scrim.appendChild(o); o.querySelector('[data-qf="abono"]').focus();
   });
 }
+/** «¿Es de esta cuenta?» (23-dic-2026): el pago de un cliente se capturó en la cuenta de otro que ya estaba al corriente, y el que sí
+ *  pagó se quedó detenido. Antes de guardar pregunta cuando (1) hay otro cliente que se llama igual, (2) la cuenta ya está al corriente
+ *  y otra parecida (mismo correo o nombre) está vencida, o (3) es un pago mensual en una cuenta que ya está pagada más de 60 días
+ *  adelante. Enseña el correo y el número de cuenta de cada una. Regresa '' si es de esta (o no hizo falta), el id de la otra si se
+ *  escogió, o null si se arrepintió. Las cotizaciones solo cuentan para quien ya las ve (COT). */
+let PAGO_CTA_OK='';
+const PC_COMUN=/^(sa|cv|de|del|la|las|los|el|y|s|c|a|rl|sc|sas|sapi|srl|sociedad|anonima|capital|variable|civil|servicios|grupo|comercializadora|constructora|construcciones|contadores|despacho|corporativo|consultores|consultoria|asesores|asesoria|mexico|monterrey|norte)$/;
+function pcPalabras(s){ return normTexto(s).replace(/[^a-z0-9ñ ]+/g,' ').split(/\s+/).filter(function(w){ return w && !PC_COMUN.test(w); }); }
+function pcCorreos(c){ return [c.correoPlataforma, c.correoContacto].map(cqNorm).filter(function(x){ return x.indexOf('@')>0; }); }
+function pcParecidas(c, datos){
+  const suyas=cuentasDelGrupo(c).map(function(x){ return x.id; }), pal=pcPalabras(c.nombre), cor=pcCorreos(c), m=Number(datos.monto)||0;
+  return clientes.filter(function(x){ return x.id!==c.id && suyas.indexOf(x.id)<0 && x.estatus!=='baja'; }).map(function(x){
+    const p2=pcPalabras(x.nombre), e=estadoVigencia(x), porque=[];
+    const igual=pal.length>0 && pal.join(' ')===p2.join(' ');
+    const correo=pcCorreos(x).some(function(k){ return cor.indexOf(k)>=0; });
+    const nombre=!igual && p2.filter(function(w){ return w.length>3 && pal.indexOf(w)>=0; }).length>=2;
+    const monto=m>0 && (Math.abs(tarifaEsperada(x).total-m)<1 || pagosDe(x.id).some(function(p){ return Math.abs(Number(p.monto)-m)<0.01; }));
+    const cot=COT && m>0 && cotizaciones.some(function(q){ return Math.abs(Number(q.total)-m)<0.01 && (q.clienteId===x.id || (q.correo && pcCorreos(x).indexOf(cqNorm(q.correo))>=0)); });
+    if(igual) porque.push('se llama igual'); if(correo) porque.push('tiene el mismo correo'); if(nombre) porque.push('se llama parecido');
+    if(cot) porque.push('tiene una cotización por ese total'); else if(monto) porque.push('paga ese mismo monto');
+    return { c:x, e:e, igual:igual, parecida:igual||correo||nombre, cot:cot, monto:monto, porque:porque, vencida:e.clave==='vencido',
+             peso:(cot?8:0)+(igual?6:0)+(correo?4:0)+(nombre?3:0)+(monto?2:0)+(e.clave==='vencido'?3:0) };
+  }).sort(function(a,b){ return b.peso-a.peso; });
+}
+function pcQuien(c){
+  const n=ctaDeCliente(c), e=estadoVigencia(c), k=pcCorreos(c)[0];
+  return (k||'sin correo capturado')+' · '+(n?'Cuenta '+n:'sin ligar a su cuenta de Quo')+' · '+(c.vigenciaHasta?(e.clave==='vencido'?'venció el ':'pagada hasta el ')+subirDia(c.vigenciaHasta):'sin fecha de pago');
+}
+function esDeEstaCuenta(c, id, datos){
+  if(!c || !VENT || esFacturita(datos) || PAGO_CTA_OK===c.id) return Promise.resolve('');
+  const corte=corteDePagos(c, pagos.filter(function(p){ return p.id!==id; })).corte || c.vigenciaHasta || '', hoy=corte && diasEntre(datos.fecha, corte)>=0;
+  const lejos=!!corte && !datos.abono && Number(datos.dias||0)<180 && diasEntre(datos.fecha, corte)>60;
+  let l=pcParecidas(c, datos);
+  l = lejos ? l.filter(function(x){ return x.parecida || (x.vencida && (x.monto||x.cot)); })
+            : l.filter(function(x){ return x.igual || (hoy && x.vencida && (x.parecida||x.cot)); });
+  if(!lejos && !l.length) return Promise.resolve('');
+  l=l.slice(0,5);
+  const op=function(v,t,d){ return '<button type="button" class="btn qf-op" data-qf="'+esc(v)+'"><b>'+t+'</b><span>'+d+'</span></button>'; };
+  return new Promise(function(listo){
+    const o=document.createElement('div'), foco=document.activeElement;
+    o.className='sg-conf qf pc'; o.setAttribute('role','dialog'); o.setAttribute('aria-modal','true'); o.setAttribute('aria-labelledby','pc-t');
+    o.innerHTML='<div><b id="pc-t">¿Este pago es de '+esc(c.nombre)+'?</b>'+
+      '<p>'+money(datos.monto)+' del '+subirDia(datos.fecha)+'. '+(lejos?'Esta cuenta ya está pagada hasta el '+subirDia(corte)+' y el pago es de un mes: puede ser de otra. '
+        :l.some(function(x){ return x.vencida; })?'Hay otra parecida que está vencida. ':'Hay otra que se llama igual. ')+'Compara el correo y el número de cuenta con el comprobante.</p><div class="qf-ops">'+
+      op('__esta__','Sí, es de '+esc(c.nombre), esc(pcQuien(c)))+
+      l.map(function(x){ return op(x.c.id,'Es de '+esc(x.c.nombre), esc(pcQuien(x.c)+(x.porque.length?' · '+x.porque.join(' y '):''))); }).join('')+
+      '</div><div class="sg-acts"><button type="button" class="btn" data-qf="">Regresar</button></div></div>';
+    const fin=function(v){ window.removeEventListener('keydown', tecla, true); o.remove(); try{ if(foco) foco.focus(); }catch(e){} if(v) PAGO_CTA_OK = v==='__esta__'?c.id:v; listo(v==='__esta__'?'':v); };
+    const tecla=function(ev){
+      if(!document.body.contains(o)){ window.removeEventListener('keydown', tecla, true); listo(null); return; }
+      if(ev.key==='Escape'){ ev.preventDefault(); ev.stopImmediatePropagation(); fin(null); return; }
+      if(ev.key==='Tab'){ const b=Array.from(o.querySelectorAll('button')), i=b.indexOf(document.activeElement);
+        ev.preventDefault(); ev.stopImmediatePropagation(); b[(i+(ev.shiftKey?-1:1)+b.length)%b.length].focus(); }
+    };
+    window.addEventListener('keydown', tecla, true);
+    o.addEventListener('click', function(ev){ ev.stopPropagation(); const b=ev.target.closest('[data-qf]'); if(b) fin(b.getAttribute('data-qf')||null); });
+    VENT.scrim.appendChild(o); const reg=o.querySelector('[data-qf=""]'); if(reg) reg.focus();
+  });
+}
+/** Se escogió la otra cuenta: se cambia en la captura (el monto del depósito no se toca) y se guarda con el siguiente «Guardar». */
+function pcCambia(sel, id){
+  if(!sel) return;
+  sel.value=id; sel.dispatchEvent(new Event('change', {bubbles:true}));
+  const x=cliente(id); avisar('Listo: cambié la cuenta a «'+(x?x.nombre:'')+'». Qué hacer: revisa el plazo y vuelve a guardar.');
+}
+/** Una fecha de pago que todavía no llega es un error de captura (23-dic-2026); la base lo vuelve a revisar (777). */
+function fechaQueNoLlega(f){ return !!f && String(f).slice(0,10)>HOY; }
 /** Pone en el pago lo que se contestó: solo un año suma vigencia. */
 function ponQueFue(datos, v){
   if(!v) return datos;
@@ -4236,7 +4302,7 @@ function modalPago(idCliente, idPago){
   const p = idPago ? pagos.find(x=>x.id===idPago) : null;
   // La cuenta es opcional: el dinero se captura hoy y se asigna después.
   const c = p ? cliente(p.clienteId) : (idCliente===null ? null : (cliente(idCliente)||null));
-  pagoEditando = p ? p.id : null;
+  pagoEditando = p ? p.id : null; PAGO_CTA_OK='';
   archivoPendiente = null; facturaPendiente = null;
   const t = c ? tarifaEsperada(c) : null;
 
@@ -4254,7 +4320,7 @@ function modalPago(idCliente, idPago){
   b+='<div class="form-grid">';
   b+=campo('Cliente','<select id="f-cliente">'+selectClientes(c?c.id:'')+'</select>',
            c?'':'Déjalo en «Sin asignar» si todavía no sabes de quién es el depósito.');
-  b+=campo('Fecha del comprobante','<input type="date" id="f-fecha" value="'+(p?p.fecha:HOY)+'">','La fecha real en que entró el dinero');
+  b+=campo('Fecha del comprobante','<input type="date" id="f-fecha" max="'+(p&&p.fecha>HOY?p.fecha:HOY)+'" value="'+(p?p.fecha:HOY)+'">','La fecha real en que entró el dinero');
   b+=campo('Monto pagado','<input type="number" id="f-monto" step="0.01" min="0" value="'+
      (p?Number(p.monto).toFixed(2):(t?t.total.toFixed(2):''))+'">',
      t?('Sugerido según su plan: '+money(t.total)):'Con el importe se deduce qué se pagó');
@@ -4662,6 +4728,8 @@ async function guardarPago(){
   const monto=parseFloat(document.getElementById('f-monto').value||'0');
   if(!fecha){ avisar('Captura la fecha del comprobante'); return; }
   if(!(monto>0)){ avisar('Captura un monto mayor a cero'); return; }
+  const prev=pagoEditando ? pagos.find(function(x){ return x.id===pagoEditando; }) : null;
+  if(fechaQueNoLlega(fecha) && !(prev && prev.fecha===fecha)){ avisar('El '+subirDia(fecha)+' todavía no llega: la fecha del pago está mal. Qué hacer: revisa el día y el mes en el comprobante y corrígela.'); return; }
 
   guardando=true;
   const btn=document.getElementById('f-guardar');
@@ -4683,6 +4751,13 @@ async function guardarPago(){
     periodo: servicioSeleccionado()==='facturita' ? periodoMes(fecha)
            : (plazoSeleccionado(c)>=180 ? 'Anual '+partes(fecha).a : periodoMes(fecha))
   };
+
+  // ¿Es de esta cuenta? Solo al capturarlo o al cambiarle la cuenta (23-dic-2026)
+  if(c && !(prev && prev.clienteId===c.id)){
+    const otra=await esDeEstaCuenta(c, pagoEditando||'', datos);
+    if(otra===null){ terminarGuardado(); return; }
+    if(otra){ terminarGuardado(); pcCambia(document.getElementById('f-cliente'), otra); return; }
+  }
 
   // Qué fue este pago: lo que se escogió al editarlo o, si le sumaría otro año a una cuenta ya pagada, lo que se conteste (22-dic-2026)
   const anterior = pagoEditando ? pagos.find(function(x){ return x.id===pagoEditando; }) : null;
@@ -9089,6 +9164,7 @@ function ecBanco(x){
            archivo:EC.archivo?EC.archivo.name:'', archivoId:EC.subido?EC.subido.comprobanteId:'' };
 }
 function ecMetodo(x){ const t=subirNorm(x.texto); return /VENTANILLA|EFECTIVO|DEPOSITO EN/.test(t)?'Depósito en ventanilla':'Transferencia SPEI'; }
+let EC_CTA_OK=null;
 async function ecGuarda(i, btn){
   const x=EC.filas[i]; if(!x||guardando) return;
   const sc=VENT.scrim.querySelector('[data-ec-c="'+i+'"]'), sq=VENT.scrim.querySelector('[data-ec-q="'+i+'"]');
@@ -9097,6 +9173,10 @@ async function ecGuarda(i, btn){
   guardando=true; if(btn){ btn.disabled=true; btn.textContent='Guardando…'; }
   try{
     const tim=x.que==='tim', dias=tim?0:(x.que==='a360'?360:30);
+    if(EC_CTA_OK!==i){ PAGO_CTA_OK=''; EC_CTA_OK=i; }   // cada renglón del banco se pregunta aparte
+    const otra=await esDeEstaCuenta(c, '', { clienteId:c.id, fecha:x.fecha, monto:x.monto, servicio:tim?'facturita':'membresia', dias:dias });
+    if(otra===null) return;
+    if(otra){ pcCambia(sc, otra); return; }
     const qf=await queFueElPago(c, '', { clienteId:c.id, fecha:x.fecha, monto:x.monto, servicio:tim?'facturita':'membresia', dias:dias, cubreGrupo:cuentasDelGrupo(c).length>1 }, pagos, false);
     if(qf===null) return;
     if(qf==='repetido'){ avisar('Listo: ese depósito ya estaba capturado; todo se quedó como estaba.'); return; }
@@ -9349,6 +9429,7 @@ function subirClasifica(filas){
   return filas.map(function(f){
     const o=Object.assign({}, f);
     if(!o.fecha){ o.estado='error'; o.porque='Sin fecha válida. Qué hacer: escribe la fecha como dd/mm/aaaa.'; return o; }
+    if(fechaQueNoLlega(o.fecha)){ o.estado='error'; o.porque='El '+subirDia(o.fecha)+' todavía no llega. Qué hacer: corrige la fecha del pago en el Excel.'; return o; }
     if(!(o.monto>0)){ o.estado='error'; o.porque='Sin monto. Qué hacer: escribe el monto pagado, mayor a cero.'; return o; }
     o.c = prim(porNom[subirNorm(o.cuenta)]) || prim(porRfc[o.rfc]) || prim(porNom[subirNorm(o.cliente)]);
     o.facturita = /FACTURITA|TIMBRE/.test(o.servicio);
