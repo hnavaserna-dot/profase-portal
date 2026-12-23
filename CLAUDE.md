@@ -31,6 +31,14 @@ se hace así y se sigue trabajando.
 5. Si un día pasa de 3,000 minutos o el mes va para más del presupuesto, se le avisa a Héctor Daniel con qué tarea fue y
    cómo se arregla (como sus demás avisos: qué pasó, qué hacer y el prompt listo). El aviso no detiene nada.
 
+## Seguridad de lo nuevo (Héctor Daniel Nava, 22-dic-2026, 22:29: «que todo lo nuevo que hagamos nosotros… siempre pasen antes de subirlos esto de seguridad… Hazlo como regla»; 22:30: «también todo lo que haga Cadengo… Y lo de Gabo igualmente»)
+
+**Nada se sube sin pasar la revisión de seguridad**, lo haga el Claude de Héctor Daniel, el de Fernando Cadengo, el de Gabo o una tarea
+programada. Las páginas la pasan en `herramientas/revisa_antes_de_subir.py` y en `portal/construir.py` (`exige_seguridad()`); el SQL, en
+`correr_sql()`, que deshace solo lo que abra un hueco. Algo con datos, algo que se llama sin sesión o que recibe archivos o correos
+lleva además la lista del intruso; un módulo nuevo que se abre a gente de fuera, un revisor aparte, una vez. Nadie apaga ni debilita
+esos candados. Qué se revisa, la lista y qué hacer si detiene algo: `docs/claude/seguridad-de-lo-nuevo.md` de grupo-profase/profase-datos.
+
 ## Antes de subir, revisa
 
 **Antes de subir, revisa (Héctor Daniel Nava, 8-dic-2026, 19:28: «Este tipo de errores no pueden pasar»).** Antes de cada push a `profase-datos` corre `python3 -I herramientas/revisa_antes_de_subir.py` (tarda segundos; son las revisiones de `construir.py`). Si dice ALTO, no se sube hasta corregirlo y que diga BIEN. Lo que salga como «YA ESTABA EN MAIN» no lo corrijas tú: avísale a quien lo subió (nadie cambia un renglón del resumen del día de otra persona). Un renglón de `config/resumen_diario.json` solo lleva en `tema` `operacion`, `fechas`, `forma` o `duda`; si es de dinero, `duda`, para que le llegue a Héctor Daniel a revisar. La acción «Revisa antes de publicar» corre lo mismo en GitHub en cada subida y avisa por la campanita a quien lo subió y a Héctor Daniel; nunca corrige sola. Detalle: `docs/claude/publicar-y-revisar.md` de `profase-datos`.
