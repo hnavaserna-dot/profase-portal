@@ -4686,8 +4686,12 @@ async function guardarPago(){
 
   // Qué fue este pago: lo que se escogió al editarlo o, si le sumaría otro año a una cuenta ya pagada, lo que se conteste (22-dic-2026)
   const anterior = pagoEditando ? pagos.find(function(x){ return x.id===pagoEditando; }) : null;
+  // Un pago ya asignado, abierto por quien no lo edita (soporte): solo viajan los archivos, el folio y el comentario. Lo demás ni se
+  // manda: volver a calcularlo (periodo, método, alcance) hacía que la base lo rechazara al subir un comprobante (23-dic-2026).
+  const soloArchivos = !!(anterior && anterior.clienteId && !ecPuedeEditar());
   const selQf=document.getElementById('f-quefue');
-  if(selQf && !esFacturita(datos)) ponQueFue(datos, selQf.value);
+  if(soloArchivos){ /* no cambia qué fue el pago */ }
+  else if(selQf && !esFacturita(datos)) ponQueFue(datos, selQf.value);
   else if(!(anterior && anterior.abono)){
     const mismo = anterior && anterior.clienteId===datos.clienteId && anterior.fecha===datos.fecha && Number(anterior.dias||0)===Number(datos.dias||0) &&
       String(anterior.servicio||'')===String(datos.servicio||'');
@@ -4765,6 +4769,15 @@ async function guardarPago(){
   }
 
   const id = pagoEditando || nuevoId('pg');
+  if(soloArchivos){
+    const parte={ comentario:datos.comentario, facturaFolio:datos.facturaFolio };
+    if(subido) ['comprobanteId','comprobanteNombre','comprobanteBytes','comprobanteTipo'].forEach(function(k){ parte[k]=datos[k]; });
+    if(subidoFac || existente.__quitarFac) ['facturaArchivoId','facturaArchivoNombre','facturaArchivoBytes','facturaArchivoTipo'].forEach(function(k){ parte[k]=datos[k]; });
+    const bien = await guardarDoc('pagos/'+id, parte, true);
+    terminarGuardado(); if(!bien) return;
+    cerrarOverlay(); avisar(subido?'Listo: el comprobante quedó guardado en el pago.':'Pago actualizado');
+    pagoEditando=null; refrescarAlmacen(); return;
+  }
   const ok = await guardarDoc('pagos/'+id, datos, false);
   if(!ok){ terminarGuardado(); return; }
 
