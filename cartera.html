@@ -4097,7 +4097,7 @@ function relApl(ci){
   return p;
 }
 // par: cuántas empresas a la vez (4; 2 cuando se trae de fondo con la pantalla en uso: ver precargaApl)
-async function cargaRelApl(cis,avance,par){
+async function cargaRelApl(cis,avance,par,fondo){   // fondo: nadie lo está esperando (precargaApl): si no se ve, cede el paso
   const tot=cis.length; let n=0, cambio=false;
   const di=()=>{ if(avance) avance(n,tot); };
   di();
@@ -4106,7 +4106,7 @@ async function cargaRelApl(cis,avance,par){
     const tanda=cis.slice(i,i+24);
     try{ await cargaUuids(tanda.map(ci=>D.cli[ci][2])); }catch(e){}
     let j=0;
-    const trabaja=async()=>{ while(j<tanda.length){ const ci=tanda[j++]; if(await relApl(ci)) cambio=true; n++; di(); } };
+    const trabaja=async()=>{ while(j<tanda.length){ const ci=tanda[j++]; if(fondo) await cedeElPaso(); if(await relApl(ci)) cambio=true; n++; di(); } };
     await Promise.all(Array.from({length:Math.max(1,par||4)},trabaja));
   }
   if(cambio){ satAplica(); aplLimpia(); }
@@ -4140,7 +4140,7 @@ function precargaApl(){
   APL_ESPERA=false;
   if(grande){ APL_AV={n:0,tot:cis.length}; pintaAplAv(); }
   const av=grande?(n,t)=>{ APL_AV={n,tot:t}; pintaAplAv(); }:null;
-  const p=APL_PRE=cargaRelApl(cis,av,grande?2:4)
+  const p=APL_PRE=cargaRelApl(cis,av,grande?2:4,true)
     .then(async c=>{ if(APL_PRE===p){ const ya=!!APL_AV; APL_AV=null; if((c||ya)&&S.vista==='res'){ await aplCalienta(); if(S.vista==='res') render(); } } return c; })
     .catch(()=>{ if(APL_PRE===p&&APL_AV){ APL_AV=null; if(S.vista==='res') render(); } return false; });
   return p;
@@ -4167,6 +4167,13 @@ const PEND_DEF=[
   {k:'mayor',pq:'mayor',t:'Saldo mayor al total',corto:'saldo mayor al total',d:'el saldo no cuadra con su CFDI',tono:'ambar'}
 ];
 let PEND=null, REVISADAS=null, REV_PIDE=null, REV_ERR=false;
+/* 23-dic-2026 (revisión nocturna; «Comprobar real», laptop lenta): lo que esta pantalla sigue trayendo y armando de fondo (qué se
+   revisó y los folios de «Más de 1 año sin revisión») le quitaba red y procesador a la que se abría en seguida (Variaciones).
+   Si ya no se ve, le cede el paso (a lo más 5 minutos) y al regresar sigue luego luego. Sale lo mismo (la pila dice «…»
+   mientras tanto). */
+let CEDE_MAX=300000;   // let: su prueba (cartera_cede.py) lo baja para no esperar
+const seVeAqui=()=>{ try{ const f=window.frameElement; return !f||!window.PORTAL||!PORTAL.marcoSeVe||PORTAL.marcoSeVe(f); }catch(e){ return true; } };
+async function cedeElPaso(){ const t=Date.now(); while(!seVeAqui()&&Date.now()-t<CEDE_MAX) await new Promise(ok=>setTimeout(ok,250)); }
 function cargaRevisadas(){
   if(REV_PIDE) return REV_PIDE;
   const rfcs=[...new Set(D.cli.map(c=>c&&c[2]).filter(Boolean))];
@@ -4174,7 +4181,7 @@ function cargaRevisadas(){
   REV_PIDE=SB.rpc('cartera_seg_revisadas',{p:{rfcs}}).then(async q=>{
     if(!q||q.error||!q.data){ REV_ERR=true; }
     else REVISADAS=new Map(Object.entries(q.data).map(([k,v])=>[k,new Set(v)]));
-    await aplCalienta();   // lo que llega de fondo se pinta ya con las relaciones armadas por partes (9-dic-2026)
+    await cedeElPaso(); await aplCalienta();   // lo que llega de fondo se pinta ya con las relaciones armadas por partes (9-dic-2026)
     if(S.vista==='res'&&document.getElementById('ov').hidden) render();
   }).catch(()=>{ REV_ERR=true; });
   return REV_PIDE;
@@ -4202,6 +4209,8 @@ function sinRevPrepara(){
   const rs=new Set(); for(const r of de) if(r.dias!=null&&r.dias>365&&r.mod!==TER&&D.cli[r.cli]) rs.add(D.cli[r.cli][2]);
   const rfcs=[...rs];
   const vuelta=async()=>{
+    await cedeElPaso();
+    if(SINREV_DE!==de) return;   // mientras cedía el paso llegaron datos nuevos: la cuenta empieza otra vez con ellos
     const faltan=rfcs.filter(r=>!UUID_OK.has(r));
     if(faltan.length){ try{ await cargaUuids(faltan,2); }catch(e){} }
     if(SINREV_DE!==de) return;   // llegaron datos nuevos: la cuenta empieza otra vez con los renglones nuevos

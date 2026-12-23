@@ -2185,10 +2185,20 @@ function masR(){
    ni enero de las cuentas de resultados (4xx a 7xx) que inician en $0, porque así quedan por el cierre del ejercicio.
    El aviso no cambia hallazgos ni «Movimiento del mes». */
 const VAR_CACHE = new Map();
+/* (23-dic-2026, revisión nocturna) la cuenta va por pasos (pasosAnio): variacionesAnio() los corre todos de una vez, como siempre, y
+   al abrir la pantalla se adelantan de fondo unos milisegundos por vez (adelantaCuentas; antes, 0.4 s seguidos en la laptop
+   lenta). Si alguien la pide a medias, se termina ahí mismo. Es una sola cuenta: sale lo mismo por los dos caminos. */
+const VAR_PASOS = new Map();   // año -> lo que va a medias de fondo
 function variacionesAnio(y){
   if(VAR_CACHE.has(y)) return VAR_CACHE.get(y);
+  const it = VAR_PASOS.get(y) || pasosAnio(y); VAR_PASOS.delete(y);
+  let s; do s = it.next(); while(!s.done);
+  VAR_CACHE.set(y, s.value);
+  return s.value;
+}
+function* pasosAnio(y){
   const out = new Map();                    // cuenta -> {cta, nombre, emp, empMov: Map(cliente -> Map(mes -> celda))}
-  VAR_CACHE.set(y, out);
+  let paso = 0;                             // cada cuántas vueltas se puede ceder el paso
   if(!BASE.mov) return out;
   const per = (yy,m) => yy+"-"+String(m).padStart(2,"0");
   /* 27-nov-2026 (revisión nocturna; «Comprobar real»: abrir la pestaña «Movimientos» se trababa 0.7 s y 237 ms eran de esta función):
@@ -2200,8 +2210,9 @@ function variacionesAnio(y){
   const IDX = new Map(PER.map((p,i)=>[p,i]));
   const lugar = (M, par) => { let a = M.get(par); if(!a){ a = new Array(13); M.set(par, a); } return a; };
   const mov = new Map(), ultMov = new Map(), ultimo = new Map(), primero = new Map(), pares = new Set(), sal = new Map(), ca = new Map();
-  for(const [ci,ct,p,c,a] of (BASE.ca||[])){ const i = IDX.get(p); if(i !== undefined) lugar(ca, ci+"|"+ct)[i] = [c,a]; }
+  for(const [ci,ct,p,c,a] of (BASE.ca||[])){ if(!(++paso & 1023)) yield; const i = IDX.get(p); if(i !== undefined) lugar(ca, ci+"|"+ct)[i] = [c,a]; }
   for(const [ci,ct,p,v] of BASE.mov){
+    if(!(++paso & 1023)) yield;
     const par = ci+"|"+ct, i = IDX.get(p);
     if(i !== undefined) lugar(mov, par)[i] = v;
     if(!(ultMov.get(ci) >= p)) ultMov.set(ci, p);
@@ -2210,6 +2221,7 @@ function variacionesAnio(y){
     pares.add(par);
   }
   for(const [ci,ct,p,v] of (BASE.sal||[])){
+    if(!(++paso & 1023)) yield;
     const i = IDX.get(p); if(i !== undefined) lugar(sal, ci+"|"+ct)[i] = v;
     if(!(ultimo.get(ci) >= p)) ultimo.set(ci, p);   // último mes con balanza: el mayor entre movimiento y saldo
     if(!(primero.get(ci) <= p)) primero.set(ci, p);
@@ -2217,9 +2229,10 @@ function variacionesAnio(y){
     if(ultMov.has(ci) && !pares.has(ci+"|"+ct) && ES_ACR(BASE.cuentas[ct][0])) pares.add(ci+"|"+ct);
   }
   const deMov = new Set(pares);             // las parejas de «Movimiento del mes»
-  for(const [ci,ct] of (BASE.sal||[])) pares.add(ci+"|"+ct);   // «Saldo final»: también las que solo tienen saldo
+  for(const [ci,ct] of (BASE.sal||[])){ if(!(++paso & 1023)) yield; pares.add(ci+"|"+ct); }   // «Saldo final»: también las que solo tienen saldo
   const meses = mesesAnio(y).map(([n])=>n), hechos = [];
   for(const par of pares){
+    if(!(++paso & 63)) yield;
     const [ci,ct] = par.split("|").map(Number), hasta = ultimo.get(ci), cel = new Map(), celMov = new Map();
     const hastaMov = deMov.has(par) ? ultMov.get(ci) : "";
     const rfc = BASE.clientes[ci][1], cta = BASE.cuentas[ct][0], acr = ES_ACR(cta);
@@ -4599,7 +4612,19 @@ else { const h1 = document.querySelector("main .titlebar h1"); if(h1) h1.hidden 
      cuentas del año, variacionesAnio, que la pantalla no usa hasta que se abre esa pestaña). Ahora se arma cuando la pantalla
      queda libre después de abrir; es lo mismo y se guarda donde siempre (VAR_CACHE), así al abrir «Cuentas» ya está. Si ya
      estaba armada (u otra pestaña la pidió antes), no hace nada. */
-  const adelantaCuentas = () => { try{ variacionesAnio(S.anio); }catch(e){} adelantaBusca(); };
+  const cuandoLibre = f => { if(typeof requestIdleCallback === "function") requestIdleCallback(f, {timeout:4000}); else setTimeout(f, 60); };
+  const adelantaCuentas = () => {   // (23-dic-2026) por pasos, unos 12 ms por vez: ver pasosAnio
+    const y = S.anio;
+    try{
+      if(!VAR_CACHE.has(y)){
+        const it = VAR_PASOS.get(y) || pasosAnio(y), t = performance.now(); let s; VAR_PASOS.set(y, it);
+        do s = it.next(); while(!s.done && performance.now()-t < 12);
+        if(!s.done){ cuandoLibre(adelantaCuentas); return; }
+        VAR_PASOS.delete(y); VAR_CACHE.set(y, s.value);
+      }
+    }catch(e){ VAR_PASOS.delete(y); }
+    adelantaBusca();
+  };
   // (23-dic-2026) y lo del buscador, por partes, para que la primera letra no lo espere
   let nBusca = 0;
   const adelantaBusca = () => {
