@@ -37,7 +37,9 @@ se hace así y se sigue trabajando.
 programada. Las páginas la pasan en `herramientas/revisa_antes_de_subir.py` y en `portal/construir.py` (`exige_seguridad()`); el SQL, en
 `correr_sql()`, que deshace solo lo que abra un hueco. Algo con datos, algo que se llama sin sesión o que recibe archivos o correos
 lleva además la lista del intruso; un módulo nuevo que se abre a gente de fuera, un revisor aparte, una vez. Nadie apaga ni debilita
-esos candados. Qué se revisa, la lista y qué hacer si detiene algo: `docs/claude/seguridad-de-lo-nuevo.md` de grupo-profase/profase-datos.
+esos candados. **Las llaves
+se buscan en todo lo que se sube**, en cualquier carpeta (23-dic-2026, 07:31: «que todos la tengan, CRM y Quos todos; y lo nuevo que
+subamos igualmente y todo»), y otra vez en GitHub con cada subida («Llaves sueltas»). Todo repositorio nuevo nace con esa revisión. Qué se revisa, la lista y qué hacer si detiene algo: `docs/claude/seguridad-de-lo-nuevo.md` de grupo-profase/profase-datos.
 
 ## Antes de subir, revisa
 
