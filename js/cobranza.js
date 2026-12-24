@@ -122,8 +122,11 @@
      facturas de Tesorería, así que no va). Es el botón «PDF» de al lado del Excel (js/marca.js, guardar(…, {pdf})): sale de
      lo que está en pantalla (compañía, FILTROS, la búsqueda y la pila), siempre con IVA, porque es lo que paga el cliente.
      Un solo grupo: su estado de cuenta, listo para mandárselo. Varios: una hoja de resumen y, después, el de cada grupo en su
-     propia hoja. Con la marca PROFASE (el signo oficial, azul y naranja); con «Original (sin marca)», sin ella. Solo lee lo
-     que la pantalla ya tiene: quién ve qué compañía lo sigue decidiendo la base. */
+     propia hoja. Con la marca PROFASE (el signo oficial, azul y naranja); con «Original (sin marca)», sin ella. Quién ve qué
+     compañía lo sigue decidiendo la base.
+     Siempre lleva el concepto de cada factura, para todos los clientes (Héctor Daniel Nava, 23-dic-2026, 20:11: «autorizo que el PDF
+     del estado de cuenta que baja de Cobranza traiga siempre el concepto de cada factura»): se pide al bajarlo, solo de las facturas
+     que van en él (cxc_conceptos(), 778). Si la base no lo da, el PDF no baja y se dice qué hacer: nunca sale sin concepto. */
   var PF = { az: [31, 56, 100], na: [240, 122, 30], tin: [19, 32, 54], gris: [90, 101, 119], lin: [220, 226, 235], azc: [230, 236, 246], cab: [31, 56, 100], cabT: 255, rj: [180, 35, 24], ab: [64, 76, 96] };
   var PF_PLANO = { az: [0, 0, 0], na: [120, 120, 120], tin: [0, 0, 0], gris: [90, 90, 90], lin: [191, 191, 191], azc: [235, 235, 235], cab: [217, 217, 217], cabT: 0, rj: [150, 0, 0], ab: [90, 90, 90] };
   function hoyISO() {
@@ -156,9 +159,27 @@
     lista.forEach(function (G) { G.fac.sort(function (a, b) { return String(a.fecha).localeCompare(String(b.fecha)) || String(a.folio).localeCompare(String(b.folio), 'es', { numeric: true }); }); });
     return lista.sort(function (a, b) { return b.sal - a.sal; });
   }
+  // el concepto de cada factura (Map: el renglón → su texto), en una sola llamada
+  async function conceptosDe(rows) {
+    var P = window.PORTAL, m = new Map(), r;
+    if (!rows.length) return m;
+    await P.listo;
+    var q = rows.map(function (o) { return [o.cia || '', String(o.folio == null ? '' : o.folio), String(o.fecha || '').slice(0, 10), o.rfc || '']; });
+    for (var i = 0; i < 2; i++) {
+      r = await P.sb.rpc('cxc_conceptos', { p: q });
+      if (r && !r.error && Array.isArray(r.data) && r.data.length === rows.length) {
+        rows.forEach(function (o, k) { m.set(o, r.data[k] || '—'); });
+        return m;
+      }
+    }
+    throw new Error('No llegaron los conceptos de las facturas');
+  }
   async function estadoPDF(rows, afavor, ctx) {
     var MK = window.PROFASE_MARCA;
     var plano = !!(MK.sinMarca && MK.sinMarca()), K = plano ? PF_PLANO : PF, hoy = hoyISO();
+    var enPDF = {}; rows.forEach(function (o) { enPDF[o.grp] = 1; });
+    afavor = (afavor || []).filter(function (o) { return enPDF[o.grp]; });
+    var con = await conceptosDe(rows.concat(afavor));
     var J = await MK.pdfJS(), doc = new J({ unit: 'pt', format: 'letter' });
     var W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40, A = W - 2 * M, y = 86;
     function color(f, c) { doc[f].apply(doc, c); }
@@ -249,21 +270,29 @@
       y += 16;
       pilas(G.fac.length, G.tot, G.ab, G.sal);
       var varias = rs.length > 1, dosCia = Object.keys(G.cias).length > 1, hayAb = G.fac.some(function (o) { return (+o.pago || 0) > 0.005; });
+      // con todo a la vez (varias razones sociales, dos compañías y abonos), la compañía va debajo del folio para que nada se parta
+      var junta = varias && dosCia && hayAb;
       titulo('Detalle de las facturas');
-      var cab = ['#', 'Fecha', 'Folio'].concat(varias ? ['Razón social'] : []).concat(dosCia ? ['Compañía'] : []).concat(['Antigüedad', 'Total']).concat(hayAb ? ['Abonado'] : []).concat(['Saldo']);
+      var cab = ['#', 'Fecha', junta ? 'Folio y compañía' : 'Folio'].concat(varias ? ['Razón social'] : []).concat(dosCia && !junta ? ['Compañía'] : []).concat(['Concepto', 'Antigüedad', 'Total']).concat(hayAb ? ['Abonado'] : []).concat(['Saldo']);
       var iAnt = cab.indexOf('Antigüedad'), iTot = cab.indexOf('Total');
-      // con la razón social, ella toma lo que sobra; sin ella, las columnas se reparten el ancho: la tabla siempre va de orilla a orilla
-      var cs = { 0: { cellWidth: 20, halign: 'right' } }, der = [0];
-      if (varias) { cs[1] = { cellWidth: 58 }; cs[2] = { cellWidth: 48 }; cs[iAnt] = { cellWidth: 60 }; }
-      if (dosCia) cs[cab.indexOf('Compañía')] = { cellWidth: 70 };
-      for (var k = iTot; k < cab.length; k++) { cs[k] = varias ? { halign: 'right', cellWidth: 72 } : { halign: 'right' }; der.push(k); }
+      // lo fijo (número, fecha, folio, antigüedad y pesos) a su medida; el concepto y la razón social se reparten lo que sobra: la tabla
+      // siempre va de orilla a orilla. Con muchas columnas, la letra baja un poco para que nada se parta
+      var nCol = cab.length, chica = nCol > 8, mide = chica ? [18, 47, junta ? 56 : 41, 49, 58] : [20, 56, 46, 60, 70];
+      var cs = { 0: { cellWidth: mide[0], halign: 'right' }, 1: { cellWidth: mide[1] }, 2: { cellWidth: mide[2] } }, der = [0];
+      cs[iAnt] = { cellWidth: mide[3] };
+      if (dosCia && !junta) cs[cab.indexOf('Compañía')] = { cellWidth: chica ? 58 : 66 };
+      for (var k = iTot; k < nCol; k++) { cs[k] = { halign: 'right', cellWidth: mide[4] }; der.push(k); }
+      var fijo = Object.keys(cs).reduce(function (a, c) { return a + cs[c].cellWidth; }, 0), iCon = cab.indexOf('Concepto');
+      cs[iCon] = { cellWidth: varias ? Math.floor((A - fijo) * 0.5) : A - fijo };
+      if (varias) cs[cab.indexOf('Razón social')] = { cellWidth: A - fijo - cs[iCon].cellWidth };
       var dd = G.fac.map(function (o) { return diasDe(o.fecha, hoy); });
       tabla({ head: [cab],
         body: G.fac.map(function (o, i) {
-          return [String(i + 1), fCorta(o.fecha), String(o.folio == null ? '' : o.folio)].concat(varias ? [o.rs] : []).concat(dosCia ? [o.cia] : [])
-            .concat([diasTxt(dd[i]), fm2(+o.tot || 0)]).concat(hayAb ? [fm2(+o.pago || 0)] : []).concat([fm2(o.saldo)]);
+          return [String(i + 1), fCorta(o.fecha), String(o.folio == null ? '' : o.folio) + (junta ? '\n' + o.cia : '')].concat(varias ? [o.rs] : []).concat(dosCia && !junta ? [o.cia] : [])
+            .concat([con.get(o), diasTxt(dd[i]), fm2(+o.tot || 0)]).concat(hayAb ? [fm2(+o.pago || 0)] : []).concat([fm2(o.saldo)]);
         }),
         foot: [[{ content: 'Total', colSpan: iTot, styles: { halign: 'right' } }, fm2(G.tot)].concat(hayAb ? [fm2(G.ab)] : []).concat([fm2(G.sal)])],
+        styles: { font: 'helvetica', fontSize: chica ? 7.3 : 8.5, cellPadding: chica ? 3 : 4, overflow: 'linebreak', lineColor: K.lin, lineWidth: 0.4, textColor: K.tin },
         columnStyles: cs, derecha: der,
         didParseCell: function (h) { if (h.section === 'body' && h.column.index === iAnt && dd[h.row.index] > 30) h.cell.styles.textColor = K.rj; } });
       var t = antiguedad(G.fac);
@@ -271,10 +300,11 @@
       var af = 0; G.af.forEach(function (o) { af -= o.saldo; });
       if (G.af.length) {
         titulo('Saldo a favor del cliente');
-        tabla({ head: [['Fecha', 'Folio'].concat(varias ? ['Razón social'] : []).concat(['Total factura', 'Pagado', 'A favor'])],
-          body: G.af.map(function (o) { return [fCorta(o.fecha), String(o.folio == null ? '' : o.folio)].concat(varias ? [o.rs] : []).concat([fm2(+o.tot || 0), fm2(+o.pago || 0), fm2(-o.saldo)]); }),
-          foot: [[{ content: 'Total a favor', colSpan: varias ? 5 : 4, styles: { halign: 'right' } }, fm2(af)]],
-          derecha: varias ? [3, 4, 5] : [2, 3, 4], columnStyles: varias ? { 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } } : { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
+        tabla({ head: [['Fecha', 'Folio'].concat(varias ? ['Razón social'] : []).concat(['Concepto', 'Total factura', 'Pagado', 'A favor'])],
+          body: G.af.map(function (o) { return [fCorta(o.fecha), String(o.folio == null ? '' : o.folio)].concat(varias ? [o.rs] : []).concat([con.get(o), fm2(+o.tot || 0), fm2(+o.pago || 0), fm2(-o.saldo)]); }),
+          foot: [[{ content: 'Total a favor', colSpan: varias ? 6 : 5, styles: { halign: 'right' } }, fm2(af)]],
+          derecha: varias ? [4, 5, 6] : [3, 4, 5], columnStyles: varias ? { 0: { cellWidth: 56 }, 1: { cellWidth: 46 }, 4: { halign: 'right', cellWidth: 70 }, 5: { halign: 'right', cellWidth: 70 }, 6: { halign: 'right', cellWidth: 70 } }
+            : { 0: { cellWidth: 56 }, 1: { cellWidth: 46 }, 3: { halign: 'right', cellWidth: 70 }, 4: { halign: 'right', cellWidth: 70 }, 5: { halign: 'right', cellWidth: 70 } } });
       }
       // el mensaje para el cliente, en prosa
       var m30 = t[1][0] + t[2][0] + t[3][0];
