@@ -71,7 +71,7 @@
     x.onload = function () { var j = lee(x); if (!j) return; marca(cerrado(j)); if (cerrado(j)) lleva(); };
     x.send(null);
   } catch (e) { /* si cierre.json no llega, la página sigue normal */ }
-})();</script><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Portal PROFASE · Depuración de CxC / CxP</title><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=b49eeed53c"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=317efa5169"></script><script src="js/bitacora.js?v=14742df021"></script><script src="js/seguimiento.js?v=e9e0938781"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/ocultos.js?v=c024042044"></script><script src="js/al-dia.js?v=f2ab9252ad"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=7afe9ee906"></script><script src="js/variaciones-calculo.js?v=e236e7d316"></script><script src="js/hallazgos.js?v=aefcba6d63"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/cartera-datos.js?v=88dc6077c6"></script></head><body>
+})();</script><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Portal PROFASE · Depuración de CxC / CxP</title><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=b49eeed53c"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=317efa5169"></script><script src="js/bitacora.js?v=14742df021"></script><script src="js/seguimiento.js?v=e9e0938781"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/ocultos.js?v=c024042044"></script><script src="js/al-dia.js?v=f2ab9252ad"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=7afe9ee906"></script><script src="js/variaciones-calculo.js?v=e236e7d316"></script><script src="js/hallazgos.js?v=aefcba6d63"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/cartera-datos.js?v=66c65a4375"></script></head><body>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -1262,6 +1262,9 @@ const COLS_K=['mod','cp','saldo','total','fecha','mp','est','tipo','quo','mon','
   'sub','iva','ivaret','isrret','ter','mif','rol','cc','proy','conta','cic','ieps','dsc'];
 const DIC_K=['mon','cl','ver','ser','cta','fp','pl','rol','cc','proy'];
 let SB=null, YO=null, ALCANCE=null, META=null, RANGO={}, UUID_OK=new Set(), K_FIRMA={}, K_N={};
+/* (24-dic-2026, revisión nocturna; 779) las empresas que ya traen los folios fiscales que se usan para pintar (lo marcado, lo
+   aplicado y lo cancelado), aunque los demás folios todavía vengan en camino (UUID_OK: completos); USO_CAN: con qué canceladas */
+let UUID_USO=new Set(), USO_CAN=null;
 // (18-dic-2026) lo chico de cada empresa ya armada (su cliente, sus contrapartes y sus diccionarios), para armar solo las que
 // cambian (armaPocas); y cuántas se armaron solas en la última vez que llegaron datos nuevos (0: se armó todo)
 let PARTES=null, POCAS_N=0;
@@ -1396,18 +1399,22 @@ async function cargaUuids(rfcs,par){
   rfcs.forEach(r=>{ if(!UUID_OK.has(r)) ['k|','p|'].forEach(t=>{ if(RANGO[t+r]) ids.push(t+r); }); });
   if(!ids.length) return false;
   const objs=await traeUuids(ids,id=>K_FIRMA[id],par);
-  let viejo=false; const listos=new Set(), cisListos=new Set();
+  let viejo=false, satOtra=false; const listos=new Set(), cisListos=new Set();
   for(const id of ids){
-    const u=objs[id], [a,b]=RANGO[id];
+    const u=objs[id], [a,b]=RANGO[id], rfc=id.slice(2);
     // si los UUID ya son de una actualización más nueva que la del cliente, se recarga todo
     if(!u||u.length!==b-a){ viejo=true; continue; }
-    for(let i=a;i<b;i++) ROWS[i].uuid=u[i-a]||'';
-    if(a<b){ UIDX.delete(ROWS[a].cli); if(aplUsaUuid(ROWS[a].cli)) cisListos.add(ROWS[a].cli); }
+    /* (24-dic-2026) si esta empresa ya traía los folios que usan sus aplicaciones y sus canceladas (ponUso) y con los completos no
+       llega ninguno más de los decididos (APL.us), sus relaciones y sus canceladas salen iguales: no se vuelven a armar */
+    const conUso=UUID_USO.has(rfc)&&APL.ok&&!!APL.us&&!SAT.rel.has(rfc), us=conUso?APL.us.get(rfc)||null:null; let nuevo=!conUso;
+    for(let i=a;i<b;i++){ const r=ROWS[i], v=u[i-a]||''; if(us&&!nuevo&&r.uuid!==v&&us.has(v.toUpperCase())) nuevo=true; r.uuid=v; }
+    if(a<b){ UIDX.delete(ROWS[a].cli); if(nuevo&&aplUsaUuid(ROWS[a].cli)) cisListos.add(ROWS[a].cli); }
+    if(!UUID_USO.has(rfc)||SAT.can!==USO_CAN) satOtra=true;
     listos.add(id);
   }
   rfcs.forEach(r=>{ if(['k|','p|'].every(t=>!RANGO[t+r]||listos.has(t+r))) UUID_OK.add(r); });
   if(!ARMANDO) guardaYa();
-  if(listos.size&&typeof satAplica==='function') satAplica();   // con los folios fiscales se reconocen las canceladas en el SAT
+  if(listos.size&&satOtra&&typeof satAplica==='function') satAplica();   // con los folios fiscales se reconocen las canceladas en el SAT
   // con los folios fiscales se reconoce lo que ya se decidió: solo se vuelven a armar las relaciones de las empresas cuyos
   // folios llegaron y que los usan (aplUsaUuid; 9-dic-2026: antes se tiraban las de todas y la pantalla las rearmaba de un
   // jalón, 2.4 s en la laptop). Las de cada empresa solo dependen de sus propios documentos; si satAplica() cambió alguna
@@ -1430,6 +1437,16 @@ function aplica(meta,filas,extra){
 let CARGADA=null;
 /* (12-nov-2026) el «Excel de hallazgos» (js/hallazgos.js) espera a que la cartera termine de cargar (o a saber que no hay) */
 let carListo=null; const CAR_LISTA=new Promise(r=>{ carListo=r; });
+// (24-dic-2026) la primera vez que la lista se ve con sus números (las relaciones de Aplicaciones se arman luego: APL_LUEGO)
+let carPinta=null; const CAR_PINTA=new Promise(r=>{ carPinta=r; });
+/* 24-dic-2026 (revisión nocturna): «Comprobar real» medía hasta cuándo pedía datos la Depuración, no cuándo se veía; al medirlo,
+   después de bajar todo todavía se esperaba a armar las relaciones de Aplicaciones de todas las empresas (aplCalienta: casi la
+   mitad de lo que faltaba para pintar), aunque de entrada solo las usa la cuenta de la pila «Se pueden aplicar». Ahora, al abrir, si nada
+   de lo que se ve las usa (aplHaceFalta, o la lista ordenada por «Por aplicar»), la lista, el resumen y las demás pilas se
+   pintan antes, esa pila dice «…» (como «Más de 1 año sin revisión») y en cuanto están armadas se pone su número. Si alguien
+   pica esa pila, abre una empresa o pide algo que las usa, se arman en ese momento, como siempre. Lo que queda es lo mismo. */
+let APL_LUEGO=false;
+const aplDespues=()=>APL_LUEGO&&!aplHaceFalta()&&S.sort!=='apl';
 /* ¿La cartera de quien entró sigue igual? (5-dic-2026) Las firmas de todas sus empresas (k|, y p| de la dirección) iguales a las
    que ya están armadas y la ficha general igual salvo la hora. Regresa la ficha nueva, o null si algo cambió o no se pudo saber. */
 async function mismaCartera(){
@@ -1525,13 +1542,35 @@ let PRE0=null;   // lo adelantado al abrir (4-dic-2026): solo para la primera ca
 // 11-nov-2026 (Héctor Daniel Nava: «más rápido»): lo que se pide a la base (marcas, aplicaciones, lo de Centauro y las
 // canceladas) sale al mismo tiempo que la cartera, y los folios fiscales que esas respuestas van a necesitar se traen
 // mientras baja la cartera. Lo que se aplica y en qué orden no cambia.
+/* 24-dic-2026 (revisión nocturna; «Comprobar real»: 7.1 a 7.5 s en el celular): de esos folios, antes de pintar solo se usan los de
+   lo marcado, lo aplicado y lo cancelado. cartera_folios_uso() (779) los da por empresa con su lugar, y ponUso() los pone en sus
+   renglones; los completos (2.46 MB) llegan después de pintar, de fondo, con lo de «Más de 1 año sin revisión» o al abrir la
+   empresa, como ya pasaba con las que no usaban ninguno. Si no es la misma foto (usoDe) o una empresa cambió en medio (su firma),
+   se bajan completos antes de pintar, como antes. */
 function conUuids(pre){
-  if(pre&&!pre.uuids) pre.uuids=async fs=>{
-    const [qm,qa,qs]=await Promise.all([pre.marcas,pre.apl,pre.sat]);
-    const ids=[]; CD.rfcsQueUsan(qm,qa,qs).forEach(r=>['k|','p|'].forEach(t=>{ if(fs[t+r]) ids.push(t+r); }));
-    try{ await traeUuids(ids,id=>fs[id]); }catch(e){}
-  };
+  if(pre&&!pre.uuids){
+    let q=null;
+    pre.usoListo=()=>q||(q=Promise.all([pre.marcas,pre.apl,pre.sat,pre.uso||null]).then(x=>CD.usoDe?CD.usoDe(x[0],x[1],x[2],x[3]):null).catch(()=>null));
+    pre.uuids=async fs=>{
+      const [qm,qa,qs]=await Promise.all([pre.marcas,pre.apl,pre.sat]), uso=await pre.usoListo();
+      const ids=[]; CD.rfcsQueUsan(qm,qa,qs).forEach(r=>{ if(uso&&uso[r]&&uso[r].f===fs['k|'+r]&&!fs['p|'+r]) return;
+        ['k|','p|'].forEach(t=>{ if(fs[t+r]) ids.push(t+r); }); });
+      if(ids.length) try{ await traeUuids(ids,id=>fs[id]); }catch(e){}
+    };
+  }
   return pre;
+}
+// los folios que se usan, en sus renglones (los mismos que pondría cargaUuids en ese lugar); las empresas que quedan así, en UUID_USO
+async function ponUso(pre){
+  UUID_USO=new Set(); USO_CAN=null;
+  const uso=pre&&pre.usoListo?await pre.usoListo():null; if(!uso) return;
+  Object.keys(uso).forEach(rfc=>{
+    const x=uso[rfc], R=RANGO['k|'+rfc]; if(!R||RANGO['p|'+rfc]||K_FIRMA['k|'+rfc]!==x.f) return;
+    const [a,b]=R; if(x.l.some(y=>a+y[0]>=b)) return;
+    let n=0; x.l.forEach(y=>{ const r=ROWS[a+y[0]]; if(r.uuid!==y[1]){ r.uuid=y[1]; n++; } });
+    if(n) UIDX.delete(ROWS[a].cli);
+    UUID_USO.add(rfc);
+  });
 }
 /* (6-dic-2026, Héctor Daniel Nava: «Que las tandas no esperen»; Comprobar real de esa noche: las tandas salían a los 0.6–0.74 s
    de abrir, detrás de la tabla de perfiles, veo_cartera, los ocultos y las firmas, uno tras otro). La primera carga empieza en
@@ -1555,7 +1594,7 @@ function adelanta(){
 async function arrancaYa(recarga){
   const v=document.getElementById('vista');
   const avance=(n,t)=>{ const c=document.getElementById('car-cargando'); if(!recarga&&c) c.textContent='Cargando cartera… '+n+' de '+t+' clientes'; };
-  const pre=conUuids((!recarga&&PRE0)?PRE0:CD.pideTodo(SB)); PRE0=null;
+  const pre=conUuids((!recarga&&PRE0)?PRE0:CD.pideTodo(SB,true)); PRE0=null;
   const adel=recarga?null:ADEL0; ADEL0=null;
   // entre paso y paso se le deja respirar al navegador (todo ya llegó: sin esto, todo el armado era un solo bloque largo)
   const respira=()=>new Promise(res=>setTimeout(res,0));
@@ -1574,7 +1613,7 @@ async function arrancaYa(recarga){
       const hoy={generado:META.generado,hora:META.hora,fuente:META.fuente,refreshedAt:META.refreshedAt,id};
       Object.assign(M,hoy); Object.assign(D,hoy); CARGADA=id; TODOS_UUID=null;
       document.getElementById('m-corte').textContent=fmtD(M.generado)+' · '+M.hora;
-      await respira(); await cargaMarcas(pre.marcas); aplicaMarcas();
+      await respira(); await ponUso(pre); await cargaMarcas(pre.marcas); aplicaMarcas();
       await respira(); await cargaApl(pre.apl);
       await cargaSat(pre.sat);
       await cargaCan(pre.can); await respira();
@@ -1609,7 +1648,7 @@ async function arrancaYa(recarga){
   RANGO=r.rango; K_FIRMA=r.kFirma; UUID_OK=r.uuidOk||new Set(); PARTES=r.partes||null;
   aplica(r.meta,r.filas,r.extra); prep(!!recarga,filas,r.nuevas); CARGADA=r.meta.id; TODOS_UUID=null;
   r.filas=null;   // ya armados en ROWS: las listas se sueltan aquí y no hasta que termine todo lo de abajo (7-dic-2026)
-  await respira(); await cargaMarcas(pre.marcas); aplicaMarcas();
+  await respira(); await ponUso(pre); await cargaMarcas(pre.marcas); aplicaMarcas();
   await respira(); await cargaApl(pre.apl);
   await cargaSat(pre.sat);
   await cargaCan(pre.can); await respira();
@@ -1617,8 +1656,12 @@ async function arrancaYa(recarga){
   // con datos nuevos cambian los números de las contrapartes: el filtro de cliente o proveedor de la ventana se quita
   if(abierto){ const i=D.cli.findIndex(c=>c[2]===abierto); S.cliente=i>=0?i:null; S.doc=null; if(S.mf) S.mf.cps=new Set(); quitaVF();
     if(i<0) cierraOv(); else cargaUuids([abierto]).then(()=>pintaModal()); }
-  await aplCalienta();
-  render();
+  if(recarga||aplHaceFalta()||S.sort==='apl'||S.vista!=='res'){ await aplCalienta(); render(); carPinta(true); }
+  else {
+    APL_LUEGO=true; render(); carPinta(true);   // ya se ve; lo de abajo, por partes y sin trabar
+    try{ await dejaPintar(); await aplCalienta(); }finally{ APL_LUEGO=false; }
+    if(S.vista==='res'){ LISTA_SUCIA=true; if(document.getElementById('ov').hidden) await listaPartes(); else listaLuego(); }
+  }
   precargaApl();
   if(recarga) avisaArriba('Llegaron datos nuevos de la cartera ('+fmtD(M.generado)+' '+M.hora+').');
   if(ABRE_PEND!=null){ const x=ABRE_PEND; ABRE_PEND=null; setTimeout(()=>abreDesdeAviso(x),60); }
@@ -1640,7 +1683,7 @@ function avisaArriba(txt){
     // (6-dic-2026) lo de la cartera sale ya, sin esperar el perfil (adelanta(), arriba); la página sigue igual que antes
     let veo0=null;
     if(window.PORTAL&&window.PORTAL.sb){
-      SB=window.PORTAL.sb; PRE0=CD.pideTodo(SB);
+      SB=window.PORTAL.sb; PRE0=CD.pideTodo(SB,true);
       try{ veo0=Promise.resolve(SB.rpc('veo_cartera')).catch(e=>({error:e})); }catch(e){ veo0=null; }
       ADEL0=adelanta();
     }
@@ -1650,7 +1693,7 @@ function avisaArriba(txt){
        ocultos salen al mismo tiempo que veo_cartera (antes, hasta que contestaba y, las primeras cuatro, también hasta que
        llegaban los ocultos: ~0.1 s más). Son las mismas (solo leen; la base decide quién ve qué igual) y se aplican en el
        mismo orden; si no tiene acceso a la cartera, no se usan. */
-    if(!PRE0) PRE0=CD.pideTodo(SB);
+    if(!PRE0) PRE0=CD.pideTodo(SB,true);
     if(window.PROFASE_OCULTOS) window.PROFASE_OCULTOS.carga();
     const q=await (veo0||SB.rpc('veo_cartera')); ALCANCE=q.error?null:q.data;
     if(!ALCANCE){ v.innerHTML='<div class="empty">Tu usuario no tiene acceso a la cartera. Qué hacer: si la necesitas para tu trabajo, pídele el acceso a tu gerente.</div>'; carListo(false); return; }
@@ -2176,17 +2219,18 @@ const ivaNeto=r=>r.mod===0?ivaSaldo(r)-retSaldo(r):r.mod===1?-(ivaSaldo(r)-retSa
 /* 5-nov-2026 (nueva vista, pedido de Fernando): Empresa (con su RFC y su contador abajo), por cobrar, por pagar y la
    antigüedad; «IVA del saldo», «Por aplicar» y «Docs.» salen con su botón (xc: se recuerda en este navegador) */
 const COLS_EMP=[['nom','Empresa',1],['pc','Por cobrar'],['pp','Por pagar'],['iva','IVA del saldo',0,1],['apl','Por aplicar',0,1],['n','Docs.',0,1],['vieja','Antigüedad']];
-function sumaEmp(o,r){
+function sumaEmp(o,r,luego){
   if(r.mod!==TER){ if(ES_CLI[r.mod]) o.pc+=r.saldo; else o.pp+=r.saldo; }
   const ia=age4Ix(r); if(ia>=0) o.ag[ia]+=Math.abs(r.saldo);   // la barrita de antigüedad de la empresa
   o.iva+=ivaNeto(r); o.n++; if(r.dias!=null&&(o.vieja==null||r.dias>o.vieja)) o.vieja=r.dias;
-  if(r.mod===0||r.mod===1){ const F2=aplF(r); if(F2) o.apl+=F2.aplicado; }   // lo que se puede aplicar (demostrativo)
+  if(!luego&&(r.mod===0||r.mod===1)){ const F2=aplF(r); if(F2) o.apl+=F2.aplicado; }   // lo que se puede aplicar (demostrativo)
 }
 const nuevaEmp=(k,nom,cont)=>({k,nom:nom||'—',cont:cont||'',pc:0,pp:0,iva:0,apl:0,vieja:null,n:0,ag:[0,0,0,0]});
 const contDe=c=>(c[4]||[]).map(i=>M.contadores[i]).join(', ');
 function porEmpresa(rows){
+  const luego=aplDespues();   // (24-dic-2026) «Por aplicar» no está a la vista y todavía se arma
   const map=new Map();
-  rows.forEach(r=>{ let o=map.get(r.cli); if(!o){ const c=D.cli[r.cli]; o=nuevaEmp(r.cli,c[1],contDe(c)); o.rfc=c[2]; map.set(r.cli,o); } sumaEmp(o,r); });
+  rows.forEach(r=>{ let o=map.get(r.cli); if(!o){ const c=D.cli[r.cli]; o=nuevaEmp(r.cli,c[1],contDe(c)); o.rfc=c[2]; map.set(r.cli,o); } sumaEmp(o,r,luego); });
   return [...map.values()];
 }
 function ordEmp(a,b){
@@ -2237,7 +2281,7 @@ function tablaEmpresas(rows){
     const pe=pillEmpresa(o.k); if(pe) e.appendChild(pe);
     // cuánto hay por depurar en esa empresa (5-nov-2026): al abrirla va directo a lo pendiente
     const pd=PEND&&PEND.emp.get(o.k), npd=pd?(S.pend&&S.pend!=='pap'?pd[S.pend]:pd.tot):0;
-    if(npd){ const t=el('span','pdep',F.int.format(npd)+(S.pend&&S.pend!=='pap'?' · '+(PEND_DEF.find(x=>x.k===S.pend)||{}).corto:' por depurar'));
+    if(npd){ const t=el('span','pdep',(PEND.aplOk===false?'…':F.int.format(npd))+(S.pend&&S.pend!=='pap'?' · '+(PEND_DEF.find(x=>x.k===S.pend)||{}).corto:' por depurar'));
       t.title=PEND_DEF.filter(x=>pd[x.k]).map(x=>x.t+': '+F.int.format(pd[x.k])).join(' · '); e.appendChild(t); }
     c0.appendChild(e); r.appendChild(c0);
     [['pc','Por cobrar'],['pp','Por pagar'],['iva','IVA del saldo'],['apl','Por aplicar']].forEach(([k,l])=>{
@@ -3067,7 +3111,7 @@ async function cargaMarcas(pq){
   });
   // para que las sumas salgan bien, los folios fiscales de las empresas que tienen facturas marcadas
   if(ROWS.length){
-    const rs=[...new Set(ESTC.marcas.filter(m=>m.uuid&&viva(m)).map(m=>m.rfc))].filter(r=>!UUID_OK.has(r)&&(RANGO['k|'+r]||RANGO['p|'+r]));
+    const rs=[...new Set(ESTC.marcas.filter(m=>m.uuid&&viva(m)).map(m=>m.rfc))].filter(r=>!UUID_OK.has(r)&&!(pq&&UUID_USO.has(r))&&(RANGO['k|'+r]||RANGO['p|'+r]));
     if(rs.length){ try{ await cargaUuids(rs); }catch(e){} }
   }
   return true;
@@ -3858,7 +3902,9 @@ async function cargaSat(pq){
   SAT.ok=true; SAT.can=new Map();
   (q.data.canceladas||[]).forEach(x=>{ let m=SAT.can.get(x.rfc); if(!m) SAT.can.set(x.rfc,m=new Map()); m.set(String(x.uuid||'').toUpperCase(),x); });
   // los folios fiscales solo de las empresas con canceladas (para reconocer cada factura)
-  const rs=[...SAT.can.keys()].filter(r=>!UUID_OK.has(r)&&(RANGO['k|'+r]||RANGO['p|'+r]));
+  // (24-dic-2026) o que ya traen los que se usan (ponUso, de la misma foto: pq)
+  if(pq) USO_CAN=SAT.can;
+  const rs=[...SAT.can.keys()].filter(r=>!UUID_OK.has(r)&&!(pq&&UUID_USO.has(r))&&(RANGO['k|'+r]||RANGO['p|'+r]));
   if(rs.length){ try{ await cargaUuids(rs); }catch(e){} }
   satAplica();
   return true;
@@ -4212,7 +4258,12 @@ function sinRevPrepara(){
     await cedeElPaso();
     if(SINREV_DE!==de) return;   // mientras cedía el paso llegaron datos nuevos: la cuenta empieza otra vez con ellos
     const faltan=rfcs.filter(r=>!UUID_OK.has(r));
-    if(faltan.length){ try{ await cargaUuids(faltan,2); }catch(e){} }
+    // (24-dic-2026) aquí vienen ahora también los que antes se bajaban antes de pintar (ponUso): de 60 en 60 empresas, cediendo el
+    // paso entre uno y otro a la pantalla que se vea; en la computadora, 4 tandas a la vez
+    for(let i=0;i<faltan.length;i+=60){
+      if(i){ await cedeElPaso(); if(SINREV_DE!==de) return; }
+      try{ await cargaUuids(faltan.slice(i,i+60),CD.toca()?4:2); }catch(e){}
+    }
     if(SINREV_DE!==de) return;   // llegaron datos nuevos: la cuenta empieza otra vez con los renglones nuevos
     if(rfcs.some(r=>!UUID_OK.has(r))){
       if(!SINREV_OTRA){ SINREV_OTRA=true; setTimeout(()=>{ if(SINREV_DE===de) vuelta(); },20000); return; }
@@ -4229,6 +4280,7 @@ function sinRevPrepara(){
 }
 const sinRevLista=r=>r.dias!=null&&r.dias>365&&!!r.uuid&&r.mod!==TER&&!!REVISADAS&&sinRevListo()&&!(REVISADAS.get(rfcDe(r))||VACIO).has(segK(r.uuid,r.parte));
 function pendLista(lst){
+  const luego=aplDespues();   // (24-dic-2026) las relaciones todavía se arman: «Se pueden aplicar» dice «…» y no suma nada a medias
   if(!REVISADAS&&!REV_ERR) cargaRevisadas();
   sinRevPrepara();
   const emp=new Map(), tot={can:0,apl:0,sinrev:0,mayor:0}, vistas=new Set(), av={n:0,limpias:0};
@@ -4242,27 +4294,28 @@ function pendLista(lst){
     vistas.add(r.cli);
     if(r.satCan||esCanQuo(r)) continue;   // las canceladas: en «Canceladas», de car_can (abajo)
     if(!est(r)) continue;
-    if(r.mod===0||r.mod===1){ const F2=aplF(r); if(F2&&F2.rels.length) suma(r.cli,'apl'); }
+    if(!luego&&(r.mod===0||r.mod===1)){ const F2=aplF(r); if(F2&&F2.rels.length) suma(r.cli,'apl'); }
     if(sinRevLista(r)) suma(r.cli,'sinrev');
     if(r.alerta) suma(r.cli,'mayor');
   }
   // «Canceladas» (311): lo que sigue en el Tablero QUO de cada empresa que pasa los filtros de arriba (con cualquier saldo)
   if(CAN.ok) vistas.forEach(ci=>{ const x=canRes(D.cli[ci][2]); if(!x) return; av.n+=x.n; av.limpias+=x.limpias; if(x.pend) suma(ci,'can',x.pend); });
-  return {emp,tot,av,listo:(!!REVISADAS&&sinRevListo())||REV_ERR||sinRevFalla()};
+  return {emp,tot,av,aplOk:!luego,listo:(!!REVISADAS&&sinRevListo())||REV_ERR||sinRevFalla()};
 }
 function pintaPend(host){
   if(!window.PROFASE_PILAS||!PEND) return;
   const pap=ESTC.ok&&yoApruebo()?ESTC.marcas.filter(m=>m.estado==='por_aprobar').length:0;
   const pilas=PEND_DEF.filter(x=>(x.k!=='sinrev'||!(REV_ERR||sinRevFalla()))&&(x.k!=='can'||CAN.ok)).map(x=>({k:x.k,t:x.t,on:S.pend===x.k,tono:x.tono,
     d:x.k==='can'&&PEND.av.n?canPct(PEND.av)+' % limpias · '+x.d:x.d,
-    n:PEND.tot[x.k],txt:x.k==='sinrev'&&!PEND.listo?'…':null,title:x.k==='sinrev'&&!PEND.listo?'Contando lo que ya se revisó…':''}));
+    n:PEND.tot[x.k],txt:(x.k==='sinrev'&&!PEND.listo)||(x.k==='apl'&&PEND.aplOk===false)?'…':null,
+    title:x.k==='sinrev'&&!PEND.listo?'Contando lo que ya se revisó…':x.k==='apl'&&PEND.aplOk===false?'Armando las relaciones de anticipos y notas…':''}));
   if(pap) pilas.push({k:'pap',t:'Por aprobar',d:'lo que pidieron sacar del reporte',tono:'gris',n:pap});
   const nEmp=new Set([...PEND.emp.keys()]).size;
   // el botón: la primera empresa de la pila puesta o, sin pila, de la primera que tenga algo
   const prim=S.pend&&S.pend!=='pap'?S.pend:(PEND_DEF.find(x=>PEND.tot[x.k])||{}).k;
   PROFASE_PILAS.pinta(host,{
     titulo:'Por depurar · '+(ALCANCE==='todo'?'todas las empresas':'tus empresas'),
-    meta:plural(nEmp,'empresa con algo por depurar','empresas con algo por depurar')+(META&&META.tablero?'':''),
+    meta:PEND.aplOk===false?'Contando las empresas con algo por depurar…':plural(nEmp,'empresa con algo por depurar','empresas con algo por depurar')+(META&&META.tablero?'':''),
     pilas,
     alPicar:k=>{ if(k==='pap'){ abreExcluidos('fuera',{solo:'por_aprobar'}); return; }
       S.pend=S.pend===k?null:k; S.doc=null; render(); },
@@ -4274,7 +4327,7 @@ function pintaPend(host){
           abreCliente(ord[0],{pend:prim,sigue:true}); return; }
         S.pend=prim; render(); }
       if(EMP_ORDEN.length) abreCliente(EMP_ORDEN[0],{pend:prim,sigue:true}); }}:null,
-    nota:prim?'La ficha abre directo en lo pendiente; «Empresa siguiente ›» te lleva a la que sigue.':'Nada por depurar con estos filtros.'
+    nota:prim?'La ficha abre directo en lo pendiente; «Empresa siguiente ›» te lleva a la que sigue.':PEND.aplOk===false?'Contando lo que hay por depurar…':'Nada por depurar con estos filtros.'
   });
   if(prim) primeraAdelanta();
 }
@@ -5192,12 +5245,14 @@ async function cargaApl(pq){
   // 263: m = cuánto se aplica en esa relación (lo guardó «Agotar»; sin m, lo que alcance) y o = 'agotar'; pp = las empresas
   // de los grupos cuyos anticipos son pagos parciales (sin regla de fecha)
   APL.pp=new Set((d.pp||[]).map(x=>String(x).toUpperCase()));
+  APL.us=new Map();   // (24-dic-2026) los folios decididos de cada empresa (cargaUuids: ¿llegó alguno que no estaba?)
   (d.rel||[]).forEach(x=>{ const fu=String(x.f).toUpperCase(), du=String(x.d).toUpperCase();
+    let us=APL.us.get(x.rfc); if(!us) APL.us.set(x.rfc,us=new Set()); us.add(fu); us.add(du);
     APL.dec.set(x.rfc+'|'+x.parte+'|'+fu+'|'+du,{e:x.e,por:x.por,en:x.en,m:x.m!=null?+x.m:null,o:x.o||null});
     if(x.e==='aplicada'){ let a=APL.porRfc.get(x.rfc); if(!a) APL.porRfc.set(x.rfc,a=[]); a.push([x.parte,fu,du]); } });
   // para reconocer lo que ya se decidió, los folios fiscales de esas empresas
   if(ROWS.length){
-    const rs=[...new Set((d.rel||[]).map(x=>x.rfc))].filter(r=>!UUID_OK.has(r)&&(RANGO['k|'+r]||RANGO['p|'+r]));
+    const rs=[...new Set((d.rel||[]).map(x=>x.rfc))].filter(r=>!UUID_OK.has(r)&&!(pq&&UUID_USO.has(r))&&(RANGO['k|'+r]||RANGO['p|'+r]));
     if(rs.length){ try{ await cargaUuids(rs); }catch(e){} }
   }
   APL.huella=aplHuellas(d.rel,APL.pp);

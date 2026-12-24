@@ -32,12 +32,14 @@
      ({"x":"f"} fechas AAAA-MM-DD como días desde 1970; {"x":"q"} números de Quo como texto; con «r» o con «p»). Lo que sale es
      igual, valor por valor, al paquete sin comprimir (prueba_cartera_corta.mjs). */
   function abreZ(o, dia){
-    if (!o || typeof o !== 'object' || !Array.isArray(o.z)) return o;
-    var n = o.n, z = o.z, c = new Array(z.length);
+    var z = o && (o.z2 || o.z);   // «z2» (780, 24-dic-2026): trae alguna columna que sale de otras
+    if (!o || typeof o !== 'object' || !Array.isArray(z)) return o;
+    var n = o.n, c = new Array(z.length), der = null;
     dia = dia || {};
     for (var i = 0; i < z.length; i++){
       var e = z[i], v, a, j;
       if (Array.isArray(e)){ c[i] = e; continue; }
+      if (e.x === 'd'){ (der = der || {})[i] = e; continue; }   // sale de otras columnas: abajo, ya con todas
       /* 7-dic-2026 (pieza 2 de «lo que falta tras la noche del 7-dic»): las fechas y los números de Quo repetidos se abren de
          una sola pasada, sin la lista intermedia (eran dos listas por columna, de las más grandes; menos basura). Igual valor
          por valor; si algún «cuántas veces» no es entero, como antes. */
@@ -64,7 +66,22 @@
       } else a = v;
       c[i] = a;
     }
+    // primero el total (3), luego el IVA (21), que sale de él, y al final el subtotal (20), que sale de los dos
+    if (der) [3, 21, 20].forEach(function(k){ if (der[k]) c[k] = abreDeriva(c, der[k], n); });
     return { c: c, n: n, cp: o.cp, cli: o.cli, dic: o.dic };
+  }
+  /* (24-dic-2026, revisión nocturna; 780) una columna de montos que sale de otras, con sus excepciones: {"x":"d","d":…,"i":[a cuántos
+     renglones de la anterior],"v":[su valor]}. «s»: el saldo (2) sin signo; «i»: el IVA, por tramos («c»: cuántos seguidos al 16 %,
+     cuántos en cero, cuántos al 16 %…), 16/116 del total (3) + IVA retenido (22) + ISR retenido (23) − IEPS (31); «b»: el subtotal, ese
+     mismo total + descuento (32) − IVA (21). En centavos enteros: da el mismo número que leerlo del texto. */
+  function abreDeriva(c, e, n){
+    var a = new Array(n), j, m, T = c[3], V = c[21], R = c[22], I = c[23], E = c[31], D = c[32], num = function(x){ return typeof x === 'number'; };
+    var cen = function(x){ return typeof x === 'number' ? Math.round(x * 100) : 0; }, bruto = function(j){ return cen(T[j]) + cen(R[j]) + cen(I[j]) - cen(E[j]); };
+    if (e.d === 's') for (j = 0; j < n; j++) a[j] = num(c[2][j]) ? Math.abs(c[2][j]) : null;
+    else if (e.d === 'i') for (j = 0, m = 0; m < e.c.length; m++) for (var f = j + e.c[m]; j < f; j++) a[j] = m % 2 ? 0 : num(T[j]) ? (Math.round(bruto(j) * 4 / 29) + 0) / 100 : null;
+    else for (j = 0; j < n; j++) a[j] = num(T[j]) ? (bruto(j) + cen(D[j]) - cen(V[j])) / 100 : null;
+    for (var p = 0, k = 0; k < e.i.length; k++){ p += e.i[k]; a[p] = e.v[k]; }
+    return a;
   }
   /* (6-dic-2026) las fechas ya abiertas, compartidas por todas las empresas (un solo texto por día: la pantalla las compara y
      las agrupa sin volver a leer cada letra) */
@@ -339,10 +356,33 @@
     if (qs && !qs.error && qs.data) (qs.data.canceladas || []).forEach(function(x){ rs.add(x.rfc); });
     return rs;
   }
-  /* lo que pide la pantalla al abrir, además de la cartera (la misma llamada, para no pedirla dos veces) */
-  function pideTodo(sb){
+  /* (24-dic-2026, revisión nocturna; 779) los folios que sí se usan antes de pintar (lo marcado, lo aplicado y lo cancelado): por
+     empresa, su lugar en el paquete «k» y su folio, en lugar de bajar los de todas (2.46 MB en el celular). Los completos llegan
+     después, de fondo. {rfc: {f: la firma de su k, l: [[lugar, folio], …]}} */
+  function abreUso(d){
+    var out = {};
+    Object.keys((d && d.e) || {}).forEach(function(rfc){
+      var x = d.e[rfc], ps = x.p || [], us = abreU({ u: 1, n: ps.length, k: ps.length ? [0, ps.length] : [], b: x.b || '', o: [] }), l = [], s = 0;
+      for (var i = 0; i < ps.length; i++){ s += ps[i]; l.push([s, us[i]]); }
+      (x.o || []).forEach(function(y){ l.push([y[0], y[1]]); });
+      out[rfc] = { f: x.f, l: l };
+    });
+    return out;
+  }
+  /* solo si es de la misma foto que lo demás (las marcas, las aplicaciones y las canceladas que se pidieron al mismo tiempo); si no,
+     null y los folios de esas empresas se bajan completos, como antes */
+  function usoDe(qm, qa, qs, qu){
+    var bien = function(q){ return q && !q.error && q.data; };
+    if (!bien(qu) || !qu.data.e || !bien(qm) || !bien(qa) || !bien(qs)) return null;
+    if (qm.data.firma !== qu.data.fm || qa.data.firma !== qu.data.fa || (qs.data.canceladas || []).length !== qu.data.nc) return null;
+    return abreUso(qu.data);
+  }
+  /* lo que pide la pantalla al abrir, además de la cartera (la misma llamada, para no pedirla dos veces); con «uso», también los
+     folios que sí se usan (la precarga de fondo no los pide: ella trae los completos) */
+  function pideTodo(sb, uso){
     var pide = function(f, a){ try { return Promise.resolve(sb.rpc(f, a)).catch(function(e){ return { error: e }; }); } catch (e) { return Promise.resolve({ error: e }); } };
-    return { marcas: pide('cartera_marcas'), apl: pide('cartera_apl'), sat: pide('cartera_sat', { p: { modo: 'canceladas' } }), can: pide('cartera_can', { p: {} }) };
+    return { marcas: pide('cartera_marcas'), apl: pide('cartera_apl'), sat: pide('cartera_sat', { p: { modo: 'canceladas' } }), can: pide('cartera_can', { p: {} }),
+      uso: uso ? pide('cartera_folios_uso') : null };
   }
 
   /* ¿aquí sí se precarga? En la computadora y el iPad; en el celular no, ni con «ahorro de datos» o datos del celular */
@@ -395,6 +435,6 @@
     deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, enCupo: enCupo, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
-    viva: viva, rfcsQueUsan: rfcsQueUsan, pideTodo: pideTodo, toca: toca, precarga: precarga
+    viva: viva, rfcsQueUsan: rfcsQueUsan, abreUso: abreUso, usoDe: usoDe, pideTodo: pideTodo, toca: toca, precarga: precarga
   };
 })();

@@ -1018,13 +1018,14 @@ async function misEmpresas(){
    cada una empujaba lo de abajo (0.84 con la base lenta de la prueba en la laptop; el límite es 0.1). Mientras llega la
    primera vez, lo de abajo del título espera sin verse (su lugar se queda) y el título dice «cargando…»; sale todo de una
    vez, ya con los filtros de quien entró, como mucho a los 5 s aunque algo no haya llegado. Mismo contenido, en el mismo lugar. */
+const VAR_PINTA = new Promise(r=>{ window.__varPinta = r; });   // (24-dic-2026) cuando ya se ve con todo (lo mide «Comprobar real»)
 const VAR_MUESTRA = (()=>{
   const xs = [...document.querySelectorAll("main > *")].filter(x=>!x.classList.contains("titlebar"));
   let visto = false;
   const muestra = () => { if(visto) return; visto = true; clearTimeout(t); xs.forEach(x=>{ x.style.visibility = ""; }); };
   xs.forEach(x=>{ x.style.visibility = "hidden"; });
   const t = setTimeout(muestra, 5000);
-  return muestra;
+  return () => { muestra(); if(window.__varPinta) window.__varPinta(true); };
 })();
 
 (async function(){
@@ -1048,6 +1049,7 @@ const MIAS_P = misEmpresas();
 // Revisión nocturna 13-nov-2026: lo que la pantalla lee al final (los estatus y los comentarios de cada hallazgo y si es
 // Gerencia Contable) se pide también desde el principio, al mismo tiempo que las balanzas (antes, hasta que ya estaban
 // armadas: ~0.6 s más). Se usa igual, en el mismo momento; si algo falla, se pide como antes.
+const EN_CEL = (()=>{ try{ return /iPhone|iPod|Android.*Mobile|Mobile.*Android|Windows Phone/i.test(navigator.userAgent||"") || Math.min(screen.width||0, screen.height||0) < 600; }catch(e){ return false; } })();
 const PRE_P = (async()=>{
   try{
     if(!window.claude) return null;
@@ -1059,7 +1061,9 @@ const PRE_P = (async()=>{
     // (2-dic-2026, revisión nocturna) y los avisos de la campana (var_eventos), que se pedían hasta después de bajar los estatus
     // y los comentarios y de pintar la tabla: en la laptop lenta empezaban a los ~4.5 s. Su vigilancia de abajo usa esta misma
     // bajada (la comparte la pieza común); la misma campana, en el mismo momento.
-    const eve = db.collection("var_eventos").get();
+    // (24-dic-2026, revisión nocturna) En el celular, no: su red es una sola para todo y la tabla esperaba 0.4 MB que no usa; ahí se
+    // piden en cuanto la tabla está a la vista (abajo). La misma campana.
+    const eve = EN_CEL ? null : db.collection("var_eventos").get();
     const gc = P.sb ? Promise.resolve(P.sb.rpc("es_gerencia_contable")) : null;
     // (22-nov-2026) y los clientes que quien entró ocultó: js/ocultos.js guarda la misma promesa (carga() una sola vez), así
     // al llegar a ella ya no espera (antes se pedía hasta después de armar la tabla: «Comprobar real», a los ~2 s)
@@ -4596,18 +4600,20 @@ else { const h1 = document.querySelector("main .titlebar h1"); if(h1) h1.hidden 
     if(v && HORA_DATOS && v!==HORA_DATOS) hayNuevos();
   }, ()=>{});
   db.collection("var_casos").onSnapshot(s=>{ const ya = igual(s, fCas); fCas = s; if(ya) return; ponSil(s); pintarLuego(); }, ()=>{});
-  db.collection("var_eventos").onSnapshot(s=>{
+  const vigilaEventos = () => db.collection("var_eventos").onSnapshot(s=>{
     EVENTOS = s.docs.filter(d=>d.exists).map(d=>({id:d.id, ...d.data()}))
       .filter(e=>e && e.ts).sort((a,b)=>b.ts.localeCompare(a.ts));
     EVENTOS.forEach(e=>{ if(e.por && e.porNombre) NOMBRES[e.por] = e.porNombre; });
     pintarCampana();
   }, ()=>{});
+  if(!EN_CEL) vigilaEventos();
   // (4-dic-2026) un respiro entre leer lo capturado y la segunda pintada: lo mismo, en dos tareas
   await new Promise(r=>setTimeout(r, 0));
   clearTimeout(PRIMERA);
   pintarAbriendo(); pintarCampana();
   VAR_MUESTRA();
   abrirHash();
+  if(EN_CEL) setTimeout(vigilaEventos, 0);   // (24-dic-2026) los avisos de la campana, ya con la tabla a la vista
   /* (3-dic-2026, noche) «Cuentas» se trababa 0.5 a 0.7 s al abrirla («Comprobar real»: 109 ms de los ~690 eran armar las
      cuentas del año, variacionesAnio, que la pantalla no usa hasta que se abre esa pestaña). Ahora se arma cuando la pantalla
      queda libre después de abrir; es lo mismo y se guarda donde siempre (VAR_CACHE), así al abrir «Cuentas» ya está. Si ya
@@ -4638,7 +4644,7 @@ else { const h1 = document.querySelector("main .titlebar h1"); if(h1) h1.hidden 
      idxCa e idxBase; BASE no cambia mientras la página vive) y la basura que eso dejaba. Ahora se arman cuando la pantalla queda
      libre después de abrir, uno por vez, sin prisa (si nunca queda libre, se arman al abrir la pestaña, como antes). En el
      celular no: ahí se siguen armando al abrirla, para no ocupar memoria si nunca se abre. Los mismos índices: la misma pestaña. */
-  const enCelular = (()=>{ try{ return /iPhone|iPod|Android.*Mobile|Mobile.*Android|Windows Phone/i.test(navigator.userAgent||"") || Math.min(screen.width||0, screen.height||0) < 600; }catch(e){ return true; } })();
+  const enCelular = EN_CEL;
   if(!enCelular && typeof requestIdleCallback === "function"){
     const pasosR = [()=>idxR(), ()=>idxCa(), ()=>idxBase()];
     const sigueR = () => { const f = pasosR.shift(); if(!f) return; try{ f(); }catch(e){} if(pasosR.length) requestIdleCallback(sigueR); };
