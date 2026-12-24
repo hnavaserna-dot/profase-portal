@@ -282,7 +282,9 @@
      los folios (antes 6 de k + 6 de folios, cada grupo por su lado). Los folios salen después (esperan a cartera_apl), así
      que en cuanto llegan pasan primero. Cada tanda suelta su lugar en cuanto llega (abrirla ya no detiene la siguiente).
      La precarga de fondo sigue de 2 en 2 (enPar). */
-  var PAR = 16;
+  /* 24-dic-2026 (revisión nocturna): en el celular, 6. Su red es una sola para todas: con 16 a la vez llegaban casi todas juntas al
+     final y abrirlas (el procesador) empezaba hasta entonces; de 6 en 6 se abren las que van llegando mientras bajan las demás. */
+  var PAR = toca() ? 16 : 6;
   var cupo = { n: 0, fila: [[], []] };   // fila[0]: folios (primero), fila[1]: lo demás
   function tomaCupo(pri){
     return new Promise(function(res){ if (cupo.n < PAR){ cupo.n++; res(); } else cupo.fila[pri ? 0 : 1].push(res); });
@@ -385,6 +387,29 @@
       uso: uso ? pide('cartera_folios_uso') : null };
   }
 
+  /* (24-dic-2026, revisión nocturna) en cuanto se pica la opción, la vista pide lo primero que la pantalla va a pedir (las firmas, la
+     ficha general, las marcas, las aplicaciones, las canceladas y los folios que se usan), mientras carga la página: antes salía hasta
+     que la página ya estaba (0.2 a 0.8 s) y las tandas, hasta que contestaban las firmas. Son las mismas llamadas, con la misma
+     sesión; la pantalla las usa una sola vez y solo si son de la misma persona y de hace menos de 30 segundos (deCasa). */
+  function adelanta(sb, uid){
+    var c = { t: Date.now(), uid: uid, todo: pideTodo(sb, true), k: firmas(sb, 'k'), p: firmas(sb, 'p'),
+      meta: Promise.resolve(sb.from('docs').select('data').eq('col', 'cartera').eq('id', 'meta').maybeSingle()) };
+    [c.k, c.p, c.meta].forEach(function(x){ x.catch(function(){}); });
+    window.PROFASE_CARTERA.casa = c;
+    return c;
+  }
+  function deCasa(sb){
+    try {
+      var w = window.parent; if (!w || w === window || !w.PROFASE_CARTERA) return null;
+      var c = w.PROFASE_CARTERA.casa; w.PROFASE_CARTERA.casa = null;
+      if (!c || Date.now() - c.t > 30000) return null;
+      // si alguna no salió, la pantalla la pide otra vez, con lo suyo
+      var va = function(p, f, a){ return p.then(function(q){ return q && !q.error ? q : sb.rpc(f, a); }).catch(function(e){ return { error: e }; }); };
+      return { uid: c.uid, k: c.k, p: c.p, meta: c.meta, todo: { marcas: va(c.todo.marcas, 'cartera_marcas'), apl: va(c.todo.apl, 'cartera_apl'),
+        sat: va(c.todo.sat, 'cartera_sat', { p: { modo: 'canceladas' } }), can: va(c.todo.can, 'cartera_can', { p: {} }), uso: c.todo.uso } };
+    } catch (e) { return null; }
+  }
+
   /* ¿aquí sí se precarga? En la computadora y el iPad; en el celular no, ni con «ahorro de datos» o datos del celular */
   function toca(){
     try {
@@ -435,6 +460,6 @@
     deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, enCupo: enCupo, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
-    viva: viva, rfcsQueUsan: rfcsQueUsan, abreUso: abreUso, usoDe: usoDe, pideTodo: pideTodo, toca: toca, precarga: precarga
+    viva: viva, rfcsQueUsan: rfcsQueUsan, adelanta: adelanta, deCasa: deCasa, abreUso: abreUso, usoDe: usoDe, pideTodo: pideTodo, toca: toca, precarga: precarga
   };
 })();
