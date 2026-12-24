@@ -668,6 +668,20 @@
   // Cobranza) y dice a dónde va. La tapa la pone el <head> de las tres vistas (construir.py, con_abriendo()); aquí se
   // quita en cuanto la sección se abre, si no hay sección que abrir o, a los 12 s, al abrir el Inicio.
   function quitaCarga() { document.documentElement.classList.remove('pm-cargando'); }
+  /* Contador callado de uso (Héctor Daniel Nava, 24-dic-2026: «no todos [los menús] se usan»; portal/sql/783_menu_uso.sql):
+     cada vez que la sección abierta cambia, la base suma uno a (día, opción, rol). No guarda quién ni a qué hora, y solo lo
+     lee la dirección (Usuarios y accesos › Accesos, «Qué se abre»). Si falla, no pasa nada: la pantalla ya se abrió. */
+  var cuentaK = '', cuentaT = 0;
+  function cuenta(k) {
+    try {
+      var ahora = Date.now();
+      if (k === cuentaK && ahora - cuentaT < 30 * 60000) return;   // la misma sección, sin cambiar a otra, cuenta una vez
+      cuentaK = k; cuentaT = ahora;
+      var PT = window.PORTAL;
+      if (!PT || !PT.sb || !PT.listo) return;
+      PT.listo.then(function (p) { if (p) PT.sb.rpc('menu_uso_suma', { p_clave: k }).then(function () {}, function () {}); }).catch(function () {});
+    } catch (e) { /* contar nunca estorba */ }
+  }
   function ir(k) {
     var s = ENT[k] || ENT['v-' + k];
     if (!s || !tiene(s)) return false;
@@ -680,6 +694,7 @@
     if (s.p) b.dataset.sub = s.p;   // el menú ya dice cuál; la pantalla abre esa pestaña (abajo)
     b.click();
     if (s.g && ULT[s.g] !== s.k) { ULT[s.g] = s.k; store.set('portal.menu.grupos', JSON.stringify(ULT)); }
+    cuenta(s.k);
     if (s.p) { try { var fp = (window.PROFASE_SUB || {})[s.v]; if (typeof fp === 'function') fp(s.p); } catch (e) { /* se queda en la que tenga */ } }
     listo = true; quitaCarga();
     if (movil()) abre(false);
