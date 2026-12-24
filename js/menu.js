@@ -482,13 +482,17 @@
     + '.pm-gt{display:none}'
     + '.pm-gt.pm-con{display:flex;align-items:flex-end;justify-content:flex-start;max-width:none;margin:0;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;padding-top:10px;padding-bottom:0;border-bottom:1px solid var(--line,#DDE3EC)}'
     + '.pm-gt.pm-con::-webkit-scrollbar{display:none}'
+    // si hay más pestañas a un lado, esa orilla se desvanece para que se note (como las demás tiras del portal)
+    + '.pm-gt.pm-mas-d{-webkit-mask-image:linear-gradient(to left,transparent 0,#000 34px);mask-image:linear-gradient(to left,transparent 0,#000 34px)}'
+    + '.pm-gt.pm-mas-i{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 34px);mask-image:linear-gradient(to right,transparent 0,#000 34px)}'
+    + '.pm-gt.pm-mas-i.pm-mas-d{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 34px,#000 calc(100% - 34px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 34px,#000 calc(100% - 34px),transparent 100%)}'
     + '.pm-gt a{flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box;padding:8px 14px;border-radius:9px 9px 0 0;border-bottom:3px solid transparent;margin-bottom:-1px;font-size:14px;font-weight:600;line-height:1.2;color:var(--muted,#5A6577);text-decoration:none;white-space:nowrap}'
     + '.pm-gt a:hover{color:var(--ink,#132036);background:rgba(31,56,100,.06)}'
-    + '.pm-gt a[aria-selected="true"]{color:var(--navy,#1F3864);border-bottom-color:var(--accent,#F07A1E);background:var(--accent-soft,#FDEBDC)}'
+    + '.pm-gt a[aria-current="page"]{color:var(--navy,#1F3864);border-bottom-color:var(--accent,#F07A1E);background:var(--accent-soft,#FDEBDC)}'
     + '.pm-gt a:focus-visible{outline:2px solid var(--accent,#F07A1E);outline-offset:-2px}'
     + ':root[data-theme="dark"] .pm-gt.pm-con{border-bottom-color:rgba(255,255,255,.16)}'
     + ':root[data-theme="dark"] .pm-gt a{color:#A9BBD8}:root[data-theme="dark"] .pm-gt a:hover{color:#fff;background:rgba(255,255,255,.08)}'
-    + ':root[data-theme="dark"] .pm-gt a[aria-selected="true"]{color:#fff;background:rgba(240,122,30,.2)}'
+    + ':root[data-theme="dark"] .pm-gt a[aria-current="page"]{color:#fff;background:rgba(240,122,30,.2)}'
     + '.meta.pm-info.pm-con{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:14px;row-gap:0;font-size:12.5px;color:var(--muted,#5A6577)}.pm-info>*{margin:6px 0}'
     // para que el encabezado quepa en un renglón (acomodaInfo(), abajo): primero lo estático, al último el texto del signo
     + 'header.band.pm-sin-chicos .pt-chicos,header.band.pm-sin-lema .brandtxt,header.band.pm-sin-modulo .pm-crumb{display:none!important}'
@@ -622,28 +626,40 @@
     var l = delGrupo(act), h = '';
     if (l.length) h = l.map(function (s) {
       var n = avisoDe(s);
-      return '<a href="#' + esc(s.k) + '" data-k="' + esc(s.k) + '" role="tab" aria-selected="' + (s === act) + '">' + esc(nombre(s))
+      // ligas de navegación, no role="tab": las revisiones de pantallas pican las pestañas de adentro de cada pantalla y
+      // estas llevan a otra sección
+      return '<a href="#' + esc(s.k) + '" data-k="' + esc(s.k) + '"' + (s === act ? ' aria-current="page"' : '') + '>' + esc(nombre(s))
         + (n > 0 ? '<span class="pm-av" aria-label="' + n + ' pendientes">' + n + '</span>' : '') + '</a>';
     }).join('');
     if (!gt) {
       if (!h) return;
       gt = document.createElement('nav');
-      gt.className = 'wrap pm-gt'; gt.setAttribute('role', 'tablist');
+      gt.className = 'wrap pm-gt';
       gt.addEventListener('click', function (e) {
         var a = e.target.closest('a[data-k]');
         if (a) { e.preventDefault(); ir(a.dataset.k); }
       });
+      gt.addEventListener('scroll', orillasTira, { passive: true });
+      window.addEventListener('resize', orillasTira);
     }
     var ancla = hdr.nextElementSibling && hdr.nextElementSibling.classList.contains('pm-info') ? hdr.nextElementSibling : hdr;
     if (ancla.nextElementSibling !== gt) ancla.parentNode.insertBefore(gt, ancla.nextSibling);
-    if (h === gtHecho) return;
+    if (h === gtHecho) { orillasTira(); return; }
     gtHecho = h;
     gt.innerHTML = h; gt.classList.toggle('pm-con', !!h);
     if (h) {
       gt.setAttribute('aria-label', GRUPOS[act.g].t);
-      var on = gt.querySelector('[aria-selected="true"]');
+      var on = gt.querySelector('[aria-current="page"]');
       if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* se queda donde está */ } }
     }
+    orillasTira();
+  }
+  // qué orilla de la tira tiene más pestañas fuera de la vista
+  function orillasTira() {
+    if (!gt) return;
+    var mas = gt.scrollWidth - gt.clientWidth;
+    gt.classList.toggle('pm-mas-i', mas > 2 && gt.scrollLeft > 2);
+    gt.classList.toggle('pm-mas-d', mas > 2 && gt.scrollLeft < mas - 2);
   }
   // Las opciones que salen de lo que dice la base (Estrategias fiscales: los tipos que agrega la Dirección y «+ Agregar tipo
   // de estrategia»): se agregan al final de su módulo y, si se vuelven a poner, cambian las de antes. Una opción así trae su
@@ -1099,7 +1115,7 @@
   // completo o ☰ del celular) para iluminarla. No cambia de pantalla ni de sección.
   function datosModulos() {
     return modulos().map(function (x) {
-      return { k: x.m.k, t: x.m.t, d: x.m.d || '', subs: x.subs.filter(function (s) { return !s.oculta; }).map(function (s) { return { k: s.k, t: nombre(s), d: s.d || '', v: s.v, g: s.g && GRUPOS[s.g] ? GRUPOS[s.g].t : '' }; }) };
+      return { k: x.m.k, t: x.m.t, d: x.m.d || '', subs: x.subs.map(function (s) { return { k: s.k, t: nombre(s), d: s.d || '', v: s.v, g: s.g && GRUPOS[s.g] ? GRUPOS[s.g].t : '', oculta: !!s.oculta }; }) };   // g: su renglón del menú; oculta: abre por su liga, sin renglón
     });
   }
   function ensena(k) {
