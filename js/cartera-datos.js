@@ -395,8 +395,34 @@
     var c = { t: Date.now(), uid: uid, todo: pideTodo(sb, true), k: firmas(sb, 'k'), p: firmas(sb, 'p'),
       meta: Promise.resolve(sb.from('docs').select('data').eq('col', 'cartera').eq('id', 'meta').maybeSingle()) };
     [c.k, c.p, c.meta].forEach(function(x){ x.catch(function(){}); });
+    c.docs = bajaCasa(sb, uid, c); c.docs.catch(function(){});
     window.PROFASE_CARTERA.casa = c;
+    // si la pantalla no las toma (no abrió), no se quedan ocupando memoria
+    setTimeout(function(){ if (window.PROFASE_CARTERA.casa === c) window.PROFASE_CARTERA.casa = null; }, 45000);
     return c;
+  }
+  /* (24-dic-2026, revisión nocturna) y las tandas de las empresas: en cuanto llegan las firmas, la vista ya baja las que no están
+     guardadas en este navegador (las mismas tandas, en el mismo orden y con el mismo cupo que la pantalla); antes salían hasta que
+     la página terminaba de cargar (1.5 s en el celular). Solo las baja: abrirlas, guardarlas y revisar de quién es lo guardado lo sigue
+     haciendo la pantalla (docsDe). Regresa {empresa: la promesa de su paquete}. */
+  async function bajaCasa(sb, uid, c){
+    var fk = await c.k, fp = await c.p, fs = Object.assign({}, fk.f, fp.f), N = Object.assign({}, fk.n, fp.n), out = {};
+    var suyo = (await cache.get('__usuario')) === uid, claves = new Set(suyo ? ((await cache.claves()) || []) : []);
+    var ts = tandas(Object.keys(fs).sort().filter(function(id){ return !claves.has(id + '#' + fs[id]); }), function(id){ return N[id]; });
+    ts.forEach(function(lote){ lote.d = new Promise(function(res){ lote.ya = res; }); lote.forEach(function(id){ out[id] = lote.d; }); });
+    enCupo(ts, false, function(lote){ return bajaDocs(sb, lote).then(lote.ya, function(){ lote.ya(null); }); }, function(){}).catch(function(){});
+    return out;
+  }
+  /* las de una tanda de la pantalla: las que la vista ya está bajando se esperan y las demás (o las que fallaron) se piden aquí */
+  async function docsDe(sb, ids, casa){
+    var ya = null, out = {}, faltan = [];
+    try { ya = casa ? await casa.docs : null; } catch (e) { ya = null; }
+    if (!ya) return bajaDocs(sb, ids);
+    for (var i = 0; i < ids.length; i++){
+      var id = ids[i], d = ya[id] ? await ya[id] : null;
+      if (d && d[id]) out[id] = d[id]; else faltan.push(id);
+    }
+    return faltan.length ? Object.assign(out, await bajaDocs(sb, faltan)) : out;
   }
   function deCasa(sb){
     try {
@@ -405,7 +431,7 @@
       if (!c || Date.now() - c.t > 30000) return null;
       // si alguna no salió, la pantalla la pide otra vez, con lo suyo
       var va = function(p, f, a){ return p.then(function(q){ return q && !q.error ? q : sb.rpc(f, a); }).catch(function(e){ return { error: e }; }); };
-      return { uid: c.uid, k: c.k, p: c.p, meta: c.meta, todo: { marcas: va(c.todo.marcas, 'cartera_marcas'), apl: va(c.todo.apl, 'cartera_apl'),
+      return { uid: c.uid, k: c.k, p: c.p, meta: c.meta, docs: c.docs, todo: { marcas: va(c.todo.marcas, 'cartera_marcas'), apl: va(c.todo.apl, 'cartera_apl'),
         sat: va(c.todo.sat, 'cartera_sat', { p: { modo: 'canceladas' } }), can: va(c.todo.can, 'cartera_can', { p: {} }), uso: c.todo.uso } };
     } catch (e) { return null; }
   }
@@ -459,7 +485,7 @@
   window.PROFASE_CARTERA = {
     deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, enCupo: enCupo, tandas: tandas, PAR: PAR,
-    bajaDocs: bajaDocs, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
+    bajaDocs: bajaDocs, docsDe: docsDe, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
     viva: viva, rfcsQueUsan: rfcsQueUsan, adelanta: adelanta, deCasa: deCasa, abreUso: abreUso, usoDe: usoDe, pideTodo: pideTodo, toca: toca, precarga: precarga
   };
 })();
