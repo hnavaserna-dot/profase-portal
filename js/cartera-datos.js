@@ -38,6 +38,7 @@
     dia = dia || {};
     for (var i = 0; i < z.length; i++){
       var e = z[i], v, a, j;
+      if (e == null) continue;   // (782) esta columna viene en la otra parte
       if (Array.isArray(e)){ c[i] = e; continue; }
       if (e.x === 'd'){ (der = der || {})[i] = e; continue; }   // sale de otras columnas: abajo, ya con todas
       /* 7-dic-2026 (pieza 2 de «lo que falta tras la noche del 7-dic»): las fechas y los números de Quo repetidos se abren de
@@ -66,9 +67,25 @@
       } else a = v;
       c[i] = a;
     }
-    // primero el total (3), luego el IVA (21), que sale de él, y al final el subtotal (20), que sale de los dos
-    if (der) [3, 21, 20].forEach(function(k){ if (der[k]) c[k] = abreDeriva(c, der[k], n); });
+    if (o.p === 2) return { parte: 2, c: c, der: der, n: n, cp: o.cp, dic: o.dic };   // lo que sale de otras, al juntarla (juntaPartes)
+    abreDerivas(c, der, n);
+    if (o.p === 1) return { parte: 1, c: c, n: n, cli: o.cli, nc: o.nc, dic: { mon: o.mon }, g: abreZ({ n: n, z: [o.g] }, dia).c[0] || [] };
     return { c: c, n: n, cp: o.cp, cli: o.cli, dic: o.dic };
+  }
+  // primero el total (3), luego el IVA (21), que sale de él, y al final el subtotal (20), que sale de los dos
+  function abreDerivas(c, der, n){ if (der) [3, 21, 20].forEach(function(k){ if (der[k]) c[k] = abreDeriva(c, der[k], n); }); }
+  /* (782, 24-dic-2026, «la Depuración en el celular, lo que falta») el paquete «k» también viene en dos partes, con su misma firma:
+     «u|RFC|1», lo que usa la primera vista (11 columnas, cuántas contrapartes hay y las banderas de las dos reglas automáticas), y
+     «u|RFC|2», lo demás. Son pedazos del mismo texto (qd_car_partes): juntas dan exactamente el objeto que da el completo. Regresa
+     null si no son pareja. */
+  var parteDe = function(id, k){ return 'u' + id.slice(1) + '|' + k; };
+  var deParte = function(u){ return /^u\|[^|]+\|[12]$/.test(u) ? 'k' + u.slice(1, -2) : u; };
+  function juntaPartes(a, b){
+    if (!a || !b || a.parte !== 1 || b.parte !== 2 || a.n !== b.n || !Array.isArray(b.cp) || b.cp.length !== a.nc) return null;
+    var c = a.c.slice();
+    for (var i = 0; i < c.length; i++) if (c[i] === undefined) c[i] = b.c[i];
+    abreDerivas(c, b.der, a.n);
+    return { c: c, n: a.n, cp: b.cp, cli: a.cli, dic: b.dic };
   }
   /* (24-dic-2026, revisión nocturna; 780) una columna de montos que sale de otras, con sus excepciones: {"x":"d","d":…,"i":[a cuántos
      renglones de la anterior],"v":[su valor]}. «s»: el saldo (2) sin signo; «i»: el IVA, por tramos («c»: cuántos seguidos al 16 %,
@@ -161,7 +178,8 @@
     };
   })();
   function desb64(b){ return aparte({ b: b }); }
-  function desTxt(t){ return aparte({ t: t }); }
+  // (782) la primera parte se lee aquí mismo: pesa tan poco que mandarla al trabajador y recibirla de vuelta tardaba más que leerla
+  function desTxt(t){ return t.lastIndexOf('{"v":3,"p":1,', 0) === 0 ? desTxtAqui(t) : aparte({ t: t }); }
   /* (677, 4-dic-2026) el paquete de un cliente: comprimido («b64», el que arma Python), sin comprimir («json», el que armó la base
      del 4 al 5-dic-2026) o, desde el 5-dic-2026, el texto corto que arma la base («t», qd_car_texto de 681); los tres dan lo mismo; desde el 6-dic-2026 los folios
      (u|RFC) también pueden venir en «t» (qd_car_utexto de 686) */
@@ -291,11 +309,11 @@
   }
   function sueltaCupo(){ var r = cupo.fila[0].shift() || cupo.fila[1].shift(); if (r) r(); else cupo.n--; }
   /* cada tanda: baja(lote) con su lugar en el cupo y luego abre(lote, lo bajado), ya sin ocupar lugar */
-  async function enCupo(tareas, pri, baja, abre){
+  async function enCupo(tareas, pri, baja, abre, juntas){   // juntas (782): sin cupo, todas a la vez (las de la primera parte)
     await Promise.all(tareas.map(async function(t){
-      await tomaCupo(pri);
+      if (!juntas) await tomaCupo(pri);
       var r;
-      try { r = await baja(t); } finally { sueltaCupo(); }
+      try { r = await baja(t); } finally { if (!juntas) sueltaCupo(); }
       await abre(t, r);
     }));
   }
@@ -312,11 +330,13 @@
   }
   /* las firmas y cuántos documentos trae cada empresa (para armar las tandas) */
   async function firmas(sb, pref){
-    var q = await sb.from('docs').select('id,firma:data->>firma,n:data->>documentos').eq('col', 'cartera').like('id', pref + '|%');
+    var q = await sb.from('docs').select('id,firma:data->>firma,n:data->>documentos,pt:data->>partes').eq('col', 'cartera').like('id', pref + '|%');
     if (q.error) throw q.error;
-    var f = {}, n = {};
-    (q.data || []).forEach(function(x){ f[x.id] = x.firma; n[x.id] = +x.n || 0; });
-    return { f: f, n: n };
+    /* en el celular, donde lo que se espera es bajar; medido con 208 mil renglones: ahí la lista se ve a los 3.5 s en lugar de a los 5.1 a
+       5.9, y en la computadora se veía igual (1.4 s) y lo demás llegaba 0.2 s después. Ella baja el paquete completo, como siempre */
+    var f = {}, n = {}, pt = {}, cel = !toca();
+    (q.data || []).forEach(function(x){ f[x.id] = x.firma; n[x.id] = +x.n || 0; if (cel && x.pt === '1') pt[x.id] = true; });
+    return { f: f, n: n, pt: pt };   // pt (782): las que se bajan en dos partes
   }
 
   /* los folios fiscales (u|RFC, o q|RFC de p|RFC) de varias empresas: lo traído en esta página, lo guardado y lo que falte.
@@ -416,9 +436,13 @@
   async function bajaCasa(sb, uid, c){
     var fk = await c.k, fp = await c.p, fs = Object.assign({}, fk.f, fp.f), N = Object.assign({}, fk.n, fp.n), out = {};
     var suyo = (await cache.get('__usuario')) === uid, claves = new Set(suyo ? ((await cache.claves()) || []) : []);
-    var ts = tandas(Object.keys(fs).sort().filter(function(id){ return !claves.has(id + '#' + fs[id]); }), function(id){ return N[id]; });
+    var faltan = Object.keys(fs).sort().filter(function(id){ return !claves.has(id + '#' + fs[id]); }), pt = fk.pt || {};
+    // (782) en el celular, la primera parte (lo de la primera vista), todas a la vez: pesan poco y de 6 en 6 se iba el tiempo en vueltas. La
+    // segunda la pide la pantalla cuando ya armó la lista: si llega antes, leerla le quita procesador a lo que se está por ver
+    var unas = faltan.some(function(id){ return pt[id]; });
+    var ts = tandas(faltan.map(function(id){ return pt[id] ? parteDe(id, 1) : id; }), function(u){ return N[deParte(u)]; });
     ts.forEach(function(lote){ lote.d = new Promise(function(res){ lote.ya = res; }); lote.forEach(function(id){ out[id] = lote.d; }); });
-    enCupo(ts, false, function(lote){ return bajaDocs(sb, lote).then(lote.ya, function(){ lote.ya(null); }); }, function(){}).catch(function(){});
+    enCupo(ts, false, function(lote){ return bajaDocs(sb, lote).then(lote.ya, function(){ lote.ya(null); }); }, function(){}, unas).catch(function(){});
     return out;
   }
   /* las de una tanda de la pantalla: las que la vista ya está bajando se esperan y las demás (o las que fallaron) se piden aquí */
@@ -491,7 +515,7 @@
   }
 
   window.PROFASE_CARTERA = {
-    deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
+    deColumnas: deColumnas, desb64: desb64, desTxt: desTxt, abreZ: abreZ, abreU: abreU, abreT: abreT, juntaPartes: juntaPartes, parteDe: parteDe, deParte: deParte, desDoc: desDoc, cache: cache, cacheVarios: cacheVarios, dueno: dueno,
     guardaLuego: guardaLuego, guardaYa: guardaYa, enPar: enPar, enCupo: enCupo, tandas: tandas, PAR: PAR,
     bajaDocs: bajaDocs, docsDe: docsDe, firmas: firmas, uDe: uDe, traeUuids: traeUuids,
     viva: viva, rfcsQueUsan: rfcsQueUsan, adelanta: adelanta, deCasa: deCasa, abreUso: abreUso, usoDe: usoDe, pideTodo: pideTodo, toca: toca, precarga: precarga
