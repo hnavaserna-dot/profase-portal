@@ -379,12 +379,20 @@
     if (qm.data.firma !== qu.data.fm || qa.data.firma !== qu.data.fa || (qs.data.canceladas || []).length !== qu.data.nc) return null;
     return abreUso(qu.data);
   }
+  /* (24-dic-2026; 781) la respuesta de las canceladas en el SAT ya viene dentro de la de los folios que se usan (la base la pide ahí a
+     la misma puerta, cartera_sat, para la misma persona): una consulta menos al abrir. Nada la usaba antes de que llegaran esos folios
+     (ponUso va primero). Si no viene, se pide aparte, como siempre. */
+  function satDe(qu){
+    var d = qu && !qu.error && qu.data && qu.data.sat;
+    return d && Array.isArray(d.canceladas) ? { data: d, error: null } : null;
+  }
   /* lo que pide la pantalla al abrir, además de la cartera (la misma llamada, para no pedirla dos veces); con «uso», también los
      folios que sí se usan (la precarga de fondo no los pide: ella trae los completos) */
   function pideTodo(sb, uso){
     var pide = function(f, a){ try { return Promise.resolve(sb.rpc(f, a)).catch(function(e){ return { error: e }; }); } catch (e) { return Promise.resolve({ error: e }); } };
-    return { marcas: pide('cartera_marcas'), apl: pide('cartera_apl'), sat: pide('cartera_sat', { p: { modo: 'canceladas' } }), can: pide('cartera_can', { p: {} }),
-      uso: uso ? pide('cartera_folios_uso') : null };
+    var u = uso ? pide('cartera_folios_uso') : null, sat = function(){ return pide('cartera_sat', { p: { modo: 'canceladas' } }); };
+    return { marcas: pide('cartera_marcas'), apl: pide('cartera_apl'), sat: u ? u.then(function(q){ return satDe(q) || sat(); }) : sat(), can: pide('cartera_can', { p: {} }),
+      uso: u };
   }
 
   /* (24-dic-2026, revisión nocturna) en cuanto se pica la opción, la vista pide lo primero que la pantalla va a pedir (las firmas, la
