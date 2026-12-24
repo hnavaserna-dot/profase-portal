@@ -284,7 +284,84 @@
   // Una pestaña nueva que todavía no tenga lugar en el menú sale en «Más», para que nunca se pierda
   var MAS = { k: 'mas', t: 'Más', d: 'Pestañas nuevas que todavía no tienen lugar en el menú.', subs: [] };
   var ENT = {};
-  MODS.forEach(function (m) { m.subs.forEach(function (s) { s.m = m; ENT[s.k] = s; }); });
+  /* Menú unificado (Héctor Daniel Nava, 24-dic-2026, 16:40: «tenemos demasiados y no todos se usan. Podemos unificar…
+     Solamente respeta lo de los permisos, quién ve qué»; 16:46: «Hazlo desde este chat; te autorizo»). De 17 módulos y 89
+     opciones a 15 y 62, sin borrar ninguna pantalla ni cambiar quién la ve:
+     - GRUPOS: varias opciones salen en el menú como un solo renglón. Cada una conserva su clave (k) y su botón (v), así que
+       las ligas, el Inicio, la campanita y los recorridos siguen igual, y cada una se enseña con la misma regla de siempre
+       (tiene(): su botón a la vista y menu_sin()). Quien de un grupo solo ve una opción, la ve con su nombre, como antes.
+       «dentro»: la pantalla ya trae sus pestañas (Marketing, Q Chat); las demás llevan la tira de pestañas de arriba (.pm-gt).
+     - Un módulo que a esa persona le queda con un solo renglón abre con un clic, sin tarjeta de submenú.
+     - «oculta»: sigue abriendo por su liga, pero ya no ocupa renglón (Notificaciones: se llega por «Ver todas» de la campanita).
+     No se tocan Cobranza, Comisiones ni Comisiones de dirección. Detalle: docs/claude/menus-y-ux.md de profase-datos. */
+  var GRUPOS = {
+    'mkt-redes': { t: 'Redes', d: 'Lo que miden las redes y los anuncios, lo que se consigue, lo que escriben y lo que cuesta.', dentro: true,
+      de: ['mkt-metricas', 'mkt-resultados', 'mkt-mensajes', 'mkt-costos'] },
+    'qchat-g': { t: 'Q Chat', d: 'El soporte de los sistemas Quo: las conversaciones, los tickets a desarrollo y la eficiencia.', dentro: true,
+      de: ['qchat', 'qchat-tickets', 'qchat-eficiencia'] },
+    'quo-migra': { t: 'Migraciones', d: 'La mudanza de Quo Gold y App a lo nuevo: quién se apuntó y cómo va, al momento.',
+      de: ['quo-mudanzas', 'quo-vivo'] },
+    'tes-seg': { t: 'Seguimiento de cobranza', d: 'Los recordatorios de saldos a los clientes y los reportes de cobranza del periodo.',
+      de: ['recordatorios', 'tes-reportes'] },
+    'tes-bancos': { t: 'Bancos y tarjeta', d: 'El estado de cuenta bancario y los cargos de la tarjeta de crédito de DECOMSA.',
+      de: ['tes-estado-cuenta', 'tes-tdc'] },
+    'rep-cartera': { t: 'Cartera', d: 'La depuración de lo que deben y les deben a los clientes, y su cartera real contra la balanza.',
+      de: ['cartera', 'cartera-real'] },
+    'cen-como': { t: 'Cómo vamos', d: 'Lo que ha hecho el robot con cada cliente y su semáforo mes por mes.',
+      de: ['centauro-comovamos', 'centauro-semaforo'] },
+    'cen-riesgos': { t: 'Riesgos', d: 'Los riesgos fiscales, las canceladas del SAT contra Quo y la lista 69-B.',
+      de: ['centauro-riesgos', 'centauro-canceladas', 'centauro-69b'] },
+    'cen-sat': { t: 'Del SAT', d: 'Lo que el robot baja del SAT de cada cliente: declaraciones, devoluciones, certificados y su ficha.',
+      de: ['centauro-declaraciones', 'centauro-devoluciones', 'centauro-certificados', 'centauro-ficha'] },
+    'est-g': { t: 'Estrategias fiscales', d: 'Marcas registradas, indemnizaciones y premios de cada cliente, año por año.',
+      de: ['est-marcas', 'est-indemnizaciones', 'est-premios'] },
+    'rh-equipo': { t: 'Mi equipo', d: 'Las solicitudes de tu equipo que esperan tu respuesta y quién cubre a quien está fuera.',
+      de: ['por-autorizar', 'coberturas'] },
+    'rh-personal': { t: 'Personal', d: 'Los colaboradores, sus altas y bajas y sus expedientes.',
+      de: ['rh-colaboradores', 'rh-altas', 'rh-expedientes'] },
+    'adm-cot': { t: 'Cotizadores', d: 'Las cotizaciones de DECOMSA y las de PROFASE.',
+      de: ['cotizador', 'cotizador-profase'] },
+    'adm-cambios': { t: 'Cambios y propuestas', d: 'Las propuestas de cambios al portal y las ideas que manda Héctor Nava Ramos, con su autorización.',
+      de: ['cambios', 'propuestas-hnr'] },
+    'adm-usr': { t: 'Usuarios y accesos', d: 'Quién entra al portal: altas, bajas, contraseñas, permisos, accesos y las personas del WorkFlow.',
+      de: ['usuarios', 'usuarios-wf', 'accesos'] },
+    'mul-cot': { t: 'Cotizador y cotizaciones', d: 'Arma una cotización de Multinacional y sigue las que ya se hicieron.',
+      de: ['mul-cotizador', 'mul-cotizaciones'] }
+  };
+  var G_DE = {};
+  Object.keys(GRUPOS).forEach(function (g) { GRUPOS[g].k = g; GRUPOS[g].de.forEach(function (k) { G_DE[k] = g; }); });
+  var OCULTAS = { notificaciones: 1 };
+  (function () {
+    function mod(k) { return MODS.filter(function (m) { return m.k === k; })[0]; }
+    // pasa opciones a otro módulo (al final, en el orden dado); las claves no cambian
+    function pasa(ks, a) {
+      var dest = mod(a); if (!dest) return;
+      ks.forEach(function (k) {
+        MODS.some(function (m) {
+          for (var i = 0; i < m.subs.length; i++) if (m.subs[i].k === k) { dest.subs.push(m.subs.splice(i, 1)[0]); return true; }
+          return false;
+        });
+      });
+    }
+    // acomoda las opciones de un módulo en este orden (las que no se nombran se quedan al final, como estaban)
+    function orden(k, ks) {
+      var m = mod(k); if (!m) return;
+      var pos = function (s) { var i = ks.indexOf(s.k); return i < 0 ? 999 : i; };
+      m.subs = m.subs.map(function (s, i) { return { s: s, i: i }; })
+        .sort(function (a, b) { return pos(a.s) - pos(b.s) || a.i - b.i; }).map(function (x) { return x.s; });
+    }
+    pasa(['videollamada-cliente'], 'clis');                       // Chat queda con una opción: abre con un clic
+    pasa(['auditorias-vax'], 'est');                              // «Auditorías» y «Estrategias fiscales» son el módulo «Fiscal»
+    pasa(['usuarios', 'usuarios-wf', 'accesos'], 'adm');          // «Usuarios» entra a Administración
+    var fis = mod('est');
+    if (fis) { fis.t = 'Fiscal'; fis.d = 'Las estrategias fiscales de cada cliente y la cronología de las auditorías VAX.'; fis.gx = 'est-g'; }
+    orden('cen', ['centauro-comovamos', 'centauro-semaforo', 'centauro-riesgos', 'centauro-canceladas', 'centauro-69b',
+      'centauro-declaraciones', 'centauro-devoluciones', 'centauro-certificados', 'centauro-ficha', 'centauro-boveda', 'centauro-reportes']);
+    orden('adm', ['cajachica', 'cotizador', 'cotizador-profase', 'impi', 'costos-sistemas', 'cambios', 'propuestas-hnr', 'usuarios', 'usuarios-wf', 'accesos']);
+    orden('tes', ['facturacion', 'pagos', 'cobranza', 'recordatorios', 'tes-reportes']);
+    MODS = MODS.filter(function (m) { return m.subs.length > 0; });   // «Auditorías» y «Usuarios» ya no son módulo
+  })();
+  MODS.forEach(function (m) { m.subs.forEach(function (s) { s.m = m; ENT[s.k] = s; if (G_DE[s.k]) s.g = G_DE[s.k]; if (OCULTAS[s.k]) s.oculta = true; }); });
   // Inicio (30-oct-2026, pedido de Daniel): la página de tarjetas de cada quien (ini_tab.js). No va dentro de un
   // módulo: es la casita de arriba del menú, y es donde abre el portal cuando la dirección no pide otra sección.
   var INI = { k: 'inicio', v: 'ini', t: 'Inicio', d: 'Lo que necesita tu atención hoy.', m: { k: 'ini', t: 'PROFASE', d: '' } };
@@ -298,7 +375,7 @@
   function svg(d, cls) { return '<svg class="' + cls + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; }
   var FLECHA = '<path d="m9 6 6 6-6 6"/>';
 
-  var CORTO = { wf: 'Workflow', clis: 'Clientes', msj: 'Chat', agd: 'Agenda', rep: 'Reportes', cen: 'Centauro', est: 'Estrategias', aud: 'Auditorías', bib: 'Biblioteca', adm: 'Admin', usr: 'Usuarios', rh: 'RH', tes: 'Tesorería', quo: 'QUO', mkt: 'Marketing', mul: 'Multi', access: 'Access', ayuda: 'SuperConta (IA)', mas: 'Más' };
+  var CORTO = { wf: 'Workflow', clis: 'Clientes', msj: 'Chat', agd: 'Agenda', rep: 'Reportes', cen: 'Centauro', est: 'Fiscal', aud: 'Auditorías', bib: 'Biblioteca', adm: 'Admin', usr: 'Usuarios', rh: 'RH', tes: 'Tesorería', quo: 'QUO', mkt: 'Marketing', mul: 'Multi', access: 'Access', ayuda: 'SuperConta (IA)', mas: 'Más' };
   // Una sombrita arriba o abajo cuando quedan opciones por deslizar (se va sola al llegar a la orilla)
   var SOMBRAS = 'background:linear-gradient(var(--surface,#fff) 30%,transparent) top/100% 28px no-repeat local,'
     + 'linear-gradient(transparent,var(--surface,#fff) 70%) bottom/100% 28px no-repeat local,'
@@ -398,6 +475,20 @@
     // no caben en el renglón del encabezado (acomodaInfo(), abajo)
     // (.meta.pm-info: le gana a «.meta» de la página, que viene después en el código)
     + '.meta.pm-info{display:none}'
+    // Menú unificado (24-dic-2026): el módulo de un solo renglón es una liga con la misma cara del botón, y la tira de
+    // pestañas de un grupo va pegada abajo del encabezado; se desliza de lado si no cabe y nunca corta un nombre
+    + 'a.pm-mb.pm-dir{text-decoration:none;box-sizing:border-box}a.pm-mb.pm-dir[aria-current="page"]{color:#fff}'
+    + '.pm-mb.pm-dir .pm-av{margin-left:auto}body.pm-mini .pm-mb.pm-dir .pm-av,body.pm-mini .pm-mb.pm-dir .pm-fuera{display:none}'
+    + '.pm-gt{display:none}'
+    + '.pm-gt.pm-con{display:flex;align-items:flex-end;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;padding-top:10px;padding-bottom:0;border-bottom:1px solid var(--line,#DDE3EC)}'
+    + '.pm-gt.pm-con::-webkit-scrollbar{display:none}'
+    + '.pm-gt a{flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box;padding:8px 14px;border-radius:9px 9px 0 0;border-bottom:3px solid transparent;margin-bottom:-1px;font-size:14px;font-weight:600;line-height:1.2;color:var(--muted,#5A6577);text-decoration:none;white-space:nowrap}'
+    + '.pm-gt a:hover{color:var(--ink,#132036);background:rgba(31,56,100,.06)}'
+    + '.pm-gt a[aria-selected="true"]{color:var(--navy,#1F3864);border-bottom-color:var(--accent,#F07A1E);background:var(--accent-soft,#FDEBDC)}'
+    + '.pm-gt a:focus-visible{outline:2px solid var(--accent,#F07A1E);outline-offset:-2px}'
+    + ':root[data-theme="dark"] .pm-gt.pm-con{border-bottom-color:rgba(255,255,255,.16)}'
+    + ':root[data-theme="dark"] .pm-gt a{color:#A9BBD8}:root[data-theme="dark"] .pm-gt a:hover{color:#fff;background:rgba(255,255,255,.08)}'
+    + ':root[data-theme="dark"] .pm-gt a[aria-selected="true"]{color:#fff;background:rgba(240,122,30,.2)}'
     + '.meta.pm-info.pm-con{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:14px;row-gap:0;font-size:12.5px;color:var(--muted,#5A6577)}.pm-info>*{margin:6px 0}'
     // para que el encabezado quepa en un renglón (acomodaInfo(), abajo): primero lo estático, al último el texto del signo
     + 'header.band.pm-sin-chicos .pt-chicos,header.band.pm-sin-lema .brandtxt,header.band.pm-sin-modulo .pm-crumb{display:none!important}'
@@ -405,7 +496,7 @@
     + 'header.band.pm-apretado .pm-tit h1{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:normal;word-break:normal;line-height:1.15}'
     + '@media (prefers-reduced-motion:reduce){.pm-side,.pm-car,.pm-pie svg{transition:none}}';
 
-  var sw, side, lista, hdr, titulo, crumb, pendiente = 0, listo = false, quoObs = null, hecho = '', cerrarAlPintar = false;
+  var sw, side, lista, hdr, titulo, crumb, gt = null, gtHecho = '', pendiente = 0, listo = false, quoObs = null, hecho = '', cerrarAlPintar = false;
   // Mientras el recorrido general (bienvenida_tab.js) explica un módulo, su tarjeta se queda abierta aunque el mouse
   // salga del menú o se pique «Siguiente» (ver ensena() y suelta(), abajo)
   var retiene = false;
@@ -485,6 +576,75 @@
     if (s.p && b.dataset.avisos) { try { return +(JSON.parse(b.dataset.avisos) || {})[s.p] || 0; } catch (e) { return 0; } }
     return +b.dataset.aviso || 0;
   }
+  // Menú unificado (24-dic-2026): la última opción abierta de cada grupo (para que su renglón regrese a la misma)
+  var ULT = {};
+  try { ULT = JSON.parse(store.get('portal.menu.grupos') || '{}') || {}; } catch (e) { ULT = {}; }
+  // Los renglones del menú de un módulo: uno por opción suelta o por grupo, con las opciones de ese grupo que la persona sí
+  // ve. Con una sola a la vista el renglón es esa opción, con su nombre de siempre.
+  function filas(subs) {
+    var out = [], porG = {};
+    subs.forEach(function (s) {
+      if (s.oculta) return;
+      var g = s.g && GRUPOS[s.g];
+      if (!g) { out.push({ s: s, de: [s] }); return; }
+      if (porG[s.g]) { porG[s.g].de.push(s); return; }
+      out.push(porG[s.g] = { g: g, de: [s] });
+    });
+    out.forEach(function (f) {
+      if (!f.g) return;
+      if (f.de.length === 1) { f.s = f.de[0]; f.g = null; return; }
+      var u = ULT[f.g.k];
+      f.s = f.de.filter(function (s) { return s.k === u; })[0] || f.de[0];
+    });
+    return out;
+  }
+  // Los pendientes de un renglón: los de sus opciones, sin contar dos veces el mismo botón
+  function avisoFila(f) {
+    var visto = {}, n = 0;
+    f.de.forEach(function (s) {
+      var b = boton(s.v); if (!b) return;
+      if (s.p && b.dataset.avisos) { n += avisoDe(s); return; }
+      if (visto[s.v]) return;
+      visto[s.v] = 1; n += avisoDe(s);
+    });
+    return n;
+  }
+  // Las opciones del grupo de la sección abierta que esta persona ve (para la tira de pestañas); vacío si no hay tira
+  function delGrupo(act) {
+    var g = act && act.g && GRUPOS[act.g];
+    if (!g || g.dentro || !act.m || !act.m.subs) return [];
+    var l = act.m.subs.filter(function (s) { return s.g === act.g && !s.oculta && tiene(s); });
+    return l.length > 1 ? l : [];
+  }
+  // La tira de pestañas de un grupo, pegada abajo del encabezado (y de «Datos al…» cuando está)
+  function pintaTira(act) {
+    if (!hdr) return;
+    var l = delGrupo(act), h = '';
+    if (l.length) h = l.map(function (s) {
+      var n = avisoDe(s);
+      return '<a href="#' + esc(s.k) + '" data-k="' + esc(s.k) + '" role="tab" aria-selected="' + (s === act) + '">' + esc(nombre(s))
+        + (n > 0 ? '<span class="pm-av" aria-label="' + n + ' pendientes">' + n + '</span>' : '') + '</a>';
+    }).join('');
+    if (!gt) {
+      if (!h) return;
+      gt = document.createElement('nav');
+      gt.className = 'wrap pm-gt'; gt.setAttribute('role', 'tablist');
+      gt.addEventListener('click', function (e) {
+        var a = e.target.closest('a[data-k]');
+        if (a) { e.preventDefault(); ir(a.dataset.k); }
+      });
+    }
+    var ancla = hdr.nextElementSibling && hdr.nextElementSibling.classList.contains('pm-info') ? hdr.nextElementSibling : hdr;
+    if (ancla.nextElementSibling !== gt) ancla.parentNode.insertBefore(gt, ancla.nextSibling);
+    if (h === gtHecho) return;
+    gtHecho = h;
+    gt.innerHTML = h; gt.classList.toggle('pm-con', !!h);
+    if (h) {
+      gt.setAttribute('aria-label', GRUPOS[act.g].t);
+      var on = gt.querySelector('[aria-selected="true"]');
+      if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* se queda donde está */ } }
+    }
+  }
   // Las opciones que salen de lo que dice la base (Estrategias fiscales: los tipos que agrega la Dirección y «+ Agregar tipo
   // de estrategia»): se agregan al final de su módulo y, si se vuelven a poner, cambian las de antes. Una opción así trae su
   // clave (k), su botón (v), su pestaña (p), su nombre (t) y su descripción (d).
@@ -496,6 +656,7 @@
       if (!s || !s.k || !s.v || ENT[s.k]) return;
       var x = { k: String(s.k), v: String(s.v), t: String(s.t || s.k), d: s.d ? String(s.d) : '', extra: true, m: m };
       if (s.p) x.p = String(s.p);
+      if (m.gx) x.g = m.gx;   // las de Estrategias fiscales van en su grupo (menú unificado)
       m.subs.push(x); ENT[x.k] = x;
     });
     hecho = ''; if (lista) luego();
@@ -518,6 +679,7 @@
     }
     if (s.p) b.dataset.sub = s.p;   // el menú ya dice cuál; la pantalla abre esa pestaña (abajo)
     b.click();
+    if (s.g && ULT[s.g] !== s.k) { ULT[s.g] = s.k; store.set('portal.menu.grupos', JSON.stringify(ULT)); }
     if (s.p) { try { var fp = (window.PROFASE_SUB || {})[s.v]; if (typeof fp === 'function') fp(s.p); } catch (e) { /* se queda en la que tenga */ } }
     listo = true; quitaCarga();
     if (movil()) abre(false);
@@ -540,6 +702,19 @@
     modulos().forEach(function (x) {
       var m = x.m, on = !!act && x.subs.indexOf(act) >= 0, open = on || abiertos[m.k] === true;
       var av = x.subs.some(function (s) { return avisoDe(s) > 0; });
+      var fl = filas(x.subs);
+      if (!fl.length) return;   // solo le quedan opciones que no ocupan renglón
+      if (fl.length === 1) {
+        // un solo renglón: el módulo abre con un clic, sin tarjeta de submenú (menú unificado, 24-dic-2026)
+        var u = fl[0].s, nu = avisoFila(fl[0]);
+        h += '<div class="pm-mod pm-uno' + (on ? ' on' : '') + (av ? ' con-aviso' : '') + '" data-m="' + esc(m.k) + '">'
+          + (u.url ? '<a class="pm-mb pm-dir" href="' + esc(u.url) + '" target="_blank" rel="noopener noreferrer" data-k="' + esc(u.k) + '" data-url="1" aria-label="' + esc(m.t) + ' (se abre en otra pestaña)">'
+            : '<a class="pm-mb pm-dir" href="#' + esc(u.k) + '" data-k="' + esc(u.k) + '" aria-label="' + esc(m.t) + '"' + (on ? ' aria-current="page"' : '') + '>')
+          + svg(IC[m.k] || IC.mas, 'pm-ic')
+          + '<span class="pm-lbl"><span class="pm-lg">' + esc(m.t) + (u.url ? '<span class="pm-fuera" aria-hidden="true"> ↗</span>' : '') + '</span><span class="pm-ct">' + esc(CORTO[m.k] || m.t) + '</span></span>'
+          + (nu > 0 ? '<span class="pm-av" aria-label="' + nu + ' pendientes">' + nu + '</span>' : '') + '</a></div>';
+        return;
+      }
       // el módulo de la sección abierta se queda abierto aunque luego se elija otro, hasta que lo cierren
       if (on && abiertos[m.k] !== true) { abiertos[m.k] = true; guarda = true; }
       h += '<div class="pm-mod' + (on ? ' on' : '') + (av ? ' con-aviso' : '') + '" data-m="' + m.k + '" data-open="' + open + '">'
@@ -547,13 +722,14 @@
         + '<button type="button" class="pm-mb" aria-expanded="' + open + '" aria-label="' + esc(m.t) + '">' + svg(IC[m.k] || IC.mas, 'pm-ic')
         + '<span class="pm-lbl"><span class="pm-lg">' + esc(m.t) + '</span><span class="pm-ct">' + esc(CORTO[m.k] || m.t) + '</span></span>' + svg(FLECHA, 'pm-car') + '</button>'
         + '<div class="pm-subs"><div class="pm-fly" aria-hidden="true">' + esc(m.t) + '<span class="pm-fd">' + esc(m.d || '') + '</span></div><ul class="pm-sl">'
-        + x.subs.map(function (s) {
-          var n = avisoDe(s);
+        + fl.map(function (f) {
+          // un renglón por opción o por grupo (f.g): el grupo abre la última de sus opciones que se usó
+          var s = f.s, n = avisoFila(f), es = f.de.indexOf(act) >= 0, tx = f.g ? f.g.t : nombre(s), dx = f.g ? f.g.d : s.d;
           // una opción con url (Quo Lexita, 26-nov-2026) es una liga que se abre en otra pestaña
           var ah = s.url ? '<li><a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer" data-k="' + esc(s.k) + '" data-url="1">'
-            : '<li><a href="#' + esc(s.k) + '" data-k="' + esc(s.k) + '"' + (s === act ? ' aria-current="page"' : '') + '>';
-          return ah + esc(nombre(s)) + (s.url ? '<span class="pm-fuera" aria-label="se abre en otra pestaña"> ↗</span>' : '')
-            + (n > 0 ? '<span class="pm-av" aria-label="' + n + ' pendientes">' + n + '</span>' : '') + (s.d ? '<span class="pm-sd">' + esc(s.d) + '</span>' : '') + '</a></li>';
+            : '<li><a href="#' + esc(s.k) + '" data-k="' + esc(s.k) + '"' + (f.g ? ' data-g="' + esc(f.g.k) + '"' : '') + (es ? ' aria-current="page"' : '') + '>';
+          return ah + esc(tx) + (s.url ? '<span class="pm-fuera" aria-label="se abre en otra pestaña"> ↗</span>' : '')
+            + (n > 0 ? '<span class="pm-av" aria-label="' + n + ' pendientes">' + n + '</span>' : '') + (dx ? '<span class="pm-sd">' + esc(dx) + '</span>' : '') + '</a></li>';
         }).join('') + '</ul></div></div>';
     });
     if (h) h = '<div class="pm-mod' + (act === INI ? ' on' : '') + '"><button type="button" class="pm-mb pm-inicio" title="Inicio" aria-label="Inicio"' + (act === INI ? ' aria-current="page"' : '') + '>' + svg(IC.home, 'pm-ic') + '<span class="pm-lbl">Inicio</span></button></div>' + h;
@@ -575,8 +751,11 @@
       } else { side.classList.remove('pm-fly-on'); recoloca(); }
     }
     cerrarAlPintar = false;
+    pintaTira(act);
     if (act) {
-      crumb.textContent = act.m.t;
+      // con tira de pestañas, arriba de la sección va también el nombre de su grupo («CENTAURO › RIESGOS»)
+      var ct = act.m.t + (delGrupo(act).length ? ' › ' + GRUPOS[act.g].t : '');
+      if (crumb.textContent !== ct) crumb.textContent = ct;
       var t = nombre(act);
       if (titulo.textContent !== t) titulo.textContent = t;
       document.title = t + ' · Portal PROFASE';
@@ -905,7 +1084,7 @@
   // completo o ☰ del celular) para iluminarla. No cambia de pantalla ni de sección.
   function datosModulos() {
     return modulos().map(function (x) {
-      return { k: x.m.k, t: x.m.t, d: x.m.d || '', subs: x.subs.map(function (s) { return { k: s.k, t: nombre(s), d: s.d || '', v: s.v }; }) };
+      return { k: x.m.k, t: x.m.t, d: x.m.d || '', subs: x.subs.filter(function (s) { return !s.oculta; }).map(function (s) { return { k: s.k, t: nombre(s), d: s.d || '', v: s.v, g: s.g && GRUPOS[s.g] ? GRUPOS[s.g].t : '' }; }) };
     });
   }
   function ensena(k) {
@@ -918,7 +1097,7 @@
       m.classList.add('fly'); side.classList.add('pm-fly-on');
       colocaTarjeta(m);
       avisaMenu('pm-fly');
-      return m.querySelector('.pm-subs');
+      return m.querySelector('.pm-subs') || m;   // un módulo de un clic no tiene tarjeta: se ilumina él
     }
     if (movil()) abre(true);
     m.dataset.open = 'true';
