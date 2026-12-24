@@ -335,6 +335,26 @@
   }
   P.escondeGuardando = escondeGuardando;
 
+  /* ---- El marco de una pantalla entra a la página hasta que se abre (revisión nocturna del 24-dic-2026) Al entrar, la vista
+     ponía de una vez los marcos (iframe) vacíos de todas las pantallas, unos 60, y el navegador le arma a cada uno su propia
+     página en blanco: 0.2 s de cada entrada en la laptop y 0.8 en el celular, y su memoria, aunque ese día no se abran.
+     marcoLuego(caja) regresa lo que se pone en su lugar (una marca que no se ve) y guarda la caja con su marco aparte; en
+     cuanto a su marco se le pone «src» (lo primero que hace cada pestaña al abrirse), la caja entra en ese mismo lugar, ya con
+     su dirección. La pestaña sigue usando su caja y su marco igual que siempre (getAttribute, style, addEventListener). Si
+     la caja trae otra cosa, más de un marco o uno que ya tiene dirección, entra de una vez, como antes. ---- */
+  function marcoLuego(caja) {
+    try {
+      var fs = caja.querySelectorAll('iframe'), f = fs[0];
+      if (fs.length !== 1 || caja.firstElementChild !== f || caja.children.length !== 1 || f.getAttribute('src') || caja.isConnected) return caja;
+      var marca = document.createComment('esta pantalla entra al abrirse'), src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+      var entra = function () { delete f.setAttribute; delete f.src; if (marca.parentNode) marca.replaceWith(caja); };
+      f.setAttribute = function (k, v) { Element.prototype.setAttribute.call(f, k, v); if (String(k).toLowerCase() === 'src') entra(); };
+      Object.defineProperty(f, 'src', { configurable: true, enumerable: true, get: function () { return src.get.call(f); }, set: function (v) { src.set.call(f, v); entra(); } });
+      return marca;
+    } catch (e) { return caja; }
+  }
+  P.marcoLuego = marcoLuego;
+
   /* ---- Pestañas que guardan lo acomodado (revisión nocturna del 28-nov-2026; docs/revision-nocturna.md, «Lo más
      importante»). Lo mismo que escondeGuardando (arriba), pero para las pestañas de adentro de una pantalla: «Comprobar real»
      medía cada noche que al pasar de una pestaña a otra con una tabla grande (Variaciones / Movimientos › «Resueltas» y
