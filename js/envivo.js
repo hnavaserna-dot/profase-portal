@@ -4,7 +4,8 @@
    - PROFASE_ENVIVO.cliente(o): en Quo Contabilita, Facturita, Nominita o la casa, con el «sí» del cliente. Manda lo que se
      ve en ESA pestaña de Quo (rrweb: la página, nunca la pantalla de la computadora), con las contraseñas y lo delicado
      tapado, por el canal privado de la sala que abrió el CRM. Si el cliente lo deja, quien lo atiende pica y escribe por él;
-     lo que timbra, cancela, borra, manda o paga se le pregunta antes, cada vez.
+     lo que guarda (24-dic-2026: soporte dejó un anticipo de prueba en los datos de una clienta), timbra, cancela, borra, manda o paga se
+     le pregunta antes, cada vez.
    - PROFASE_ENVIVO.agente(o): en el CRM (QUO › Conversaciones). Pinta la pantalla del cliente tal cual (en un marco sin
      scripts), señala con su puntero y, con permiso, la mueve.
    Nada se graba ni se guarda: pasa por el canal y se pinta. El canal solo lo conocen el cliente (después de su «sí») y quien
@@ -144,7 +145,7 @@
   var ACC_DEBIL = '[onclick],[tabindex]:not([tabindex="-1"]),tr,li';
   var CERRAR_DIALOGO = /^(cancelar|no|cerrar|regresar|atras|volver|seguir|×|✕|x)$/;
   var PELIGRO = new RegExp('\\b(' + [
-    'timbrar', 'timbra', 'timbrala', 'timbralo', 'cancelar', 'cancela', 'cancelala', 'borrar', 'borra', 'borralo', 'eliminar', 'elimina',
+    'guardar', 'guarda', 'guardarla', 'guardarlo', 'grabar', 'registrar', 'registra', 'timbrar', 'timbra', 'timbrala', 'timbralo', 'cancelar', 'cancela', 'cancelala', 'borrar', 'borra', 'borralo', 'eliminar', 'elimina',
     'dar de baja', 'baja', 'enviar', 'envia', 'enviarla', 'mandar', 'manda', 'mandarla', 'pagar', 'paga', 'pagado', 'cobrar', 'cobra',
     'autorizar', 'autoriza', 'aplicar', 'aplica', 'contabilizar', 'contabiliza', 'reabrir', 'reabre', 'desbloquear', 'desbloquea',
     'suspender', 'suspende', 'desactivar', 'desactiva', 'sustituir', 'sustituye', 'importar', 'importa', 'quitar', 'quita',
@@ -301,7 +302,7 @@
       } else if (!quiere && E.seAbrio) {                                // ya contestó o ya entró: se vuelve a poner chica
         abre(false); E.seAbrio = false;
       }
-      ui.pc.querySelector('b').textContent = E.quien + ' pide mover tu pantalla para enseñarte. Lo que timbre, cancele o borre te lo pregunta antes.';
+      ui.pc.querySelector('b').textContent = E.quien + ' pide mover tu pantalla para enseñarte. Lo que guarde, timbre, cancele o borre te lo pregunta antes.';
       ui.puNom.textContent = E.quien;
     }
     ui.alClic = function (a) {
