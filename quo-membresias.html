@@ -1848,6 +1848,7 @@ const MODULOS=[
   {id:'cqg',      label:'Cobros por confirmar'},
   {id:'cqk',      label:'Tipos de cuenta'},
   {id:'cqi',      label:'Información de las cuentas'},   // lo que tenemos de cada cuenta, solo números (orden de las cuentas 4 de 5, 15-dic-2026): solo la dirección   // externo, interno con cuenta o interno sin cuenta (Fernando Cadengo, 3-dic-2026): solo la dirección
+  {id:'cqb',      label:'Quién abrió qué cuenta'},   // quién de la casa abrió la empresa de un cliente de fuera (R5, 25-dic-2026): solo la dirección
   {id:'cqt',      label:'Para timbrar'},   // los RFC traídos de la Facturita de antes que todavía no pueden timbrar (3-dic-2026): solo la dirección   // lo que paga cada cuenta que vino de Gold (575, 29-nov-2026): solo a quien la base se la da
   {id:'panel',    label:'Panel', mas:true},
   {id:'clientes', label:'Padrón y grupos', mas:true},
@@ -1863,7 +1864,7 @@ const MODULOS=[
    antes, data-vista, __cqkAbre, __cqtAbre, abren lo mismo); quién ve cada una no cambia (modVe). «Te toca» de Pendientes es la
    pila «Te toca» de Tipos de cuenta. Un grupo sin pestañas que ver no sale. */
 const GRUPOS=[
-  {id:'cuentas',    label:'Cuentas',    tabs:['cq','cqk','cqi','clientes','cqu']},
+  {id:'cuentas',    label:'Cuentas',    tabs:['cq','cqk','cqi','cqb','clientes','cqu']},
   {id:'pendientes', label:'Pendientes', tabs:[{v:'cqk', pila:'toca', label:'Te toca'},'cqt']},
   {id:'cobranza',   label:'Cobranza',   tabs:['pagos','cqg','ingresos','precios','panel']},
   {id:'ventas',     label:'Ventas',     tabs:['cqp','cotizaciones','cqs']}
@@ -6310,7 +6311,7 @@ function cqDescApaga(x){
 }
 function cqComoSeLee(){
   abrirModal('Cómo se lee esta pantalla', 'Clientes Quo junta en un solo lugar a cada cliente de los sistemas Quo.',
-    '<p><b>Arriba, cuatro grupos</b>: <b>Cuentas</b> (Clientes Quo, Tipos de cuenta, Información de las cuentas, Padrón y grupos y Usuarios de las cuentas), <b>Pendientes</b> («Te toca» de Tipos de cuenta y Para timbrar), <b>Cobranza</b> (Pagos y vigencia, Cobros por confirmar, Ingresos, Precios y Panel) y <b>Ventas</b> (Prospectos, Cotizaciones y Solicitudes de la página). Pica un grupo y abajo salen sus pestañas; cada quien ve solo las que ya veía.</p>'+
+    '<p><b>Arriba, cuatro grupos</b>: <b>Cuentas</b> (Clientes Quo, Tipos de cuenta, Información de las cuentas, Quién abrió qué cuenta, Padrón y grupos y Usuarios de las cuentas), <b>Pendientes</b> («Te toca» de Tipos de cuenta y Para timbrar), <b>Cobranza</b> (Pagos y vigencia, Cobros por confirmar, Ingresos, Precios y Panel) y <b>Ventas</b> (Prospectos, Cotizaciones y Solicitudes de la página). Pica un grupo y abajo salen sus pestañas; cada quien ve solo las que ya veía.</p>'+
 '<p><b>Las pilas</b> dicen qué atender hoy: vencidos, los que vencen en 30 días, pagos sin comprobante, prospectos'+(COT?' y cotizaciones sin respuesta':'')+', lo que falta ligar y los que están al corriente. Pica una para ver solo esos; otra vez, para quitarlo.</p>'+
     '<p><b>Interno, Externo o Sin ligar</b>: el tipo de cada membresía sale de su cuenta de Quo en «Tipos de cuenta» (ya no se captura en «Editar datos»: ahí está «Se cambia en Tipos de cuenta»). La membresía sin su cuenta sale «Sin ligar» y va en «Ligar a su cuenta»; la que se capturó a mano distinta a su cuenta va en «Tipo distinto», para revisarla una vez.</p>'
     +'<p><b>Cada renglón</b> es una membresía (lo que se le cobra), una cuenta de Quo que todavía no tiene membresía, una cuenta que se registró sola y paga en línea, '+(COT?'una cotización sin cliente o ':'')+'una solicitud de la página de venta.</p>'
@@ -8878,6 +8879,143 @@ window.__cqiAbre=function(pila){
   return true;
 };
 
+/* ---------- «Quién abrió qué cuenta» (R5; Héctor Daniel Nava, 25-dic-2026: «Si a todo») ----------
+   Quién de la casa abrió la empresa de un cliente de fuera en Quo Contabilita o Quo Facturita: un renglón por persona, día, cuenta y
+   sistema, con cuántas empresas y a qué horas. Lo anota la base de Quo (99_z7_aperturas.sql) y llega por la función quo-clientes
+   (acción abre_lista). No dice qué se hizo, solo que se abrió. Solo la dirección; nadie lo cambia. */
+const CQB={ d:null, err:'', prom:null, pila:'', q:'', dias:30, f:{sis:[], quien:[], como:[]}, ui:null, fx:null, pg:null };
+let CQB_LISTA=[];
+const CQB_COMO={ direccion:'Dirección', despacho:'Despacho' };
+function cqbHoy(menos){ const d=new Date(Date.now()-(menos||0)*864e5); return d.toLocaleDateString('en-CA', {timeZone:'America/Monterrey'}); }
+const CQB_PS=[
+  {k:'hoy',  t:'Hoy',               d:'Lo que alguien de la casa abrió hoy.', tono:'naranja', f:function(x){ return x.dia===cqbHoy(0); }},
+  {k:'sem',  t:'Últimos 7 días',    d:'De hoy a hace una semana.', tono:'azul', f:function(x){ return x.dia>=cqbHoy(6); }},
+  {k:'dir',  t:'Abrió la dirección', d:'Quien ve todas las cuentas de fuera por ser de la dirección.', tono:'violeta', f:function(x){ return x.como==='direccion'; }},
+  {k:'desp', t:'Abrió el despacho', d:'Gente del despacho en las cuentas que le dieron acceso.', tono:'verde', f:function(x){ return x.como==='despacho'; }}];
+function cqbCarga(forzar){
+  if(CQB.d && !forzar) return Promise.resolve(CQB.d);
+  if(CQB.prom && !forzar) return CQB.prom;
+  const pr=CQB.prom=cqaPide({accion:'abre_lista', dias:CQB.dias}).then(function(d){ CQB.d={ desde:d.desde||null, total:Number(d.total)||0, L:d.lista||[] }; CQB.err=''; return CQB.d; })
+    .catch(function(e){ CQB.err=cqaFalla(e, 'traer quién abrió qué cuenta'); throw e; })
+    .finally(function(){ if(CQB.prom===pr) CQB.prom=null; });
+  return pr;
+}
+function cqbVis(){
+  const q=String(CQB.q||'').trim().toLowerCase(), pl=CQB_PS.find(function(z){ return z.k===CQB.pila; }), f=CQB.f, B=(CQB.d&&CQB.d.L)||[];
+  let num=ctaBuscaNum(CQB.q); if(num && !B.some(function(x){ return ctaCoincide(x.cuenta_id, num); })) num=null;
+  return B.filter(function(x){
+    if(num && !ctaCoincide(x.cuenta_id, num)) return false;
+    if(pl && !pl.f(x)) return false;
+    if(f.sis.length && f.sis.indexOf(x.sistema)<0) return false;
+    if(f.quien.length && f.quien.indexOf(x.quien)<0) return false;
+    if(f.como.length && f.como.indexOf(x.como)<0) return false;
+    if(!num && q && (x.quien+' '+x.cuenta_id+' '+(x.cuenta||'')+' '+(x.empresas||[]).join(' ')).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  });
+}
+function cqbVista(v){
+  if(!v.querySelector('#cqb-root')){
+    if(CQB.fx){ try{ CQB.fx.destruye(); }catch(e){} CQB.fx=null; }
+    v.innerHTML='<div id="cqb-root"><div id="cqb-barra"></div><div id="cqb-aviso" class="cq-aviso" role="status" hidden></div><div id="cqb-pilas"></div>'
+      +'<section class="card cq-card" id="cqb-card"><div class="card-head"><h2 id="cqb-tit">Quién abrió qué cuenta</h2><span id="cqb-n" class="hint"></span></div>'
+      +'<div id="cqb-tot" class="cq-mu cqi-tot" style="padding:8px 16px 0"></div>'
+      +'<div class="tablescroll"><table class="cq-t" id="cqb-t"><thead><tr><th>Día</th><th>Quién</th><th>Cuenta</th><th>Sistema</th><th>Cómo entró</th><th>Empresas</th><th>De</th><th>A</th></tr></thead>'
+      +'<tbody id="cqb-tb"></tbody></table></div><nav class="pgn" id="cqb-pg"></nav></section></div>';
+    cqbBarra();
+  }
+  if(!CQ.d && !CQ.cargando) cqCarga();
+  if(CQ.d && cqAdmin() && !CQB.d && !CQB.prom) cqbCarga().then(cqbPinta, cqbPinta);
+  cqbPinta();
+}
+function cqbBarra(){
+  const xl=document.createElement('button'); xl.type='button'; xl.className='btn'; xl.setAttribute('data-excel',''); xl.textContent='Excel';
+  xl.onclick=function(){ cqbExcel(xl); };
+  const mk=function(t, fn){ const b=document.createElement('button'); b.type='button'; b.className='btn'; b.textContent=t; b.onclick=fn; return b; };
+  const L=function(){ return (CQB.d&&CQB.d.L)||[]; };
+  const op=function(k, m){ const c={}; L().forEach(function(x){ c[x[k]]=(c[x[k]]||0)+1; }); return Object.keys(c).sort().map(function(z){ return {v:z, t:String((m&&m[z])||z).toUpperCase(), n:c[z]}; }); };
+  const trae=function(n){ return function(){ CQB.dias=n; CQB.d=null; CQB.err=''; cqbCarga(true).then(cqbPinta, cqbPinta); cqbPinta(); }; };
+  CQB.ui=window.PROFASE_PILAS.barra(document.getElementById('cqb-barra'), {
+    caja:true,
+    buscar:{ id:'cqb-q', placeholder:'Persona, cuenta (número o nombre) o empresa', alEscribir:function(q){ CQB.q=q; if(CQB.pg) CQB.pg.inicio(); cqbPinta(); } },
+    filtros:{ grupos:[{ t:'QUIÉN ABRIÓ QUÉ CUENTA', campos:[
+        { k:'quien', t:'QUIÉN', tipo:'varios', lista:true, opciones:function(){ return op('quien'); }, valor:function(){ return CQB.f.quien; }, pon:function(v){ CQB.f.quien=v; } },
+        { k:'sis', t:'SISTEMA', tipo:'varios', lista:true, opciones:function(){ return op('sistema', {contabilita:'Quo Contabilita', facturita:'Quo Facturita'}); }, valor:function(){ return CQB.f.sis; }, pon:function(v){ CQB.f.sis=v; } },
+        { k:'como', t:'CÓMO ENTRÓ', tipo:'varios', lista:true, opciones:function(){ return op('como', CQB_COMO); }, valor:function(){ return CQB.f.como; }, pon:function(v){ CQB.f.como=v; } }]}],
+      cambio:function(){ if(CQB.pg) CQB.pg.inicio(); cqbPinta(); }, limpiar:function(){ CQB.f={sis:[], quien:[], como:[]}; },
+      resultados:function(){ return 'VER '+cqbVis().length+' RENGLONES'; } },
+    botones:[xl],
+    mas:[[mk('‹ Clientes Quo', function(){ vista='cq'; render(); window.scrollTo(0,0); })],
+         [mk('Últimos 30 días', trae(30)), mk('Últimos 90 días', trae(90)), mk('Todo el año', trae(400)), mk('Volver a traer lo de Quo', function(){ trae(CQB.dias)(); })]] });
+  CQB.fx=CQB.ui && CQB.ui.f;
+  try{ if(window.PROFASE_MARCA && PROFASE_MARCA.empareja) PROFASE_MARCA.empareja(); }catch(e){}
+  CQB.pg=window.PROFASE_PAGINAS.crea({ donde:document.getElementById('cqb-pg'), clave:'clientes-quo-abrio', nombre:'Renglones', arriba:document.getElementById('cqb-card'), cambio:cqbTabla });
+}
+function cqbPinta(){
+  const root=document.getElementById('cqb-root'); if(!root) return;
+  const av=document.getElementById('cqb-aviso'), ad=cqAdmin(), err=CQ.err||CQB.err;
+  if(CQ.d && !ad){ av.hidden=false; av.className='cq-aviso mal'; av.textContent='Tu usuario no ve «Quién abrió qué cuenta». Qué hacer: pídeselo a la dirección.'; root.querySelector('#cqb-card').hidden=true; return; }
+  if(CQ.d && ad && !CQB.d && !CQB.prom && !CQB.err) cqbCarga().then(cqbPinta, cqbPinta);
+  av.hidden=false; av.className='cq-aviso';
+  if(err && !CQB.d){ av.className='cq-aviso mal'; av.innerHTML=esc(err)+' <button type="button" class="btn sm" id="cqb-otra">Volver a intentar</button>';
+    document.getElementById('cqb-otra').onclick=function(){ CQB.err=''; cqbCarga(true).then(cqbPinta, cqbPinta); cqbPinta(); }; }
+  else if(!CQB.d) av.textContent='Trayendo de Quo quién abrió qué cuenta…';
+  else av.textContent=(CQB.d.desde?'Se anota desde el '+cqFecha(CQB.d.desde)+'; aquí, los últimos '+CQB.dias+' días.':'Se empieza a anotar desde hoy: el primer renglón sale cuando alguien de la casa abra la empresa de un cliente de fuera.')
+    +' Dice quién la abrió, no qué hizo. Se guarda 13 meses.'+(CQB.d.total>CQB.d.L.length?' Se ven los '+CQB.d.L.length.toLocaleString('es-MX')+' más nuevos de '+CQB.d.total.toLocaleString('es-MX')+'.':'');
+  const b=(CQB.d&&CQB.d.L)||[];
+  window.PROFASE_PILAS.pinta(document.getElementById('cqb-pilas'), {
+    titulo:'Tu trabajo · quién abrió qué', meta:CQB.d?cqbTotales(b):'',
+    pilas:CQB.d?CQB_PS.map(function(z){ return {k:z.k, t:z.t, d:z.d, tono:z.tono, n:b.filter(z.f).length, on:CQB.pila===z.k}; }):[],
+    alPicar:function(k){ CQB.pila=CQB.pila===k?'':k; if(CQB.pg) CQB.pg.inicio(); cqbPinta(); } });
+  const pl=CQB_PS.find(function(z){ return z.k===CQB.pila; });
+  document.getElementById('cqb-tit').textContent=pl?pl.t:'Quién abrió qué cuenta';
+  CQB_LISTA=cqbVis();
+  if(CQB.fx){ try{ CQB.fx.pinta(); }catch(e){} }
+  cqbTabla();
+}
+function cqbTotales(L){
+  const p={}, c={}; let n=0; L.forEach(function(x){ p[x.quien]=1; c[x.cuenta_id]=1; n+=Number(x.n)||0; });
+  return Object.keys(p).length+' personas · '+Object.keys(c).length+' cuentas · '+n.toLocaleString('es-MX')+' empresas abiertas';
+}
+function cqbTabla(){
+  const tb=document.getElementById('cqb-tb'); if(!tb) return;
+  const L=CQB_LISTA, pag=CQB.pg?CQB.pg.corta(L):L;
+  document.getElementById('cqb-n').textContent=CQB.d?L.length+' de '+CQB.d.L.length:'';
+  document.getElementById('cqb-tot').textContent=CQB.d?cqbTotales(L):'';
+  if(!CQB.d){ tb.innerHTML='<tr><td colspan="8" class="cq-vacio">'+(CQB.err?esc(CQB.err):'Trayendo de Quo…')+'</td></tr>'; return; }
+  if(!L.length){ tb.innerHTML='<tr><td colspan="8" class="cq-vacio">'+(CQB.d.L.length?'Ninguno con lo que buscaste. Qué hacer: quita algún filtro o pica otra vez la pila.':'Todavía nadie de la casa ha abierto la empresa de un cliente de fuera en estos días. No hay nada que hacer.')+'</td></tr>'; return; }
+  tb.innerHTML=pag.map(function(x){
+    const e=x.empresas||[], mas=(Number(x.n)||0)-e.length;
+    return '<tr><td data-orden="'+esc(x.dia)+'">'+esc(cqFecha(x.dia))+'</td><td>'+esc(x.quien)+'</td><td>'+ctaHtml(x.cuenta_id, {nombre:x.cuenta||''})+'</td>'
+      +'<td>Quo '+(x.sistema==='facturita'?'Facturita':'Contabilita')+'</td><td>'+esc(CQB_COMO[x.como]||x.como)+'</td>'
+      +'<td data-orden="'+(Number(x.n)||0)+'"><div style="min-width:230px"><b>'+esc(x.n)+'</b> <span class="cq-mu" title="'+esc(e.join(' · '))+'">'+esc(e.slice(0,3).join(' · '))+(mas+Math.max(0, e.length-3)>0?' y '+(mas+Math.max(0, e.length-3))+' más':'')+'</span></div></td>'
+      +'<td class="num">'+esc(x.desde)+'</td><td class="num">'+esc(x.hasta)+'</td></tr>';
+  }).join('');
+}
+
+async function cqbExcel(b){
+  const L=window.PROFASE_ORDEN&&PROFASE_ORDEN.lista?PROFASE_ORDEN.lista(document.getElementById('cqb-t'), CQB_LISTA):CQB_LISTA;
+  b.disabled=true;
+  try{
+    const MK=window.PROFASE_MARCA, EX=await MK.excelJS(), wb=MK.libro(EX, 'Quién abrió qué cuenta'), ws=wb.addWorksheet('Quién abrió qué cuenta');
+    const head=['Día','Quién','Cuenta','Nombre de la cuenta','Sistema','Cómo entró','Empresas','Cuáles','De','A'];
+    ws.columns=[12,28,12,34,18,14,11,60,9,9].map(function(w){ return {width:w}; });
+    const f0=MK.encabezado(wb, ws, head.length, { titulo:'Quo · Quién abrió qué cuenta', lineas:['Exportado el '+window.PROFASE_HORA.fechaHora(new Date()), cqbTotales(L)] });
+    ws.getRow(f0).values=head; MK.cabecera(ws, f0, 1, head.length);
+    L.forEach(function(x, k){ const e=x.empresas||[], mas=(Number(x.n)||0)-e.length;
+      ws.getRow(f0+1+k).values=[cqFecha(x.dia), x.quien, 'Cuenta '+x.cuenta_id, x.cuenta||'', 'Quo '+(x.sistema==='facturita'?'Facturita':'Contabilita'), CQB_COMO[x.como]||x.como,
+        Number(x.n)||0, e.join(' · ')+(mas>0?' y '+mas+' más':''), x.desde, x.hasta]; });
+    if(L.length) MK.cuerpo(ws, f0+1, f0+L.length, 1, head.length);
+    ws.views=[{state:'frozen', ySplit:f0}]; MK.impresion(ws, { repetir:f0 });
+    await MK.guardar(wb, 'Quién abrió qué cuenta.xlsx');
+  }catch(e){ avisar(cqaFalla(e, 'bajar el Excel')); }
+  finally{ b.disabled=false; }
+}
+window.__cqbAbre=function(){
+  if(!cqAdmin() && CQ.d) return false;
+  if(vista!=='cqb'){ vista='cqb'; render(); window.scrollTo(0,0); } else cqbPinta();
+  return true;
+};
+
 // desde la campanita, la ventana obligatoria o el Inicio (quo_tab.js): «gold» abre esta pantalla y «gold:<id>», ese cobro
 window.__cqgAbre=function(arg){
   if(!cqGold() && CQ.d) return false;
@@ -8931,11 +9069,12 @@ function cqaTrasCarga(){
   if(vista==='cqt') cqtPinta();
   if(vista==='cqk') cqkPinta();
   if(vista==='cqi') cqiPinta();
+  if(vista==='cqb') cqbPinta();
 }
 
 // las pestañas de arriba (una sola versión; «Cobros por confirmar» sale cuando la base dice quién la ve, al traer lo de Quo)
 function modVe(id){
-  return (id!=='cotizaciones'||COT)&&(id!=='cqg'||!!cqGold())&&(['cqt','cqk','cqi','cqp'].indexOf(id)<0||!!cqAdmin());
+  return (id!=='cotizaciones'||COT)&&(id!=='cqg'||!!cqGold())&&(['cqt','cqk','cqi','cqb','cqp'].indexOf(id)<0||!!cqAdmin());
 }
 function grupoTabs(g){
   return g.tabs.map(function(t){
@@ -9687,12 +9826,14 @@ function render(){
   if(vista!=='cqt' && CQT.fx){ try{ CQT.fx.destruye(); }catch(e){} CQT.fx=null; }
   if(vista!=='cqk' && CQK.fx){ try{ CQK.fx.destruye(); }catch(e){} CQK.fx=null; }
   if(vista!=='cqi' && CQI.fx){ try{ CQI.fx.destruye(); }catch(e){} CQI.fx=null; }
+  if(vista!=='cqb' && CQB.fx){ try{ CQB.fx.destruye(); }catch(e){} CQB.fx=null; }
   if(vista==='cq'){ cqVista(v); return; }
   if(CQ.fx){ try{ CQ.fx.destruye(); }catch(e){} CQ.fx=null; }
   if(vista==='cqg'){ cqgVista(v); return; }
   if(vista==='cqt'){ cqtVista(v); return; }
   if(vista==='cqk'){ cqkVista(v); return; }
   if(vista==='cqi'){ cqiVista(v); return; }
+  if(vista==='cqb'){ cqbVista(v); return; }
   if(vista==='cqu'){ cqaUVista(v); return; }
   if(vista==='cqs'){ cqaSVista(v); return; }
   if(vista==='cqp'){ cqpVista(v); return; }
