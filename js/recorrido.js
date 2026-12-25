@@ -229,7 +229,7 @@
     var M = window.PORTAL_MENU;
     if (!M || !M.ensena) return null;
     var c = null;
-    try { c = M.ensena(k); } catch (e) { c = null; }
+    try { c = M.ensena(k, sub); } catch (e) { c = null; }   // con la opción, el menú enseña el módulo donde está hoy y deja su renglón apuntando a ella (menú unificado, 24-dic-2026)
     menuAbierto = true;
     await dormir(320);   // el ☰ del celular se desliza en .2 s
     if (!c) return null;
@@ -368,15 +368,18 @@
     if (todo === false || !mods.length) return lista;
     return lista.map(function (p, i) {
       if (!p || !p.menu || !p.sub || p.haz || p.mano === false) return p;
-      var s = null;
-      mods.forEach(function (m) { if (m.k === p.menu) (m.subs || []).forEach(function (x) { if (x.k === p.sub) s = x; }); });
-      if (!s || hecho[p.sub]) return p;
+      var s = null, sm = null;
+      // la opción se busca en todo el menú: desde el menú unificado (24-dic-2026) puede estar en otro módulo que el que dice el paso
+      mods.forEach(function (m) { (m.subs || []).forEach(function (x) { if (x.k === p.sub && (!s || m.k === p.menu)) { s = x; sm = m; } }); });
+      if (!s || s.oculta || hecho[p.sub]) return p;
       // lo que sigue ilumina algo de otra pantalla: al cambiar de pantalla se perdería (salvo que sea la pantalla del
       // mismo recorrido, su «liga»: ahí es justo a donde lleva)
       var luego = lista.slice(i + 1).some(function (q) { return q && !q.menu && (q.el || q.antes); });
       if (luego && p.mano !== true && p.sub !== liga) return p;
       hecho[p.sub] = 1;
-      return Object.assign({}, p, { haz: 'clic', hazTexto: p.hazTexto || 'Te toca: pica «' + s.t + '» en el menú.' });
+      // lo que se pica es lo que dice el menú: el módulo si abre con un clic, el renglón si la opción va junto con otras
+      var pica = sm && sm.uno ? sm.t : (s.g || s.t);
+      return Object.assign({}, p, { haz: 'clic', hazTexto: p.hazTexto || 'Te toca: pica «' + pica + '» en el menú.' + (pica !== s.t && !(sm && sm.uno) ? ' Se abre en «' + s.t + '».' : '') });
     });
   }
   // siNo también puede ser una función (da el objeto o nada): lo de adentro de una forma que no se abrió no sale al centro
