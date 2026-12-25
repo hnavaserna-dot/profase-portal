@@ -187,12 +187,13 @@ footer b{color:var(--accent);font-weight:600}
   </section>
 </main>
 
-<script src="js/supabase.js"></script>
-<script src="js/portal.js"></script>
-<script src="js/temporada.js"></script>
+<script src="js/supabase.js?v=bb37eb706b"></script>
+<script src="js/portal.js?v=dd0bbfa808"></script>
+<script src="js/temporada.js?v=aaf0ab7ae1"></script>
 <script>
 (function(){
   var P=window.PORTAL,sb=P.sb,$=function(id){return document.getElementById(id)};
+  var PREBAJA=["js/tabla-pegada.js?v=decef7391d","js/ordenar.js?v=4a84dcc60f","js/fecha-campo.js?v=d8c2466ad4","js/marca.js?v=317efa5169","js/menu.js?v=05c048ca16","js/recorrido.js?v=cfcf1e6198","js/filtros.js?v=58a392caf4","js/pilas.js?v=9b9a4d187b","js/buscador.js?v=bdda9a797c","js/paginas.js?v=e513b826ce","js/cobranza.js?v=0d173c46e7","js/cartera-datos.js?v=825d2d4555","inicio.html?v=c6e043c9ec"]; // la pone construir.py (con_entrada)
   // adorno de temporada junto al signo (arañita, Santa…); el signo oficial no se toca (js/temporada.js)
   try{if(window.PROFASE_TEMPORADA)PROFASE_TEMPORADA.pon(document.querySelector('.lado .signo'),{grande:true,oscuro:true})}catch(e){}
   function tab(cual){
@@ -208,16 +209,33 @@ footer b{color:var(--accent);font-weight:600}
        ~0.3 s más al picar «Entrar»). registrar_acceso (13_accesos.sql) no anota nada si el usuario no tiene perfil, así que
        la bitácora de Accesos queda igual, y la página sigue esperando las dos antes de abrir la vista. */
     var reg=null;if(nueva){P.actividadNueva();reg=P.registrar('entrada',detalle||'')}
+    /* (25-dic-2026, revisión nocturna) junto con el perfil se pregunta lo que la vista pregunta primero (solo consulta y demás), y se le
+       pasa: así no lo vuelve a esperar (js/portal.js, yoDeEntrada). Si no contesta a tiempo, la vista lo pregunta como siempre. */
+    var yo={uid:uid,t:Date.now()},que={es_solo_consulta:'consulta',puedo_bajar_original:'orig',es_consulta_equipo:'equipo',es_equipo_gerente:'eqGer'};
+    var pYo=Promise.resolve(sb.rpc('portal_estados',{p_fns:Object.keys(que)})).then(function(r){var d=r&&!r.error&&r.data;if(d)Object.keys(que).forEach(function(f){var x=d[f];if(x&&typeof x.d==='boolean')yo[que[f]]=x.d})}).catch(function(){});
     var p=null;try{p=await P.perfilDe(uid)}catch(e){p=null}
     if(reg)await reg;
     if(!p){await sb.auth.signOut();return false}
+    await Promise.race([pYo,new Promise(function(ok){setTimeout(ok,250)})]);
+    try{yo.perfil=p;yo.t=Date.now();sessionStorage.setItem('profase-yo-entrada',JSON.stringify(yo));localStorage.setItem('profase-vista',P.paginaDe(p.rol))}catch(e){/* sin almacenamiento: la vista lo pregunta */}
     try{sessionStorage.setItem('portal.entrada','1')}catch(e){}   // al entrar, todos ven primero su Inicio (Daniel, 30-oct-2026)
     location.replace(P.paginaDe(p.rol));return true;
   }
   if(/[?&]e=perfil/.test(location.search))aviso('in-msg','Tu usuario todavía no tiene un perfil en el portal; es de nuestro lado, no tuyo. Qué hacer: pídele a la dirección o al gerente administrativo que revise tu usuario y vuelve a entrar.','warn');
   if(/[?&]e=inactivo/.test(location.search))aviso('in-msg','Tu sesión se cerró porque pasó una hora sin usar el portal. Qué hacer: vuelve a entrar con tu usuario y tu contraseña.','warn');
   if(/[?&]e=cerrada/.test(location.search))aviso('in-msg','Se cerró tu sesión en este equipo. Qué hacer: vuelve a entrar con tu usuario y tu contraseña; si no la cerraste tú y te vuelve a pasar, coméntaselo a tu gerente.','warn');
-  if(!/^#nf-/.test(location.hash||''))sb.auth.getSession().then(function(r){var s=r.data.session;if(s)entrar(s.user.id);else borraBorradores()});
+  if(!/^#nf-/.test(location.hash||''))sb.auth.getSession().then(function(r){var s=r.data.session;if(s)entrar(s.user.id);else{borraBorradores();prebaja()}});
+  /* (25-dic-2026, revisión nocturna) Mientras se escribe el usuario y la contraseña, el navegador ya va bajando lo que la vista carga al
+     abrir (sus piezas de js/, el Inicio y, si en este navegador ya se entró, la última vista: solo código, sin datos de nadie). La lista
+     la pone construir.py (con_entrada). No con «ahorro de datos». */
+  function prebaja(){
+    try{
+      var c=navigator.connection;if(c&&c.saveData)return;
+      var v='';try{v=localStorage.getItem('profase-vista')||''}catch(e){v=''}
+      var l=PREBAJA.concat(/^(director|gerentes|contadores)\.html$/.test(v)?[v]:[]);
+      setTimeout(function(){l.forEach(function(u){fetch(u,{priority:'low'}).then(function(r){return r.ok?r.blob():null}).catch(function(){})})},150);
+    }catch(e){/* se baja al abrir la vista, como siempre */}
+  }
 /* Los borradores del chat (lo que dejaste escrito en una conversación; Fernando Cadengo, 3-nov-2026: «que se borre al
    cerrar sesión») viven solo en este navegador. Al llegar a la entrada sin sesión (Salir, cierre por inactividad o sesión
    cerrada) se borran todos; si la sesión sigue viva, la entrada te regresa al portal y se quedan. */

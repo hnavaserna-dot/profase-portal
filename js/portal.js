@@ -2846,6 +2846,21 @@
       c[que] = v;
     } catch (e) {}
   }
+  /* (25-dic-2026, revisión nocturna) Lo que la entrada (index.html) ya le preguntó a la base al entrar: su perfil y si es de «solo
+     consulta», el «Original», etc. La vista volvía a preguntar lo mismo un segundo después y nada de lo suyo salía hasta que
+     contestaba. Se usa una sola vez, solo en la página de arriba, solo si es de la misma persona y de hace menos de 30 segundos; la
+     pregunta del perfil se sigue haciendo y manda: si dice otra cosa, la página se vuelve a abrir con lo que dice (abajo, pCasa).
+     Quién ve qué lo sigue decidiendo la base en cada llamada. */
+  function yoDeEntrada(uid) {
+    if (window.parent !== window) return false;
+    var j = null;
+    try { j = JSON.parse(sessionStorage.getItem('profase-yo-entrada') || 'null'); sessionStorage.removeItem('profase-yo-entrada'); } catch (e) { return false; }
+    if (!j || j.uid !== uid || !j.perfil || j.perfil.id !== uid || !j.perfil.rol || !(Date.now() - j.t >= 0 && Date.now() - j.t < 30000)) return false;
+    ['perfil', 'consulta', 'orig', 'equipo', 'eqGer'].forEach(function (k) {
+      if (k === 'perfil' ? j.perfil : typeof j[k] === 'boolean') yoGuarda(uid, k, j[k]);
+    });
+    return true;
+  }
   function pideYo(f) { try { return Promise.resolve(f()).catch(function (e) { return { error: e }; }); } catch (e) { return Promise.resolve({ error: e }); } }
   P.listo = (async function () {
     if (!ROL) return null;
@@ -2854,7 +2869,7 @@
     var s = gs && gs.data ? gs.data.session : null;
     if (!s && gs && gs.error && deRed(gs.error)) throw noCarga('sesión');
     if (!s) { location.replace('./'); throw new Error('sin sesión'); }
-    var yo = yoGuardado(s.user.id);
+    var deEntrada = yoDeEntrada(s.user.id), yo = yoGuardado(s.user.id);
     var pCons = yo && typeof yo.consulta === 'boolean' ? Promise.resolve({ data: yo.consulta }) : pideYo(function () { return sb.rpc('es_solo_consulta'); });
     var pOrig = yo && typeof yo.orig === 'boolean' ? Promise.resolve({ data: yo.orig }) : pideYo(function () { return sb.rpc('puedo_bajar_original'); });
     /* (17-dic-2026, revisión nocturna) El perfil de quien entró, en una pantalla dentro de la vista, se toma de lo que la vista
@@ -2865,7 +2880,7 @@
        lo de siempre). Si la base dice otra persona u otro rol, la pantalla se vuelve a abrir con lo que dice la base; si dice
        que ya no tiene perfil, lo de siempre. Los mismos datos de la base, en el mismo lugar y para la misma persona. */
     var pPerf = P.perfilDe(s.user.id), pCasa = null;
-    try { if (yoCasa() !== window && yo && yo.perfil && yo.perfil.id === s.user.id && yo.perfil.rol) pCasa = Object.assign({}, yo.perfil); } catch (e) { pCasa = null; }
+    try { if ((yoCasa() !== window || deEntrada) && yo && yo.perfil && yo.perfil.id === s.user.id && yo.perfil.rol) pCasa = Object.assign({}, yo.perfil); } catch (e) { pCasa = null; }
     var p = null;
     if (pCasa) { p = pCasa; pPerf.catch(function () {}); }
     else {
