@@ -315,6 +315,14 @@ tr.fila:hover td{background:var(--navy-soft)}
   function norm(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
   function fecha(s) { return PROFASE_FECHA.dia(s); }
   function fechaHora(s) { return PROFASE_FECHA.fechaHora(s); }
+  /* La fecha de un pago de otro año o futura se pregunta antes de guardarla (24-dic-2026): un cobro de enero escrito con el año pasado se va
+     al año que no es, y con él la comisión. No detiene: en enero también se capturan los de diciembre. */
+  function fechaRara(f) {
+    var h = hoy(); f = String(f || '').slice(0, 10);
+    if (!f || (f <= h && f.slice(0, 4) === h.slice(0, 4))) return '';
+    return f > h ? 'El ' + fecha(f) + ' todavía no llega.' : 'El ' + fecha(f) + ' es de ' + f.slice(0, 4) + ', no de ' + h.slice(0, 4) + '.';
+  }
+  function fechaBien(f) { var q = fechaRara(f); return !q || window.confirm(q + ' ¿La fecha del pago está bien?'); }
   function dinero(n) { return '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function dineroCorto(n) { n = Number(n || 0); return Math.abs(n) >= 1e6 ? '$' + (n / 1e6).toLocaleString('es-MX', { maximumFractionDigits: 2 }) + ' M' : '$' + Math.round(n).toLocaleString('es-MX'); }
   function hoy() { var d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
@@ -624,6 +632,7 @@ tr.fila:hover td{background:var(--navy-soft)}
     var mot = $('z-motivo').value.trim(), m = num($('z-monto').value), f = $('z-fecha').value;
     if (!mot) { msgEn('z-msg', 'mal', 'Escribe el motivo del cambio.'); return; }
     if (!f || m <= 0) { msgEn('z-msg', 'mal', 'Revisa la fecha y el monto.'); return; }
+    if (f !== String((PG_ID[id] || {}).fecha || '').slice(0, 10) && !fechaBien(f)) { $('z-fecha').focus(); return; }
     b.disabled = true;
     try { await rpc('pag_edita', { p_id: id, p_fecha: f, p_monto: r2(m), p_motivo: mot }); await recarga(); avisa('Pago cambiado.'); abrePago(id); }
     catch (e) { msgEn('z-msg', 'mal', falla(e)); b.disabled = false; }
@@ -749,6 +758,7 @@ tr.fila:hover td{background:var(--navy-soft)}
     } else {
       var m = num($('c-monto').value), f = $('c-fecha').value, folio = $('c-folio') ? $('c-folio').value.trim() : '';
       if (!f) { msgEn('c-msg', 'mal', 'Pon la fecha.'); return; }
+      if (!fechaBien(f)) { $('c-fecha').focus(); return; }
       if (m <= 0) { msgEn('c-msg', 'mal', 'El monto tiene que ser mayor que cero.'); return; }
       if (C.modo === 'nc' && !folio) { msgEn('c-msg', 'mal', 'La nota de crédito lleva su folio.'); return; }
       if (aplicado() > m + 0.009) { msgEn('c-msg', 'mal', 'Lo repartido pasa el monto.'); return; }
@@ -772,7 +782,7 @@ tr.fila:hover td{background:var(--navy-soft)}
     var fe = $('f-liq').value || hoy();
     var afavor = PG.filter(function (x) { return x.empresa_id === f.empresa_id && x.compania === f.compania && x.por_aplicar > 0.009; });
     if (afavor.length && !window.confirm('Este cliente tiene un saldo a favor por aplicar en esa compañía. ¿Registrar de todos modos un pago nuevo?')) return;
-    if (!window.confirm('¿Liquidar la factura ' + (f.folio || 'sin folio') + ' de ' + f.razon + ' por ' + dinero(f.saldo) + ' con fecha ' + fecha(fe) + '?')) return;
+    if (!window.confirm('¿Liquidar la factura ' + (f.folio || 'sin folio') + ' de ' + f.razon + ' por ' + dinero(f.saldo) + ' con fecha ' + fecha(fe) + '?' + (fechaRara(fe) ? ' Ojo: ' + fechaRara(fe) : ''))) return;
     if (b) b.disabled = true;
     try {
       await rpc('pag_guarda', { p: { empresa_id: f.empresa_id, compania: f.compania, fecha: fe, monto: r2(f.saldo), nota_credito: false, aplicaciones: [{ factura_id: f.id, monto: r2(f.saldo) }] } });

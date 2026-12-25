@@ -946,7 +946,14 @@ details.hist>summary{width:auto}
     var calle = [e.tipo_vialidad, e.vialidad, e.num_ext ? 'No. ' + e.num_ext : '', e.num_int ? 'Int. ' + e.num_int : ''].filter(Boolean).join(' ');
     return [calle, e.colonia, e.localidad, e.municipio, e.estado, e.cp ? 'C.P. ' + e.cp : ''].filter(Boolean).join(', ');
   }
-  function precioVigente(s) { var L = I.preDeSrv[s.id] || []; return L.length ? L[0] : null; }
+  /* El que ya vale: la fecha más reciente que ya llegó; uno capturado con fecha de adelante no cuenta hasta ese día (24-dic-2026; la misma
+     regla que la propuesta de Facturación, portal/sql/786_precio_con_fecha.sql). Si todos son de adelante, el primero. */
+  function precioVigente(s) {
+    var L = I.preDeSrv[s.id] || [], h = hoy();
+    for (var i = 0; i < L.length; i++) if (!L[i].fecha || String(L[i].fecha).slice(0, 10) <= h) return L[i];
+    return L.length ? L[L.length - 1] : null;
+  }
+  function deAdelante(p) { return !!p && !!p.fecha && String(p.fecha).slice(0, 10) > hoy(); }
   function iniciales(t) { var p = String(t || '').trim().split(/\s+/).filter(Boolean); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); }
   function vigente(s) { return !(s.final && s.final < hoy()); }
   function contactosDe(id) {
@@ -1054,10 +1061,10 @@ details.hist>summary{width:auto}
         + '<div>' + vig + (s.cortesia ? '<span class="tag">Cortesía</span>' : '') + (paga ? '<span class="tag az">Lo paga ' + esc(paga) + '</span>' : '') + '</div>'
         + (s.comentarios ? '<div class="d">' + esc(s.comentarios) + '</div>' : '')
         + (hist.length ? '<details class="hist"><summary>Historial de precios (' + hist.length + ')</summary><ul class="mini">' + hist.map(function (p) {
-          return '<li><span>' + esc(fecha(p.fecha)) + ' · ' + esc(dinero(p.precio)) + '</span>' + (ec ? '<span class="bts">' + bt('borra', 'Quitar', { t: 'cli_precios', id: p.id, q: 'este precio' }, 'peligro') + '</span>' : '') + '</li>';
+          return '<li><span>' + esc(fecha(p.fecha)) + ' · ' + esc(dinero(p.precio)) + (deAdelante(p) ? ' · todavía no vale' : '') + '</span>' + (ec ? '<span class="bts">' + bt('borra', 'Quitar', { t: 'cli_precios', id: p.id, q: 'este precio' }, 'peligro') + '</span>' : '') + '</li>';
         }).join('') + '</ul></details>' : '')
         + (ec ? '<div class="acciones" style="margin-top:6px">' + bt('edSrv', 'Editar', { id: s.id }) + bt('nuevoPre', 'Nuevo precio', { srv: s.id }) + bt('borra', 'Borrar', { t: 'cli_servicios', id: s.id, q: 'el servicio y su historial de precios' }, 'peligro') + '</div>' : '')
-        + '</div><div class="monto">' + (pv ? esc(dinero(pv.precio)) + '<div class="rfc">desde ' + esc(fecha(pv.fecha)) + '</div>' : '<span class="no">Sin precio</span>') + '</div></li>';
+        + '</div><div class="monto">' + (pv ? esc(dinero(pv.precio)) + '<div class="rfc">desde ' + esc(fecha(pv.fecha)) + '</div>' + (hist.length && hist[0] !== pv && deAdelante(hist[0]) ? '<div class="rfc">' + esc(dinero(hist[0].precio)) + ' desde ' + esc(fecha(hist[0].fecha)) + '</div>' : '') : '<span class="no">Sin precio</span>') + '</div></li>';
     }).join('') + '</ul>' + (conPrecio ? '<div class="total"><span>Suma de los precios vigentes (sin IVA, sin cortesías)</span><span class="r">' + esc(dinero(suma)) + '</span></div>' : '')
       : '<div class="vacio">Sin servicios contratados (o de compañías que no te toca ver).</div>', S.length === 1 ? '1 servicio' : S.length + ' servicios', algunaCia ? bt('nuevoSrv', 'Agregar servicio', { emp: id }) : '', 'sec-srv');
     // lo que se cobra en las devoluciones de IVA (163): solo a quien la base deja (quienes editan o ven los precios de esa compañía)
@@ -1458,7 +1465,7 @@ details.hist>summary{width:auto}
     },
     nuevoPre: function (d) {
       forma('cli_precios', [{ k: 'fecha', l: 'Desde cuándo vale', t: 'date' }, { k: 'precio', l: 'Precio sin IVA', t: 'num' }], { fecha: hoy() }, { servicio_a_id: +d.srv }, 'Nuevo precio', ['precios'],
-            null, 'El precio vigente es el de la fecha más reciente; los anteriores se quedan en el historial.');
+            null, 'El precio vigente es el de la fecha más reciente que ya llegó. Uno con fecha de adelante empieza a valer ese día; los anteriores se quedan en el historial.');
     },
     nuevoRgm: function (d) {
       var ya = (I.regDe[+d.emp] || []).map(function (r) { return r.regimen_id; });
