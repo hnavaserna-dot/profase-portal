@@ -441,6 +441,14 @@
     // a la página que contiene esta pestaña y, si es pestaña de otra pestaña (QUO), también a la de más afuera
     try { for (var w = window, n = 0; w.parent && w.parent !== w && n < 4; w = w.parent, n++) avisaMenu(w.parent.document, 'marco'); } catch (e) { /* otro sitio */ }
   }
+  // Cómo se llega hoy a una opción del menú («RH › Personal › Colaboradores»), con los nombres que ve quien entró: quien de un
+  // renglón junto solo ve una opción la ve suelta (PORTAL_MENU.camino(), js/menu.js; 24-dic-2026). Para los textos de las
+  // pantallas: ninguna escribe el camino a mano. t: el camino completo, si la página se abre sola (sin menú).
+  P.camino = function (k, t) {
+    var c = '';
+    try { var M = window.PORTAL_MENU || (window.parent !== window && window.parent.PORTAL_MENU); c = M && M.camino ? M.camino(k) : ''; } catch (e) { c = ''; }
+    return c || t || 'tu menú';
+  };
   P.abreMenu = function (quien) {
     avisaMenu(document, String(quien || 'menu'));
     menuAMarcos('afuera');

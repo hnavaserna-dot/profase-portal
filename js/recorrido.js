@@ -361,17 +361,42 @@
     }
     return ts;
   }
+  // {camino:<clave>} en un título o un texto: cómo se llega hoy a esa opción del menú, con los nombres que ve quien entró
+  // (PORTAL_MENU.camino(), js/menu.js; menú unificado, 24-dic-2026). Así ningún recorrido dice un camino que ya cambió.
+  function conCaminos(lista) {
+    var M = window.PORTAL_MENU, rx = /\{camino:([a-z0-9-]+)\}/g;
+    function pon(t) { return t.replace(rx, function (x, k) { var c = ''; try { c = M && M.camino ? M.camino(k) : ''; } catch (e) { c = ''; } return c || 'tu menú'; }); }
+    return lista.map(function (p) {
+      if (!p) return p;
+      var q = null;
+      ['titulo', 'texto', 'hazTexto'].forEach(function (c) {
+        var t = p[c];
+        if (typeof t === 'string' && t.indexOf('{camino:') >= 0) { q = q || Object.assign({}, p); q[c] = pon(t); }
+      });
+      // y lo que sale si la parte no está (siNo: un objeto o una función que lo da)
+      if (p.siNo) { q = q || Object.assign({}, p); q.siNo = function () { var o = siNoDe(p); return o ? conCaminos([o])[0] : o; }; }
+      return q || p;
+    });
+  }
   // los pasos de menú que enseñan dónde está una opción: la persona la pica (ver arriba, «va de la mano solo»)
   function manoMenu(lista, todo, liga) {
     var mods = [], hecho = {};
     try { mods = (window.PORTAL_MENU && window.PORTAL_MENU.modulos && window.PORTAL_MENU.modulos()) || []; } catch (e) { mods = []; }
     if (todo === false || !mods.length) return lista;
     return lista.map(function (p, i) {
-      if (!p || !p.menu || !p.sub || p.haz || p.mano === false) return p;
+      if (!p || !p.menu || !p.sub || (p.haz && p.haz !== 'clic') || p.mano === false) return p;
       var s = null, sm = null;
       // la opción se busca en todo el menú: desde el menú unificado (24-dic-2026) puede estar en otro módulo que el que dice el paso
       mods.forEach(function (m) { (m.subs || []).forEach(function (x) { if (x.k === p.sub && (!s || m.k === p.menu)) { s = x; sm = m; } }); });
-      if (!s || s.oculta || hecho[p.sub]) return p;
+      if (!s || s.oculta) return p;
+      // un paso que ya dice qué se pica: si esa opción hoy va en un renglón con otras (o el menú abre con un clic), se dice lo
+      // que se ve en el menú, no el nombre de adentro (24-dic-2026)
+      if (p.haz) {
+        var ve = sm && sm.uno ? sm.t : (s.g || s.t), dice = 'pica «' + s.t + '» en el menú';
+        return ve !== s.t && typeof p.hazTexto === 'string' && p.hazTexto.indexOf(dice) >= 0
+          ? Object.assign({}, p, { hazTexto: p.hazTexto.replace(dice, 'pica «' + ve + '» en el menú') }) : p;
+      }
+      if (hecho[p.sub]) return p;
       // lo que sigue ilumina algo de otra pantalla: al cambiar de pantalla se perdería (salvo que sea la pantalla del
       // mismo recorrido, su «liga»: ahí es justo a donde lleva)
       var luego = lista.slice(i + 1).some(function (q) { return q && !q.menu && (q.el || q.antes); });
@@ -412,7 +437,7 @@
     if (solo && despuesFalta(k) > 0) { programa(k, def.otraVez); return Promise.resolve('despues'); }
     activo = true;
     if (!document.getElementById('rc-css')) { var st = document.createElement('style'); st.id = 'rc-css'; st.textContent = CSS; document.head.appendChild(st); }
-    var pasos = manoMenu(def.pasos.slice(), def.mano, def.liga), i = 0, el = null, antesFoco = document.activeElement, tick = 0, dir = 1;
+    var pasos = conCaminos(manoMenu(def.pasos.slice(), def.mano, def.liga)), i = 0, el = null, antesFoco = document.activeElement, tick = 0, dir = 1;
     // Todos los recorridos terminan recordando dónde está SuperConta (IA) (regla de Daniel, 31-oct-2026, 5:04: «acaba todos
     // los recorridos con recordarles dónde está SuperConta»). El paso lo da quien lo registra con alFinal() (guia_tab.js,
     // el botón «?»); un recorrido que ya es de SuperConta lo apaga con sinCierre: true.

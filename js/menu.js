@@ -507,6 +507,14 @@
 
   function movil() { return matchMedia('(max-width:900px)').matches; }
   function boton(v) { return sw.querySelector('button[data-view="' + v + '"]'); }
+  // Una opción que hoy no ocupa renglón en el menú: las de OCULTAS (para todos) y las que su pestaña marca para esa persona
+  // (data-sinrenglon en su botón: Encuestas, si no tiene ninguna por contestar; enc_tab.js, 24-dic-2026). Sigue siendo suya: la
+  // liga de la campanita, el Inicio y PORTAL_MENU.ir() la abren igual.
+  function sinRenglon(s) {
+    if (s.oculta) return true;
+    var b = boton(s.v);
+    return !!b && b.dataset.sinrenglon === '1';
+  }
   function aLaVista(b) { return !!b && !b.hidden && getComputedStyle(b).display !== 'none'; }
   function subQuo(q) { return document.querySelector('#v-quo .qsw button[data-q="' + q + '"]'); }
 
@@ -588,7 +596,7 @@
   function filas(subs) {
     var out = [], porG = {};
     subs.forEach(function (s) {
-      if (s.oculta) return;
+      if (sinRenglon(s)) return;
       var g = s.g && GRUPOS[s.g];
       if (!g) { out.push({ s: s, de: [s] }); return; }
       if (porG[s.g]) { porG[s.g].de.push(s); return; }
@@ -617,7 +625,7 @@
   function delGrupo(act) {
     var g = act && act.g && GRUPOS[act.g];
     if (!g || g.dentro || !act.m || !act.m.subs) return [];
-    var l = act.m.subs.filter(function (s) { return s.g === act.g && !s.oculta && tiene(s); });
+    var l = act.m.subs.filter(function (s) { return s.g === act.g && !sinRenglon(s) && tiene(s); });
     return l.length > 1 ? l : [];
   }
   // La tira de pestañas de un grupo, pegada abajo del encabezado (y de «Datos al…» cuando está)
@@ -1054,7 +1062,7 @@
     });
 
     // Cuando una pestaña aparece (la base dice que sí), cambia o se elige, el menú se vuelve a pintar
-    new MutationObserver(luego).observe(sw, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'aria-pressed', 'data-aviso', 'data-avisos', 'data-sub'] });
+    new MutationObserver(luego).observe(sw, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'aria-pressed', 'data-aviso', 'data-avisos', 'data-sub', 'data-sinrenglon'] });
     function vigilaQuo() {
       var q = document.querySelector('#v-quo .qsw');
       if (q && !quoObs) { quoObs = new MutationObserver(luego); quoObs.observe(q, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] }); luego(); }
@@ -1114,15 +1122,28 @@
   // que sepan»): qué módulos y opciones ve esta persona, y abrir la tarjeta de un módulo donde esté su menú (riel, menú
   // completo o ☰ del celular) para iluminarla. No cambia de pantalla ni de sección.
   // Lo que ve esta persona, opción por opción (recorridos, «?», SuperConta, las revisiones). De cada opción: g, el nombre
-  // del renglón donde sale cuando va junto con otras (vacío si sale sola); oculta, si abre por su liga sin ocupar renglón.
+  // del renglón donde sale cuando va junto con otras (vacío si sale sola); dentro, si las pestañas de ese renglón son las de
+  // su propia pantalla (sin tira arriba); oculta, si abre por su liga sin ocupar renglón.
   // Del módulo: uno, si a esta persona le queda con un solo renglón y abre con un clic.
   function datosModulos() {
     return modulos().map(function (x) {
       var fl = filas(x.subs), deG = {};
       fl.forEach(function (f) { if (f.g) deG[f.g.k] = f.g.t; });
       return { k: x.m.k, t: x.m.t, d: x.m.d || '', uno: fl.length === 1,
-        subs: x.subs.map(function (s) { return { k: s.k, t: nombre(s), d: s.d || '', v: s.v, g: (s.g && deG[s.g]) || '', oculta: !!s.oculta }; }) };
+        subs: x.subs.map(function (s) { return { k: s.k, t: nombre(s), d: s.d || '', v: s.v, g: (s.g && deG[s.g]) || '', dentro: !!(s.g && deG[s.g] && GRUPOS[s.g].dentro), oculta: sinRenglon(s) }; }) };
     });
+  }
+  // Cómo se llega hoy a una opción, con los nombres que ve quien entró: «Centauro › Cómo vamos › Semáforo», «Centauro» a quien
+  // de Centauro solo le queda el Semáforo (abre con un clic) y «la campanita, en «Ver todas»» para Notificaciones. Los recorridos
+  // no escriben el camino a mano: dicen {camino:<clave>} y js/recorrido.js lo pide aquí (24-dic-2026), así no se hace viejo.
+  function camino(k) {
+    var o = ENT[k];
+    if (!o || !o.m || o.m === MAS) return '';
+    if (o.k === 'notificaciones') return 'la campanita, en «Ver todas»';
+    var g = o.g && GRUPOS[o.g] ? GRUPOS[o.g].t : '', suya = false, uno = false;
+    datosModulos().forEach(function (m) { m.subs.forEach(function (s) { if (s.k === k) { suya = true; uno = m.uno; g = s.g; } }); });
+    if (suya && uno) return o.m.t + (g ? ' › ' + nombre(o) : '');
+    return o.m.t + (g && g !== nombre(o) ? ' › ' + g : '') + ' › ' + nombre(o);
   }
   // Los módulos que ya no existen (menú unificado, 24-dic-2026) y dónde quedó lo suyo: un recorrido de antes que diga
   // «usr» o «aud» ilumina el módulo de hoy
@@ -1189,6 +1210,7 @@
     // se cumple cuando ya se sabe qué opciones le tocan a quien entró (menu_sin(); el recorrido general lo espera)
     listo: sinListo,
     // la sección abierta (para el botón «?» de ayuda, portal/guia_tab.js): su clave, su nombre y su módulo
+    camino: camino,
     actual: function () { var a = sw ? activo() : null; return a ? { k: a.k, t: nombre(a), v: a.v, m: a.m.k, mt: a.m.t } : null; },
     ensena: ensena,
     suelta: suelta,
