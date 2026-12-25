@@ -5047,6 +5047,7 @@ const CQ_PILAS=[
      verdad (adonde manda el correo «Pagó en línea», el pago más nuevo primero), y «Su plan está en línea», todas, con cuántas
      se registraron solas y cuántas vienen de la Facturita de antes (cqPinta lo dice con su número). */
   {k:'pagaron',   t:'Pagaron en línea',       d:'Pagaron de verdad en www.quosistemas.com (tarjeta o transferencia). Aquí llega cada correo «Pagó en línea», el más nuevo primero.', tono:'verde'},
+  {k:'drive',     t:'Drive por cobrar',       d:'Su espacio adicional de Drive se cobra por transferencia, porque no tienen tarjeta guardada. Cóbralo y márcalo en su ficha, en «Membresía».', tono:'naranja', toca:true},
   {k:'enlinea',   t:'Su plan está en línea',  d:'Todas las cuentas con su plan en www.quosistemas.com, hayan pagado o no: se registraron solas o vienen de la Facturita de antes.', tono:'violeta'},
   {k:'sinligar',  t:'Sin ligar',              d:'La membresía sin su cuenta de Quo o la cuenta de Quo sin su membresía.', tono:'gris'},
   {k:'activo',    t:'Al corriente',           d:'Con su membresía vigente.', tono:'verde'}];
@@ -5218,6 +5219,7 @@ function cqFilas(){
     if(s.estado!=='nueva') return;
     filas.push({k:'s:'+s.id, tipo:'solicitud', s:s, est:'solicitud', p:['prospecto'], cots:[], ab:[], nombre:s.empresa||s.nombre||'', grupo:'', cartera:'prospecto'});
   });
+  filas.forEach(function(r){ if(r.a && cqDrive(r.a.id).some(function(g){ return g.estado==='a_mano'; })) r.p.push('drive'); });   // 24-dic-2026
   return cqUnaPorCuenta(filas);
 }
 /* Una fila por cuenta de Quo, aunque tenga varios RFC (7-dic-2026, petición 20261207-1041, punto 4; H\u00e9ctor Daniel Nava: «Sí,
@@ -5683,6 +5685,22 @@ function cqResumen(r){
   if(r.s){ partes.push(s('Quién', esc(r.s.nombre)), s('Correo', esc(r.s.correo)), s('Teléfono', esc(r.s.telefono||'—'))); }
   return '<div class="cq-rs">'+cqEstado(r)+(r.a?' '+cqSistemas(r.a):'')+'</div><div class="r2">'+partes.join('')+'</div>';
 }
+/* El Drive adicional que falta por cobrar (24-dic-2026: antes dependía de un solo correo). Lo trae la lista de Quo (drive) */
+function cqDrive(id){ return ((CQ.d&&CQ.d.drive)||[]).filter(function(g){ return g.cuenta_id===id; }); }
+function cqDriveHtml(r){
+  const l=r.a?cqDrive(r.a.id):[]; if(!l.length) return '';
+  return '<h4 class="cq-h">Drive adicional por cobrar</h4><div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>Qué es</th><th>Con su cobro del</th><th class="r">Con IVA</th><th></th></tr></thead><tbody>'
+    +l.map(function(g){ return '<tr><td>'+(g.bloques===1?'1 bloque':g.bloques+' bloques')+' de 5 GB'+(g.tipo==='dias'?', los '+esc(g.dias)+' días que faltan para su renovación':', su año completo')
+      +(g.falla?'<div class="cq-mu">'+esc(g.falla)+'</div>':'')+'</td><td>'+esc(cqFecha(g.renovacion))+'</td><td class="r">'+money(Number(g.total||0))+'</td><td class="r">'
+      +(g.estado==='a_mano'?(cqAdmin()==='hace'?'<button type="button" class="btn sm" data-cq-drive="'+esc(g.id)+'">Ya lo pagó</button>':cqChip('Por transferencia','warn')):cqChip('Se cobra solo','ok'))+'</td></tr>'; }).join('')
+    +'</tbody></table></div><p class="cq-mu" id="cq-drv-e" hidden></p>';
+}
+async function cqDrivePagado(r, b){
+  if(!b.hasAttribute('data-ya')){ b.setAttribute('data-ya','1'); b.textContent='Sí, ya lo pagó'; return; }   // dos toques: no se puede regresar desde aquí
+  b.disabled=true;
+  try{ await cqaPide({accion:'drive_cobrado', cuenta_id:r.a.id, id:Number(b.getAttribute('data-cq-drive'))}); await cqCarga(); cqFicha(r.k); }
+  catch(e){ b.disabled=false; const x=document.getElementById('cq-drv-e'); if(x){ x.hidden=false; x.textContent=cqaFalla(e, 'marcar el cobro'); } }
+}
 function cqTabPagos(r){
   if(r.otras && r.otras.length && !r.__una){
     return [r].concat(r.otras).map(function(x){
@@ -5890,7 +5908,7 @@ function cqFicha(k){
   const pos=lista.indexOf(k);
   const pest=r.tipo==='solicitud'
     ? [{id:'sol', t:'La solicitud', html:cqTabSolicitud(r)}]
-    : [{id:'pagos', t:'Membresía', html:cqTabPagos(r)}].concat(r.a && clSus(r.a).length ? [{id:'linea', t:'Compra en línea', html:cqTabLinea(r)}] : [], [
+    : [{id:'pagos', t:'Membresía', html:cqDriveHtml(r)+cqTabPagos(r)}].concat(r.a && clSus(r.a).length ? [{id:'linea', t:'Compra en línea', html:cqTabLinea(r)}] : [], [
        {id:'usuarios', t:'Usuarios', html:cqTabUsuarios(r)},
        {id:'rfc', t:'RFC', html:cqTabRfc(r)},
        {id:'cuenta', t:'Cuenta', html:cqTabCuenta(r)},
@@ -5913,8 +5931,9 @@ function cqFicha(k){
     acciones:acc.length?acc:null, pieTexto:ro?'Solo consulta':'',
     alCerrar:function(){ if(CQV===v) CQV=null; } });
   v.scrim.addEventListener('click', function(ev){
-    const b=ev.target.closest('[data-cq-pago],#cq-ligar,[data-cq-acceso],[data-cq-quita],[data-cq-cuenta],[data-cqa],[data-cqa-u]'); if(!b) return;
+    const b=ev.target.closest('[data-cq-pago],[data-cq-drive],#cq-ligar,[data-cq-acceso],[data-cq-quita],[data-cq-cuenta],[data-cqa],[data-cqa-u]'); if(!b) return;
     if(b.id==='cq-ligar'){ cqLigar(r, b); return; }
+    if(b.hasAttribute('data-cq-drive')){ cqDrivePagado(r, b); return; }
     if(b.hasAttribute('data-cqa-u')){ const u=b.getAttribute('data-cqa-u'); cierra(); cqaFicha(u, (r.a.usuarios||[]).map(function(x){ return x.usuario; })); return; }
     if(b.hasAttribute('data-cqa')){
       const q=b.getAttribute('data-cqa'), atras=function(){ cqFicha(r.k); };
