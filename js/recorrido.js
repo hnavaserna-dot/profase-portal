@@ -524,7 +524,9 @@
       // el modo de la mano según si su parte está: sin parte, sale al centro con «Siguiente», como cualquier paso
       function modo(p) {
         var ultimo = i === pasos.length - 1;
-        hazAhora = p && p.haz && el ? p.haz : '';
+        // si lo que toca picar hoy está apagado («Empezar a revisar (0)»: no tiene nada pendiente), un clic no hace nada y se
+        // quedaría ahí: se explica con «Siguiente» (24-dic-2026)
+        hazAhora = p && p.haz && el && !(p.haz === 'clic' && (el.disabled === true || (el.getAttribute && el.getAttribute('aria-disabled') === 'true'))) ? p.haz : '';
         capa.classList.toggle('rc-haz', !!hazAhora);
         toca.hidden = !hazAhora;
         if (hazAhora) toca.textContent = p.hazTexto || (hazAhora === 'clic' ? 'Te toca: pícale a lo que está iluminado.' : 'Te toca: hazlo ahí mismo y luego pica «Siguiente».');
