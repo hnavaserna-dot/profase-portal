@@ -420,4 +420,103 @@
   }
 
   window.PROFASE_PILAS = { pinta: pinta, mas: mas, barra: barra, nav: nav };
+
+  // ── Un monto nunca se corta en su cuadro ──────────────────────────────────────────────────────────────────────────
+  // La misma pieza que los sistemas Quo (Q.montos de quocontabilita-crm, sitio/js/qc.js; Héctor Daniel Nava, 17-dic-2026: «en el formato
+  // se salen los montos en los cuadros donde hay dinero»), en el CRM desde el 24-dic-2026: el monto se lee completo siempre, con sus
+  // centavos. Si no cabe, la letra de ese grupo se achica lo necesario (todos igual) y, si quedaría más chica que el piso (15 px; 13 en el
+  // celular), se ponen menos cuadros por renglón, repartidos parejo. Nunca «…» ni recortar. Vale para toda pantalla que use las pilas y para
+  // lo que lleve data-monto. Prueba: profase-datos, herramientas/pruebas/prueba_montos_pilas.py.
+  (function () {
+    var SEL = '.ppl-n,[data-monto]', GRUPO = '.ppl-g,[data-montos]', CAJA = '.ppl-p,[data-monto-caja]';
+    var ES_MONTO = /^[\s\-−+(]*[$€]?\s?\d[\d,.\s]*\)?\s?%?$/;
+    var pedido = false, vuelta = 0, ro = null, vistos = typeof WeakSet === 'function' ? new WeakSet() : null;
+    function px(v) { return parseFloat(v) || 0; }
+    function caja(v) { return v.closest(CAJA) || v.parentElement; }
+    function grupoDe(v) { var c = caja(v); return v.closest(GRUPO) || (c && c.parentElement) || c; }
+    function largo(v) { var r = document.createRange(); r.selectNodeContents(v); return r.getBoundingClientRect().width; }
+    // lo que el cuadro le deja al monto: su ancho por dentro; en la pila compacta (el título va al lado) se le aparta su lugar
+    // al título; y en la tira que se desliza (cuadros del tamaño de su texto) cuenta el tope del cuadro, no lo que mide hoy
+    function lugar(v) {
+      var c = caja(v), cs = getComputedStyle(c), vs = getComputedStyle(v), g = c.parentElement, gs = g ? getComputedStyle(g) : null;
+      var w = c.clientWidth;
+      if (gs && /flex/.test(gs.display) && !/column/.test(gs.flexDirection) && cs.flexGrow === '0' && cs.flexBasis === 'auto') {
+        var tope = cs.maxWidth, borde = px(cs.borderLeftWidth) + px(cs.borderRightWidth);
+        w = /%$/.test(tope) ? (g.clientWidth - px(gs.paddingLeft) - px(gs.paddingRight)) * px(tope) / 100 - borde : /px$/.test(tope) ? px(tope) - borde : 1e6;
+      }
+      w -= px(cs.paddingLeft) + px(cs.paddingRight) + px(vs.marginLeft) + px(vs.marginRight);
+      if (/grid/.test(cs.display)) w -= px(cs.columnGap) + Math.min(w * 0.42, 72);
+      return w;
+    }
+    function mide(vs) {   // solo lee: [la letra, lo que mide el monto, lo que tiene]
+      return vs.map(function (v) { return [px(getComputedStyle(v).fontSize), largo(v), lugar(v)]; });
+    }
+    function razon(m) { var r = 1; m.forEach(function (x) { if (x[1] > 0.5 && x[2] > 0) r = Math.min(r, (x[2] - 0.5) / x[1]); }); return r; }
+    function ajusta(G, vs) {
+      vs = vs.filter(function (v) {
+        if (!v.getClientRects().length) return false;
+        var t = v.textContent.trim(); if (!t) return false;
+        if (ES_MONTO.test(t)) { if (v.style.whiteSpace !== 'nowrap') v.style.whiteSpace = 'nowrap'; return true; }
+        if (v.style.whiteSpace) v.style.whiteSpace = '';
+        return getComputedStyle(v).whiteSpace === 'nowrap';   // un texto con espacios baja al otro renglón como siempre
+      });
+      if (!vs.length || !G.clientWidth) { G.__qm = null; return; }
+      var chico = window.innerWidth <= 600, piso = chico ? 13 : 15;
+      var llave = vuelta + '|' + G.clientWidth + '|' + chico + '|' + vs.map(function (v) { return v.textContent; }).join('|');
+      if (G.__qm === llave) return;
+      // de cero: como lo pinta la hoja de estilos
+      if (G.__qmCols) { G.style.gridTemplateColumns = ''; G.__qmCols = false; }
+      vs.forEach(function (v) { if (v.style.fontSize) v.style.fontSize = ''; });
+      var m = mide(vs), r = razon(m), gs = getComputedStyle(G);
+      if (r < 1 && /grid/.test(gs.display)) {
+        var base = Math.min.apply(null, m.map(function (x) { return x[0]; }));
+        if (base * r < piso) {   // ni achicando hasta el piso: menos cuadros por renglón
+          var cols = gs.gridTemplateColumns.split(' ').filter(function (t) { return px(t) > 0.5; }).length;
+          var hijos = Array.prototype.filter.call(G.children, function (h) { return h.getClientRects().length; }), n = hijos.length;
+          var W = G.clientWidth - px(gs.paddingLeft) - px(gs.paddingRight), gap = px(gs.columnGap);
+          var c0 = caja(vs[0]), ancho0 = c0.getBoundingClientRect().width, k = Math.min(cols, n), cabe = false;
+          // lo que cada monto pide de cuadro a la letra del piso: su largo a esa letra más lo que el cuadro no le deja
+          var pide = Math.max.apply(null, m.map(function (x) { return x[1] * piso / x[0] + (ancho0 - x[2]) + 1; }));
+          while (k > 1 && !cabe) { k--; cabe = (W - (k - 1) * gap) / k >= pide; }
+          if (k < cols && n > 1) {
+            k = Math.max(1, Math.ceil(n / Math.ceil(n / k)));   // repartidos parejo: 7 en dos renglones son 4 y 3, no 6 y 1
+            G.style.gridTemplateColumns = 'repeat(' + k + ',minmax(0,1fr))'; G.__qmCols = true;
+            m = mide(vs); r = razon(m);
+          }
+        }
+      }
+      for (var i = 0; r < 1 && i < 6; i++) {   // achica (todos igual) y comprueba; lo normal es una sola pasada
+        var f = Math.max(9, Math.floor(Math.min.apply(null, m.map(function (x) { return x[0]; })) * r * 2) / 2 - (i ? 0.5 : 0));
+        vs.forEach(function (v) { v.style.fontSize = f + 'px'; });
+        m = mide(vs); r = f <= 9 ? 1 : razon(m);
+      }
+      G.__qm = vuelta + '|' + G.clientWidth + '|' + chico + '|' + vs.map(function (v) { return v.textContent; }).join('|');
+    }
+    function pasa() {
+      pedido = false;
+      if (window.QC && window.QC.montos) return;   // en los sistemas Quo (que usan este archivo) ya lo hace Q.montos
+      var todos = document.querySelectorAll(SEL); if (!todos.length) return;
+      var grupos = [], de = [];
+      Array.prototype.forEach.call(todos, function (v) {
+        var g = grupoDe(v); if (!g) return;
+        var i = grupos.indexOf(g); if (i < 0) { i = grupos.push(g) - 1; de.push([]); }
+        de[i].push(v);
+      });
+      grupos.forEach(function (g, i) {
+        if (ro && vistos && !vistos.has(g)) { vistos.add(g); ro.observe(g); }
+        try { ajusta(g, de[i]); } catch (e) { /* un monto sin acomodar nunca tumba la pantalla */ }
+      });
+    }
+    function pide() {
+      if (pedido) return; pedido = true;
+      (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(pasa);
+    }
+    function deNuevo() { vuelta++; pide(); }
+    if (window.ResizeObserver) ro = new ResizeObserver(pide);
+    if (window.MutationObserver) new MutationObserver(pide).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    window.addEventListener('resize', pide);
+    window.addEventListener('load', deNuevo);
+    try { if (document.fonts) { document.fonts.addEventListener('loadingdone', deNuevo); if (document.fonts.ready) document.fonts.ready.then(deNuevo); } } catch (e) { /* sin aviso de letras, queda el del ancho */ }
+    if (window.PROFASE_PILAS) window.PROFASE_PILAS.montos = deNuevo;
+  })();
 })();
