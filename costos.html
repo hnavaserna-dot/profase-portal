@@ -504,7 +504,8 @@ button,select,input,textarea{font:inherit;color:inherit}
           : m.incluido != null ? esc(F0.format(m.incluido)) + ' ' + esc(m.unidad || a.unidad || '') + '<div class="mut">' + (a.cada === 'unico' ? 'comprados' : 'incluidos') + '</div>' : '<span class="mut">—</span>';
         var calc = m.detalle && (m.detalle.calculo || m.detalle.nota) ? '<div class="mut">' + esc([m.detalle.calculo, m.detalle.nota].filter(Boolean).join(' ')) + '</div>' : '';
         if (m.detalle && m.detalle.resta) calc += '<div class="mut">' + esc(m.detalle.resta) + '</div>';   // 561: lo de la API ya va en los sistemas que la usaron
-        var comp = m.detalle && m.detalle.compras ? '<div class="mut">' + m.detalle.compras.map(function (x) { return esc(fecha(x.fecha)) + ': ' + dinero(x.monto) + (x.cantidad ? ' (' + esc(F0.format(x.cantidad)) + ' ' + esc(a.unidad || '') + ')' : '') + (x.nota ? ' · ' + esc(x.nota) : ''); }).join('<br>') + '</div>' : '';
+        var comp = m.detalle && m.detalle.compras ? '<div class="mut">' + m.detalle.compras.map(function (x, k) { return esc(fecha(x.fecha)) + ': ' + dinero(x.monto) + (x.cantidad ? ' (' + esc(F0.format(x.cantidad)) + ' ' + esc(a.unidad || '') + ')' : '') + (x.nota ? ' · ' + esc(x.nota) : '')
+          + (PUEDE ? ' <button class="btn chico" type="button" data-compra="' + esc(String(m.mes).slice(0, 10)) + '|' + k + '">Corregir</button>' : ''); }).join('<br>') + '</div>' : '';
         return '<tr><td>' + esc(nombreMes(m.mes)) + (m.estimado ? '<div>' + chip('Estimado', 'ojo') + '</div>' : '') + '</td>'
           + '<td class="der">' + cifra(m.monto, a.moneda, m.mxn) + (!MXN && a.moneda === 'USD' && m.mxn != null ? '<div class="mut">' + dinero(m.mxn) + ' MXN' + (m.tc ? ' · dólar a $' + F2.format(m.tc) : '') + '</div>' : '')
           + (m.parte < 1 ? '<div class="mut">' + Math.round(m.parte * 100) + ' % es de los sistemas</div>' : '') + '</td>'
@@ -522,6 +523,27 @@ button,select,input,textarea{font:inherit;color:inherit}
     $('f-cierra').onclick = function () { cierra(); pinta(); };
     if ($('f-cap')) $('f-cap').onclick = function () { forma(a); };
     if ($('f-baja')) $('f-baja').onclick = function () { baja(a); };
+    document.querySelectorAll('[data-compra]').forEach(function (b) { b.onclick = function () { var q = b.getAttribute('data-compra').split('|'); compra(a, q[0], Number(q[1])); }; });
+  }
+  /* una compra única mal capturada: corregirla o quitarla (24-dic-2026) */
+  function compra(a, mes, k) {
+    var m = (a.meses || []).find(function (x) { return String(x.mes).slice(0, 10) === mes; }), x = m && m.detalle && m.detalle.compras && m.detalle.compras[k]; if (!x) return;
+    abre('<h3 id="dlg-t">Corregir una compra · ' + esc(a.nombre) + '</h3>'
+      + '<div class="campo"><label for="p-m">Cuánto costó (' + esc(a.moneda) + ')</label><input id="p-m" inputmode="decimal" autocomplete="off" value="' + esc(x.monto) + '"></div>'
+      + '<div class="campo"><label for="p-f">Qué día se pagó</label><input id="p-f" type="date" value="' + esc(String(x.fecha).slice(0, 10)) + '"></div>'
+      + '<div class="campo"><label for="p-c">Cuántos (si aplica)</label><input id="p-c" inputmode="decimal" autocomplete="off" value="' + esc(x.cantidad != null ? x.cantidad : '') + '"></div>'
+      + '<div class="campo"><label for="p-n">Nota</label><input id="p-n" maxlength="300" autocomplete="off" value="' + esc(x.nota || '') + '"></div>'
+      + '<div class="campo"><label for="p-q">Por qué (obligatorio para quitarla)</label><input id="p-q" maxlength="300" autocomplete="off"></div><div class="msg mal" id="p-e" hidden></div>'
+      + '<div class="acciones"><button class="btn peligro" type="button" id="p-x">Quitar la compra</button><button class="btn" type="button" id="p-no">Cancelar</button><button class="btn acento" type="button" id="p-si">Guardar</button></div>', 'p-m');
+    $('p-no').onclick = function () { ficha(a.id); };
+    var manda = async function (b, quita) {
+      b.disabled = true; $('p-e').hidden = true;
+      try {
+        await rpc('cos_compra_cambia', { p: { id: a.id, mes: mes, n: k, quita: quita, monto: $('p-m').value, fecha: $('p-f').value, cantidad: $('p-c').value, nota: $('p-n').value, motivo: $('p-q').value } });
+        avisa(quita ? 'Listo: se quitó la compra.' : 'Listo: quedó corregida.'); await carga(); ficha(a.id);
+      } catch (e) { $('p-e').textContent = falla(e); $('p-e').hidden = false; b.disabled = false; }
+    };
+    $('p-si').onclick = function () { manda(this, false); }; $('p-x').onclick = function () { manda(this, true); };
   }
   function baja(a) {
     abre('<h3 id="dlg-t">Dar de baja · ' + esc(a.nombre) + '</h3><p>Deja de contar desde hoy; lo de antes se queda.</p>'
