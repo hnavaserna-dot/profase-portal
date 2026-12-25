@@ -2973,8 +2973,12 @@
     try { return window.top !== window.self && window.top.document.documentElement.getAttribute('data-rol') === 'gerente'; }
     catch (e) { return false; }
   }
+  P.yendose = function () { return cerrando; };
   sb.auth.onAuthStateChange(function (ev) {
     if (!ROL || ev !== 'SIGNED_OUT' || cerrando) return;
+    // (25-dic-2026) si la página de arriba ya se está yendo a la entrada con su aviso («Se cerró tu sesión en este equipo…»), una pantalla
+    // de adentro no la manda otra vez sin él: la segunda salida cancelaba la primera y la entrada salía sin decir por qué
+    try { var ar = arriba(); if (ar && ar.yendose && ar.yendose()) return; } catch (e) { /* sigue como siempre */ }
     // si la sesión se cerró en otra pestaña por inactividad, la entrada lo dice
     var c = 0; try { c = +localStorage.getItem(CLAVE_CIERRE) || 0; } catch (e) {}
     aLaEntrada(Date.now() - c < 120000 ? '?e=inactivo' : '');
