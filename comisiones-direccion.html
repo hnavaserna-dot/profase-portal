@@ -76,7 +76,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=Public+Sans:wght@400;500;600&display=swap">
-<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=abb382815e"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=317efa5169"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/seguimiento.js?v=e9e0938781"></script>
+<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=abb382815e"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=317efa5169"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/grafica-mes.js?v=20c76d1117"></script><script src="js/seguimiento.js?v=e9e0938781"></script>
 <style>
 /* Portal PROFASE · Tesorería › Comisiones de dirección (30-oct-2026; rediseño del 4-nov-2026, pedido de Héctor Daniel Nava:
    «crea mejores pantallas; pilas y demás… lo quiero más fácil de usar y de entender»; «cámbiale el nombre a las pestañas
@@ -432,6 +432,19 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
 .acu-h3{margin:0;padding:12px 14px 4px;font-size:15px;font-weight:700;border-top:1px solid var(--line)}
 .acu-nota{margin:0;padding:10px 14px 12px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--line)}
 .acu-nota b{color:var(--ink)}
+/* 24-dic-2026: la gráfica mes por mes (js/grafica-mes.js, la pieza común) */
+.agr{padding:12px 14px 14px}
+.agr .segs{margin:0 0 12px}
+.agr .segs button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:var(--navy-ink)}
+@media (pointer:coarse){.agr .segs button{min-height:44px}}
+.agr .kp{display:flex;flex-wrap:wrap;gap:8px 30px;margin:0 0 12px}
+.agr .kp div{font-size:12.5px;color:var(--muted);min-width:0}
+.agr .kp b{display:block;font-family:var(--f-display);font-stretch:85%;font-size:21px;font-weight:750;line-height:1.2;color:var(--ink);font-variant-numeric:tabular-nums}
+.agr .kp b.neg{color:var(--red)}
+.agr .pg-ley{margin-bottom:9px}
+.agr h3{font-size:14px;font-weight:700;margin:14px 0 6px}
+.agr .lee{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:12px;background:var(--surface-2);border-radius:9px;padding:9px 12px;font-size:13.5px;font-variant-numeric:tabular-nums}
+.agr .lee span{flex:1 1 260px;min-width:0}
 @media (max-width:700px){
   table.acu-m thead{display:block}
   table.acu-m thead tr.tit{display:none}
@@ -556,6 +569,20 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
         <button class="btn" type="button" id="x-acu" data-excel>Excel</button>
       </div>
       <div class="pilas cuenta tabs" id="a-pilas" role="group" aria-label="Lo del periodo"></div>
+      <!-- 24-dic-2026: ingresos, lo que salió y la utilidad de cada mes, arriba de las tablas, que se quedan igual (Héctor Daniel Nava,
+           22:37: «Sí, haz todos los cambios que me propones»). Son los mismos números de «Mes por mes»: la página no calcula otros. -->
+      <section class="card" aria-labelledby="h-agr" id="a-graf" hidden>
+        <header><div><h2 id="h-agr">Lo que entró, lo que salió y lo que quedó</h2><div class="sub" id="agr-sub">Mes por mes. Pica un mes para ver sus números.</div></div></header>
+        <div class="agr">
+          <div class="segs" id="agr-emp" role="group" aria-label="De qué utilidad"></div>
+          <div class="kp" id="agr-kp"></div>
+          <div class="pg-ley" id="agr-ley"></div>
+          <div id="agr-g1"></div>
+          <h3 id="agr-t2">Utilidad o pérdida</h3>
+          <div id="agr-g2"></div>
+          <div class="lee" id="agr-lee" aria-live="polite"></div>
+        </div>
+      </section>
       <section class="card" aria-labelledby="h-acu" id="a-card">
         <header><div><h2 id="h-acu">Por empresa</h2><div class="sub" id="acu-sub">&nbsp;</div></div></header>
         <div class="tabla"><table class="resp acu" id="t-acu" data-sin-orden><thead></thead><tbody></tbody><tfoot></tfoot></table></div><!-- a-la-mano: las sumas del año también van arriba: pintaAcu() pone su tr.sumas en el thead en «Mes por mes» -->
@@ -1274,13 +1301,44 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     }
     return x;
   }
+  /* 24-dic-2026: la gráfica del año (js/grafica-mes.js). Los números son los de «Mes por mes» (los da la base): lo que entró es
+     «ingresos» y lo que quedó, «utilidad»; lo que salió es la diferencia de esos dos (gastos, comisiones del equipo y lo que se
+     guardó), así siempre cuadra con la utilidad de arriba. */
+  function pintaAcuGraf(d, eqY, EN, LD) {
+    var G = window.PROFASE_GRAFICA, L = d.meses || [];
+    if (!G || L.length < 2) return;
+    var ops = (eqY ? [[EQK, EN]] : []).concat([['decomsa', LD || 'Utilidad'], ['quo', 'QUO'], ['juntas', eqY ? 'Las tres' : 'Las dos']]);
+    if (!ops.some(function (o) { return o[0] === ACU.gemp; })) ACU.gemp = 'decomsa';
+    var k = ACU.gemp, num = function (m, c) { return Number((m[k] || {})[c]) || 0; };
+    var ing = L.map(function (m) { return num(m, 'ingresos'); }), uti = L.map(function (m) { return num(m, 'utilidad'); });
+    var sal = ing.map(function (v, i) { return Math.round((v - uti[i]) * 100) / 100; });
+    var sel = -1; L.forEach(function (m, i) { if (m.mes === ACU.gmes) sel = i; }); if (sel < 0) sel = L.length - 1;
+    var cur = -1; L.forEach(function (m, i) { if (m.en_curso) cur = i; });
+    var suma = function (a) { return Math.round(a.reduce(function (x, y) { return x + y; }, 0) * 100) / 100; };
+    var per = uti.filter(function (v) { return v < 0; }).length, solo = k === 'quo', ent = function (v) { return dinero(Math.round(v)).replace(/\.00$/, ''); };
+    $('agr-emp').innerHTML = ops.map(function (o) { return '<button type="button" data-agr="' + esc(o[0]) + '" aria-pressed="' + (o[0] === k) + '">' + esc(o[1]) + '</button>'; }).join('');
+    $('agr-kp').innerHTML = [[ent(suma(ing)), 'entró en ' + d.anio + ', sin IVA', 0], [ent(suma(sal)), 'salió', 0], [ent(suma(uti)), suma(uti) < 0 ? 'pérdida' : 'utilidad', suma(uti) < 0],
+      [plural(per, 'mes', 'meses'), 'con pérdida', per > 0]].map(function (x) { return '<div><b' + (x[2] ? ' class="neg"' : '') + '>' + esc(x[0]) + '</b>' + esc(x[1]) + '</div>'; }).join('');
+    $('agr-ley').innerHTML = '<span><i></i>Ingresos</span><span><i class="b"></i>' + (solo ? 'Gastos' : k === EQK ? 'Costos y gastos' : 'Gastos, comisiones y lo que se guardó') + '</span>';
+    var dice = function (i) {
+      return MESES_L[L[i].mes - 1] + ': entró ' + dinero(ing[i]) + ', salió ' + dinero(sal[i]) + ' y ' + (uti[i] < 0 ? 'se perdió ' : 'quedó ') + dinero(Math.abs(uti[i]));
+    };
+    var o = { et: L.map(function (m) { var x = MESES[m.mes - 1]; return x.charAt(0).toUpperCase() + x.slice(1); }), curso: cur, sel: [sel], izq: 72, fmt: G.corto, dice: dice,
+      pica: function (i) { ACU.gmes = L[i].mes; pintaAcuGraf(d, eqY, EN, LD); } };
+    $('a-graf').hidden = false;
+    G.meses($('agr-g1'), Object.assign({ titulo: 'Lo que entró y lo que salió de cada mes', alto: 210, series: [{ v: ing, c: 'a' }, { v: sal, c: 'b' }] }, o));
+    G.meses($('agr-g2'), Object.assign({ titulo: 'Utilidad o pérdida de cada mes', alto: 160, series: [{ v: uti, c: function (v) { return v < 0 ? 'mal' : 'a'; } }] }, o));
+    var nm = MESES_L[L[sel].mes - 1], q = dice(sel).slice(nm.length);
+    $('agr-lee').innerHTML = '<span><b>' + esc(nm) + '</b>' + esc(q) + '.' + (sel === cur ? ' Va en curso: todavía puede cambiar.' : '') + '</span>'
+      + '<button type="button" class="btn chico" data-ir="res" data-irmes="' + esc(d.anio + '-' + dos(L[sel].mes)) + '">Abrir ' + esc(nm.toLowerCase()) + '</button>';
+  }
   function pintaAcu() {
     var ck = acuClave(), d = ACU.d[ck], ok = d && !d.futuro && d.totales;
     var ms = d ? d.vista === 'mes' : acuMes(), pw = ms ? 'mes' : 'año', nom = d ? acuNom(d) : (ms ? MESES_L[PER.mes - 1] + ' ' + PER.anio : String(PER.anio));
     $('a-per').innerHTML = d ? acuPer(d) : (ACU.err[ck] ? 'No se pudo leer ' + (ms ? 'el mes' : 'el año') + '.' : '');
     $('a-pilas').setAttribute('aria-label', 'Lo del ' + pw);
     $('x-acu').hidden = !ok;
-    $('a-pilas').hidden = !ok; $('a-card').hidden = !ok; $('a-rep').hidden = true;
+    $('a-pilas').hidden = !ok; $('a-card').hidden = !ok; $('a-rep').hidden = true; $('a-graf').hidden = true;
     $('acu-vacio').hidden = !!ok;
     if (!ok) {
       $('acu-vacio').textContent = d && d.futuro ? nom + ' todavía no empieza: escoge otro ' + pw + ' arriba.'
@@ -1309,6 +1367,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     if (!ms) h += pilaT({ attr: 'data-at="mes"', on: tb === 'mes', l: 'Mes por mes · ' + y, v: esc(plural((d.meses || []).length, 'mes', 'meses')), ir: 'Ver mes por mes',
       d: (eqY ? 'Cada mes con las tres utilidades' : 'Cada mes con su comisión y las dos utilidades') + '; pica uno para ver su Resumen' });
     $('a-pilas').innerHTML = h;
+    if (!ms && tb !== 'hdn') pintaAcuGraf(d, eqY, EN, LD);   // 24-dic-2026: la gráfica, solo del año
     var T1 = $('t-acu'), hd1 = T1.tHead, bd = T1.tBodies[0], ft = T1.tFoot, nota = '';
     T1.classList.toggle('acu-m', tb === 'mes');
     ft.innerHTML = '';
@@ -4086,6 +4145,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var t = ev.target; if (!t.closest) return;
     var vb = t.closest('button[data-visto]'); if (vb) { marcaVisto(vb); return; }   // 702
     var sc = t.closest('[data-sec]'); if (sc) { muestra(sc.getAttribute('data-sec')); return; }
+    var ag = t.closest('[data-agr]'); if (ag) { ACU.gemp = ag.getAttribute('data-agr'); pintaAcu(); return; }   // 24-dic-2026: la gráfica
     var ir = t.closest('[data-ir]'); if (ir) {
       var im = ir.getAttribute('data-irmes'); if (im && /^\d{4}-\d{2}$/.test(im)) { PER.anio = +im.slice(0, 4); PER.mes = +im.slice(5, 7); periodos(); }
       muestra(ir.getAttribute('data-ir'), ir.getAttribute('data-irsub') || null); return;

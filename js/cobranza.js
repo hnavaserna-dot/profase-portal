@@ -13,6 +13,7 @@
 
    var P = PROFASE_CXC.prepara(D);                 // D: el paquete (invCols/inv, pagCols/pag, refreshedAt)
    var X = PROFASE_CXC.pantalla(el, { clave: 'cxc' });   // monta la pantalla dentro de el
+                                                    // porMes: true, «Ver cobrado por mes» (24-dic-2026; hoy solo la dirección)
    X.pon(D);                                        // cada vez que llegan datos nuevos
    X.abre('cia:<compañía>|pila:ven|grp:<grupo>');   // desde el Inicio (PROFASE_ABRE.cobranza)
    PROFASE_CXC.resumen(P, { cia: '<compañía>', pila: 'ven', ver: function (x) { … } });   // la ventana del Inicio
@@ -414,7 +415,7 @@
     + '.cx-tb tfoot td{position:sticky;bottom:0;z-index:2;background:var(--cx-nvs);font-weight:800;border-top:1px solid var(--cx-ln2);border-bottom:0}'
     + '.cx-tb tfoot td:first-child{z-index:3}'
     + '.cx-vacio{padding:36px 16px;text-align:center;color:var(--cx-mu)}'
-    + '.cx-nota{font-size:12px;color:var(--cx-mu);line-height:1.45;margin:2px 0 14px;max-width:110ch}'
+    + '.cx-pm{margin:0 0 10px}.cx-pmr{display:flex;justify-content:flex-end}.cx-pmr .cx-btn,.cx-pmc header .cx-btn{height:34px;font-size:12.5px}.cx-pmc{background:var(--cx-sf);border:1px solid var(--cx-ln);border-radius:12px;padding:13px 16px;margin-top:8px}.cx-pmc header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-start;justify-content:space-between}.cx-pmc header div{flex:1 1 220px;min-width:0}.cx-pmc h2{font-size:16px;font-weight:700;margin:0}.cx-pmc header p{margin:2px 0 0;font-size:12.5px;color:var(--cx-mu)}.cx-pmk{display:flex;flex-wrap:wrap;gap:6px 30px;margin:10px 0 12px;font-size:12.5px;color:var(--cx-mu)}.cx-pmk b{display:block;font-size:20px;line-height:1.2;color:var(--cx-ink);font-variant-numeric:tabular-nums}.cx-pml{margin:10px 0 0;font-size:13.5px;background:var(--cx-nvs);border-radius:9px;padding:9px 12px;font-variant-numeric:tabular-nums}.cx-pmt{overflow-x:auto}.cx-pmt table{border-collapse:collapse;width:100%;max-width:640px;font-size:13px;font-variant-numeric:tabular-nums}.cx-pmt th,.cx-pmt td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--cx-ln)}.cx-pmt th:first-child,.cx-pmt td:first-child{text-align:left}.cx-pmt .s td{font-weight:700}@media (pointer:coarse){.cx-pmr .cx-btn,.cx-pmc header .cx-btn{height:44px}}.cx-nota{font-size:12px;color:var(--cx-mu);line-height:1.45;margin:2px 0 14px;max-width:110ch}'
     // el celular: tarjetas en lugar de la tabla
     + '.cx-tarjetas{display:none}'
     + '.cx-ley{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--cx-mu);margin:0 2px 8px}'
@@ -510,6 +511,7 @@
       + '<div class="cx-seg cx-vista" role="group" aria-label="Columnas"><button type="button" data-vista="edad">Por antigüedad</button><button type="button" data-vista="mes">Por mes</button></div>'
       + '<button type="button" class="cx-btn cx-xl" data-excel>Excel</button><button type="button" class="cx-btn cx-todos">Abrir todos</button></div>'
       + '<div class="cx-pp"></div>'
+      + (cfg.porMes ? '<div class="cx-pm" hidden></div>' : '')
       + '<div class="cx-caja cx-tabla"><table class="cx-tb"></table></div><div class="cx-tarjetas"></div><p class="cx-nota"></p>';
     var $ = function (s) { return raiz.querySelector(s); };
     var FB = null, BAR = null;
@@ -612,6 +614,43 @@
         pilas: pl,
         alPicar: function (k) { S.pila = S.pila === k && k !== 'tot' ? 'tot' : k; if (typeof S.sort.k === 'number') S.sort = { k: 'tot', dir: -1 }; pinta(); }
       });
+    }
+    /* «Ver cobrado por mes» (Héctor Daniel Nava, 24-dic-2026, 22:37: «Sí, haz todos los cambios que me propones»): plegado, debajo
+       de las pilas. Los pagos de los últimos 12 meses por su fecha de pago, con los mismos filtros y la misma cuenta que
+       «Cobrado en <mes>» (la última barra es ese mismo número), contra el promedio de los meses ya cerrados. */
+    var PM = { abierta: store.get(CL + 'pormes') === '1', sel: -1, tabla: false };
+    function mesesCobrados() {
+      var y = +P.mes.slice(0, 4), m = +P.mes.slice(5, 7), L = [], en = {}, i, a;
+      for (i = 11; i >= 0; i--) { a = y * 12 + m - 1 - i; var k = Math.floor(a / 12) + '-' + String(a % 12 + 1).padStart(2, '0'); en[k] = L.length; L.push({ k: k, y: Math.floor(a / 12), m: a % 12, v: 0, n: 0 }); }
+      P.PAG.forEach(function (p) {
+        var x = p.fechaPago ? en[String(p.fechaPago).slice(0, 7)] : null; if (x == null || !pasa(p, false)) return;
+        L[x].v += S.iva === 'con' ? p.pago : p.psi; L[x].n++;
+      });
+      return L;
+    }
+    function pintaMeses() {
+      var c = $('.cx-pm'); if (!c) return;
+      var G = window.PROFASE_GRAFICA, si = !!(G && P.conPagos);
+      c.hidden = !si; raiz.classList.toggle('cx-conpm', si && PM.abierta); if (!si) return;
+      var bt = '<button type="button" class="cx-btn" data-pm="ver" aria-expanded="' + PM.abierta + '">' + (PM.abierta ? 'Ocultar lo cobrado por mes ▴' : 'Ver cobrado por mes ▾') + '</button>';
+      if (!PM.abierta) { c.innerHTML = '<div class="cx-pmr">' + bt + '</div>'; return; }
+      var L = mesesCobrados(), ult = L.length - 1, sel = PM.sel >= 0 && PM.sel <= ult ? PM.sel : ult, tot = 0, cer = 0;
+      L.forEach(function (x, i) { tot += x.v; if (i < ult) cer += x.v; });
+      var pro = cer / ult, x = L[sel], nom = function (z) { return MESL[z.m] + ' de ' + z.y; }, may = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
+      var pagos = function (n) { return ni(n) + (n === 1 ? ' pago' : ' pagos'); }, dif = pro > 0 ? Math.round((x.v / pro - 1) * 100) : null;
+      c.innerHTML = '<div class="cx-pmr">' + bt + '</div><section class="cx-pmc" aria-label="Lo cobrado por mes"><header><div><h2>Cobrado por mes</h2><p>Los últimos 12 meses, por fecha de pago · '
+        + esc(S.cia || (P.cias.length > 1 ? 'todas las compañías' : '')) + (S.cia || P.cias.length > 1 ? ' · ' : '') + (S.iva === 'con' ? 'con IVA' : 'sin IVA') + '</p></div><button type="button" class="cx-btn" data-pm="tabla" aria-pressed="' + PM.tabla + '">' + (PM.tabla ? 'Ver gráfica' : 'Ver como tabla') + '</button></header>'
+        + '<div class="cx-pmk"><div><b>' + fm0(tot) + '</b>en los 12 meses</div><div><b>' + fm0(pro) + '</b>promedio de los 11 meses ya cerrados</div></div>'
+        + (PM.tabla ? '<div class="cx-pmt"><table><thead><tr><th scope="col">Mes</th><th scope="col">Pagos</th><th scope="col">Cobrado</th></tr><tr class="s"><td>Total</td><td>' + ni(L.reduce(function (a, z) { return a + z.n; }, 0)) + '</td><td>' + fm2(tot) + '</td></tr></thead><tbody>'
+            + L.slice().reverse().map(function (z) { return '<tr><td>' + esc(may(nom(z))) + '</td><td>' + ni(z.n) + '</td><td>' + fm2(z.v) + '</td></tr>'; }).join('') + '</tbody></table></div>'
+          : '<div class="cx-pmg"></div><p class="cx-pml" aria-live="polite"><b>' + esc(may(nom(x))) + ':</b> ' + (!x.n ? (sel === ult ? 'todavía no hay pagos con fecha de este mes' : 'sin pagos') : fm0(x.v) + ' en ' + pagos(x.n))
+            + (!x.n || dif == null ? '' : dif === 0 ? ', igual que el promedio (la línea punteada)' : ', ' + Math.abs(dif) + '% ' + (dif < 0 ? 'abajo' : 'arriba') + ' del promedio (la línea punteada)') + '.' + (sel === ult && x.n ? ' El naranja es el mes en curso: todavía puede subir.' : '') + '</p>') + '</section>';
+      if (PM.tabla) return;
+      G.meses($('.cx-pmg'), { titulo: 'Lo cobrado por mes', alto: 210, fmt: G.corto, et: L.map(function (z) { return may(MES[z.m]); }), ref: pro > 0 ? pro : null, sel: [sel],
+        series: [{ v: L.map(function (z) { return z.v; }), c: function (v, i) { return i === ult ? 'b' : 'a'; } }],
+        dice: function (i) { return may(nom(L[i])) + ': ' + fm0(L[i].v) + ' en ' + pagos(L[i].n); }, pica: function (i) {
+          PM.sel = i; pintaMeses(); var h = $('.cx-pmg [data-pg="' + i + '"]'); if (h) h.focus({ preventScroll: true });
+        } });
     }
     function columnas(rows) {
       if (S.vista === 'edad') {
@@ -734,7 +773,7 @@
     }
     function pinta() {
       if (!P) return;
-      pintaTop(); pintaPilas();
+      pintaTop(); pintaPilas(); pintaMeses();
       if (FB) FB.pinta();
       $('.cx-vista').hidden = S.pila === 'cob';
       if (S.pila === 'cob') pintaCobrado(); else pintaTabla();
@@ -848,6 +887,10 @@
     raiz.addEventListener('click', function (e) {
       var b;
       if ((b = e.target.closest('.cx-xl:not([data-pdf-de])'))) { excel(b); return; }
+      if ((b = e.target.closest('[data-pm]'))) {
+        if (b.getAttribute('data-pm') === 'tabla') PM.tabla = !PM.tabla; else { PM.abierta = !PM.abierta; store.set(CL + 'pormes', PM.abierta ? '1' : '0'); }
+        pintaMeses(); var pf = $('[data-pm="' + b.getAttribute('data-pm') + '"]'); if (pf) pf.focus({ preventScroll: true }); return;
+      }
       if ((b = e.target.closest('[data-cia]'))) { S.cia = b.getAttribute('data-cia'); S.grp = []; S.rs = []; pinta(); return; }
       if ((b = e.target.closest('[data-iva]'))) { S.iva = b.getAttribute('data-iva'); store.set(CL + 'iva', S.iva); pinta(); return; }
       if ((b = e.target.closest('[data-vista]'))) { S.vista = b.getAttribute('data-vista'); store.set(CL + 'vista', S.vista); if (typeof S.sort.k === 'number') S.sort = { k: 'tot', dir: -1 }; pinta(); return; }
