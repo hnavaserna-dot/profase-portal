@@ -1392,6 +1392,10 @@
 
     var P = window.PORTAL;
     if (!P || !P.listo) { setSync('off', 'Sin conexión'); return; }
+    /* junto y ya (js/portal.js, 26-dic-2026, revisión nocturna): quién es, los nombres y la firma de los datos salen con la pregunta de «¿lo usa?»
+       (P.listo), no una tras otra: eran cuatro vueltas a la base. La firma se pide ANTES que los datos a propósito: si alguien guarda algo en ese
+       instante, la siguiente revisión lo ve como cambio y lo trae (nunca al revés, que se quedaría sin verse). */
+    if (P.adelanta) P.adelanta([['cot_yo'], ['cot_usuarios'], ['cot_firma']]);
     try { await P.listo; } catch (e) { return; }   // sin sesión o sin permiso: portal.js ya redirigió
     sb = P.sb;
     try {
@@ -1400,8 +1404,9 @@
       // Solo consulta (portal/sql/19_solo_consulta.sql): ve cotizaciones, catálogos, bitácora y ajustes; no crea ni cambia
       if (P.consulta) { YO.editor = false; YO.consulta = true; modoConsulta(); }
       var u = await sb.rpc('cot_usuarios'); S.usuarios = u.data || [];
+      var pF = Promise.resolve(sb.rpc('cot_firma')).catch(function () { return {}; });
       await carga(['ajustes', 'servicios', 'asesores', 'clientes', 'cots']);
-      var f = await sb.rpc('cot_firma'); S.firma = f.data || null;
+      var f = await pF; S.firma = f.data || null;
       setSync('ok', 'En línea');
     } catch (e) {
       console.error(e); setSync('off', 'Sin conexión');

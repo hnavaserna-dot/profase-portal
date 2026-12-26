@@ -886,8 +886,53 @@
       return b;
     }
     sb.rpc = function (fn) { return conAlDia(fn, rpcCrm.apply(null, arguments)); };
+    /* (26-dic-2026, revisión nocturna) Lo primero que pide una pantalla, junto y desde que abre: muchas preguntaban primero si la
+       persona la ve («fb_estado», «cos_estado»…) y, hasta que contestaba, pedían su lista: una vuelta entera a la base de más antes de
+       enseñar nada. La pantalla dice en una línea, al empezar, qué va a pedir (PORTAL.adelanta([['fn', args], …])) y sale todo a la vez;
+       cuando la pantalla lo pide (la misma función con lo mismo) recibe esa respuesta. Una sola vez y de hace menos de 8 s; después, o
+       si pide otra cosa (otro mes, otros filtros), a la base como siempre. Si llegó con error, se vuelve a pedir como siempre, para que
+       el error salga igual. Solo lo que lee: quién ve qué lo decide la base en cada llamada, igual que antes, y a quien no la ve no le
+       contesta nada. Nunca se adelanta lo que guarda o manda (ESCRIBEN). Lo cuida prueba_adelanta.py. */
+    var ADEL = {}, ADEL_MS = 8000;
+    function llaveAdel(fn, args) { return fn + '|' + JSON.stringify(args || {}); }
+    P.adelanta = function (lista, paraMarco) {
+      (lista || []).forEach(function (x) {
+        try {
+          var fn = x[0], k = (paraMarco ? '>' : '') + llaveAdel(fn, x[1]);   // «>»: lo de la pantalla que se va a abrir, no lo de esta página
+          if (ESCRIBEN[fn] || ADEL[k]) return;
+          var va = paraMarco ? rpcBase : rpcYa;   // lo de otra pantalla va solo, sin formarse en la tanda grande de esta (que tarda más)
+          var e = { t: Date.now(), p: Promise.resolve(x.length > 1 ? va(fn, x[1]) : va(fn)).then(function (r) { return r; }, function () { return null; }) };
+          ADEL[k] = e;
+        } catch (er) { /* la pantalla la pide como siempre */ }
+      });
+    };
+    /* La vista también adelanta lo de la pantalla que va a abrir (el Inicio, al entrar: portal/ini_tab.js), mientras su página apenas carga; esa
+       pantalla lo toma de aquí (la misma persona, la misma pregunta, una sola vez). En texto, para que cada quien tenga sus propios objetos. */
+    P.tomaAdelantado = function (fn, args) {
+      var k = '>' + llaveAdel(fn, args), e = ADEL[k];
+      if (!e) return null;
+      delete ADEL[k];
+      return Date.now() - e.t < ADEL_MS ? e.p.then(function (r) { return r && !r.error ? JSON.stringify(r.data === undefined ? null : r.data) : null; }) : null;
+    };
+    function adelantado(fn, args, n) {
+      if (n > 2) return null;
+      var k = llaveAdel(fn, args), e = ADEL[k];
+      if (!e) {
+        var a = arriba(), t = null;
+        try { t = a && a.tomaAdelantado && (!P.uid || a.uid === P.uid) ? a.tomaAdelantado(fn, args) : null; } catch (er) { t = null; }
+        return t ? Promise.resolve(t).then(function (x) { return x == null ? null : { data: JSON.parse(x), error: null, count: null, status: 200, statusText: 'OK' }; }, function () { return null; }) : null;
+      }
+      delete ADEL[k];
+      return Date.now() - e.t < ADEL_MS ? e.p : null;
+    }
     function rpcCrm(fn, args) {
       if (P.consulta && ESCRIBEN[fn]) return rechazo();
+      if (ESCRIBEN[fn]) ADEL = {};   // se guardó algo: lo adelantado que nadie ha usado ya es de antes
+      var ad = adelantado(fn, args, arguments.length), a = arguments;
+      if (ad) return ad.then(function (r) { return r && !r.error ? r : rpcYa.apply(null, a); });
+      return rpcYa.apply(null, arguments);
+    }
+    function rpcYa(fn, args) {
       if (fn === 'recorrido_visto') CACHE = {};
       if (JUNTA[fn] && sinArgs(args) && alEntrar()) {
         var v = VAN[fn];
@@ -3175,6 +3220,25 @@
     var f = await leer(col, id);
     return f ? { hay: true, version: f.version, txt: f.data === undefined ? null : JSON.stringify(f.data) } : { hay: false };
   }
+  /* (26-dic-2026, revisión nocturna) Un documento grande que otra pantalla de esta misma persona ya bajó hace rato: el paquete del WorkFlow
+     (~190 KB por la red, 0.3 a 0.5 s) lo baja el Inicio al entrar y el Panel lo volvía a esperar completo al abrirse. Se le pregunta a la base
+     su versión y su hora AL MISMO TIEMPO que se baja: si son las mismas, se usa lo que ya está aquí sin esperar; si cambió (o la pregunta
+     falla), llega completo como siempre, sin un momento más. Solo los de más de 100 mil letras y leídos hace menos de 30 minutos. */
+  var DOC_GRANDE = 100000, DOC_VIEJO_MS = 30 * 60000;
+  async function leeSiCambio(col, id, m, uid) {
+    var g = null;
+    try { g = m && m[col + '/' + id]; if (g && !(g.listo && g.hay && g.uid === uid && g.upd != null && g.ver != null && typeof g.txt === 'string'
+      && g.txt.length > DOC_GRANDE && Date.now() - g.t < DOC_VIEJO_MS)) g = null; } catch (e) { g = null; }
+    if (!g) return leeTexto(col, id);
+    var v = { ver: g.ver, upd: g.upd, txt: g.txt }, todo = leeTexto(col, id);
+    todo.catch(function () {});
+    try {
+      var r = await Promise.race([Promise.resolve(sb.from('docs').select('version,updated_at').eq('col', col).eq('id', id).maybeSingle()),
+        todo.then(function () { return null; }, function () { return null; })]);
+      if (r && !r.error && r.data && r.data.version === v.ver && r.data.updated_at === v.upd) return { hay: true, version: v.ver, upd: v.upd, txt: v.txt };
+    } catch (e) { /* abajo: completo, como siempre */ }
+    return todo;
+  }
   P.leeDoc = async function (col, id) {
     var m = docsCasa(), k = col + '/' + id, uid = P.uid || '', g = null;
     try { g = m && m[k]; if (g && (g.uid !== uid || (!g.vuelo && !(g.listo && Date.now() - g.t < DOC_JUNTO_MS)))) g = null; } catch (e) { g = null; }
@@ -3185,7 +3249,7 @@
       } catch (e) { /* abajo, a la base */ }
     }
     var arriba = !!m && yoCasa() === window, e = null;
-    var q = GUARDA_DOCS[k] ? leeGuardado(col, id) : leeTexto(col, id);
+    var q = GUARDA_DOCS[k] ? leeGuardado(col, id) : leeSiCambio(col, id, m, uid);
     if (m) {
       try {
         e = new (yoCasa().Object)(); e.uid = uid; e.t = Date.now(); e.listo = false;
