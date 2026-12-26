@@ -449,6 +449,12 @@
     try { var M = window.PORTAL_MENU || (window.parent !== window && window.parent.PORTAL_MENU); c = M && M.camino ? M.camino(k) : ''; } catch (e) { c = ''; }
     return c || t || 'tu menú';
   };
+  // Un aviso o un error de la base que todavía dice el camino de antes («Centauro › Declaraciones»): el de hoy
+  // (PORTAL_MENU.alDia(), js/menu.js; 25-dic-2026). Sin menú o sin camino viejo, el mismo texto.
+  P.alDia = function (t) {
+    if (typeof t !== 'string' || t.indexOf(' › ') < 0) return t;
+    try { var M = window.PORTAL_MENU || (window.parent !== window && window.parent.PORTAL_MENU); return M && M.alDia ? M.alDia(t) : t; } catch (e) { return t; }
+  };
   P.abreMenu = function (quien) {
     avisaMenu(document, String(quien || 'menu'));
     menuAMarcos('afuera');
@@ -851,7 +857,36 @@
       if (!r || r.data == null || typeof r.data !== 'object') return r;
       try { return Object.assign({}, r, { data: JSON.parse(JSON.stringify(r.data)) }); } catch (e) { return r; }
     }
-    sb.rpc = function (fn, args) {
+    /* Los textos que arma la base (los avisos de la campanita y sus errores) con el camino del menú de hoy (25-dic-2026): cerca de
+       50 funciones lo traen escrito a mano y muchos avisos ya estaban mandados cuando el menú se unificó (24-dic-2026). Un solo
+       lugar para todas las pantallas. Solo cambia el título, el texto, el «Qué hacer» (Auditoría SAT vs WF) y el mensaje; lo demás
+       llega tal cual. */
+    var AVISAN = { notif_mias: 1, notif_resumen: 1, notif_alertas: 1, notif_familia: 1, notif_de: 1, cen_hall_lista: 1 };
+    function textosAlDia(o, n) {
+      if (!o || typeof o !== 'object' || n > 6) return;
+      if (Array.isArray(o)) { o.forEach(function (x) { textosAlDia(x, n + 1); }); return; }
+      Object.keys(o).forEach(function (k) {
+        if ((k === 'titulo' || k === 'texto' || k === 'que_hacer') && typeof o[k] === 'string') o[k] = P.alDia(o[k]);
+        else if (o[k] && typeof o[k] === 'object') textosAlDia(o[k], n + 1);
+      });
+    }
+    function alDiaR(fn, r) {
+      try {
+        if (r && r.error && typeof r.error.message === 'string') { var m = P.alDia(r.error.message); if (m !== r.error.message) r.error.message = m; }
+        else if (r && r.data && AVISAN[fn]) textosAlDia(r.data, 0);
+      } catch (e) { /* el texto se queda como llegó */ }
+      return r;
+    }
+    // lo que regresa supabase-js no es una promesa todavía (se le puede encadenar algo): se cambia su then() y sigue siendo el mismo
+    function conAlDia(fn, b) {
+      if (!b || typeof b.then !== 'function') return b;
+      if (b instanceof Promise) return b.then(function (r) { return alDiaR(fn, r); });
+      var t0 = b.then;
+      b.then = function (ok, ko) { return t0.call(b, function (r) { r = alDiaR(fn, r); return ok ? ok(r) : r; }, ko); };
+      return b;
+    }
+    sb.rpc = function (fn) { return conAlDia(fn, rpcCrm.apply(null, arguments)); };
+    function rpcCrm(fn, args) {
       if (P.consulta && ESCRIBEN[fn]) return rechazo();
       if (fn === 'recorrido_visto') CACHE = {};
       if (JUNTA[fn] && sinArgs(args) && alEntrar()) {
@@ -872,7 +907,7 @@
         return p;
       }
       return rpc.apply(null, arguments);
-    };
+    }
     // funciones del servidor que mandan algo (recordatorios de pago desde cumplimiento@): en solo consulta, no
     // (sb.functions se arma de nuevo cada vez que se pide: se envuelve el que se entrega)
     var MANDAN = { recordatorios: 1, cotizaciones: 1 };
@@ -1331,8 +1366,12 @@
       var act = M.actual && M.actual(), best = null;
       M.modulos().forEach(function (m) {
         (m.subs || []).forEach(function (s) {
-          var i = t.indexOf(m.t + ' › ' + s.t);
-          if (i >= 0 && (!best || i < best.i || (i === best.i && s.t.length > best.s.t.length))) best = { i: i, s: s };
+          // el camino de hoy (con su renglón: «Multinacional › Cotizador y cotizaciones › Cotizaciones») o el de antes; si dos empiezan en
+          // el mismo lugar, el más largo: «Cotizador» está adentro del otro y mandaba a la pantalla equivocada (25-dic-2026)
+          [M.camino ? M.camino(s.k) : '', m.t + ' › ' + s.t].forEach(function (c) {
+            var i = c && c.indexOf(' › ') > 0 ? t.indexOf(c) : -1;
+            if (i >= 0 && (!best || i < best.i || (i === best.i && c.length > best.n))) best = { i: i, s: s, n: c.length };
+          });
         });
       });
       if (!best || (act && act.k === best.s.k)) return null;

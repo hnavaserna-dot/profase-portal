@@ -331,6 +331,9 @@
   var G_DE = {};
   Object.keys(GRUPOS).forEach(function (g) { GRUPOS[g].k = g; GRUPOS[g].de.forEach(function (k) { G_DE[k] = g; }); });
   var OCULTAS = { notificaciones: 1 };
+  // Cómo se llegaba a cada opción antes del menú unificado («Centauro › Declaraciones»): para alDia(), abajo
+  var ANTES = [];
+  MODS.forEach(function (m) { m.subs.forEach(function (s) { ANTES.push({ a: m.t + ' › ' + s.t, k: s.k }); }); });
   (function () {
     function mod(k) { return MODS.filter(function (m) { return m.k === k; })[0]; }
     // pasa opciones a otro módulo (al final, en el orden dado); las claves no cambian
@@ -659,6 +662,12 @@
       gt.setAttribute('aria-label', GRUPOS[act.g].t);
       var on = gt.querySelector('[aria-current="page"]');
       if (on && on.scrollIntoView) { try { on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* se queda donde está */ } }
+      // la abierta nunca queda bajo la orilla que se desvanece (en el iPhone, la última salía a medio borrar; 25-dic-2026)
+      if (on && gt.scrollWidth - gt.clientWidth > 2) {
+        var rg = gt.getBoundingClientRect(), ro = on.getBoundingClientRect();
+        if (ro.right > rg.right - 40) gt.scrollLeft += ro.right - rg.right + 40;
+        else if (ro.left < rg.left + 40) gt.scrollLeft -= rg.left + 40 - ro.left;
+      }
     }
     orillasTira();
   }
@@ -782,6 +791,7 @@
       lista.innerHTML = h; hecho = h; sobre = null;
       lista.scrollTop = rs;
       cabeRiel();
+      alaVistaModulo();
       var nm = km ? lista.querySelector('.pm-mod[data-m="' + km + '"]') : null;
       if (nm) {
         nm.classList.add('fly'); side.classList.add('pm-fly-on');
@@ -818,6 +828,22 @@
     });
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { cabeRiel(); });
+  // El módulo de la sección abierta, entero a la vista en el menú: con la dirección, a Administración en una laptop de 900 de alto
+  // solo se le veía medio ícono, abajo de todo (25-dic-2026). Solo al cambiar de módulo: si alguien desliza su menú, ahí se queda.
+  var MOD_VISTO = null;
+  function alaVistaModulo() {
+    var m = lista.querySelector('.pm-mod.on'), b = m && m.querySelector('.pm-mb');
+    // con el menú completo, también la opción abierta (con el de íconos sus opciones van en la tarjeta)
+    var a = m && !enRiel() ? m.querySelector('.pm-subs a[aria-current="page"]') : null;
+    var k = m ? (m.dataset.m || 'ini') + (a ? '|' + a.dataset.k : '') : null;
+    if (!b || k === MOD_VISTO || retiene) return;
+    var rl = lista.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    if (!rl.height || !rb.height) return;
+    MOD_VISTO = k;
+    var ra = a ? a.getBoundingClientRect() : null, fin = ra && ra.height ? ra.bottom : rb.bottom;
+    if (fin > rl.bottom - 6) lista.scrollTop += Math.min(fin - rl.bottom + 10, Math.max(rb.top - rl.top - 4, rb.bottom - rl.bottom + 10));
+    else if (rb.top < rl.top + 2) lista.scrollTop -= rl.top - rb.top + 10;
+  }
 
   // Inicio: la casita del menú; si la persona no tiene Inicio, la primera opción de su menú
   function inicio() { if (aLaVista(boton(INI.v))) return INI; var m = modulos()[0]; return m ? m.subs[0] : null; }
@@ -1145,6 +1171,32 @@
     if (suya && uno) return o.m.t + (g ? ' › ' + nombre(o) : '');
     return o.m.t + (g && g !== nombre(o) ? ' › ' + g : '') + ' › ' + nombre(o);
   }
+  /* Los avisos y los errores que arma la base traen el camino escrito a mano («Míralo en Centauro › Declaraciones») y los de antes
+     del 24-dic-2026 ya están mandados (Héctor Daniel Nava, 25-dic-2026: «revisa a detalle si todo eso quedó… no puede haber ningún
+     error»). alDia(texto) cambia ese camino por el de hoy, con los nombres que ve quien entró (camino()); lo usa js/portal.js con
+     todo lo que contesta la base de la campanita y con sus errores. Solo toca los caminos que de verdad cambiaron, completos: ni
+     uno que ya es el de hoy, ni un pedazo de otro más largo. */
+  var VIEJOS = null, RX_VIEJOS = null, HOY = {}, HOY_T = 0;   // HOY: los ya preguntados hace menos de un segundo (una lista larga trae el mismo muchas veces)
+  function alDia(t) {
+    if (typeof t !== 'string' || t.indexOf(' › ') < 0) return t;
+    if (!VIEJOS) {
+      VIEJOS = { 'Usuarios › Quién puede qué': { k: 'usuarios', mas: ' › Quién puede qué' } };
+      ANTES.forEach(function (x) {
+        var s = ENT[x.k]; if (!s || !s.m) return;
+        var g = s.g && GRUPOS[s.g] ? GRUPOS[s.g].t : '';
+        if (s.oculta || x.a !== s.m.t + (g && g !== s.t ? ' › ' + g : '') + ' › ' + s.t) VIEJOS[x.a] = { k: x.k, mas: '' };
+      });
+      RX_VIEJOS = new RegExp(Object.keys(VIEJOS).sort(function (a, b) { return b.length - a.length; })
+        .map(function (x) { return x.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); }).join('|'), 'g');
+    }
+    if (Date.now() - HOY_T > 1000) { HOY = {}; HOY_T = Date.now(); }
+    return t.replace(RX_VIEJOS, function (v, en) {
+      var sigue = t.slice(en + v.length);
+      if (/› ?$/.test(t.slice(0, en)) || /^[\wáéíóúñÁÉÍÓÚÑ-]/.test(sigue) || /^ y cotizaciones/.test(sigue)) return v;
+      var c = Object.prototype.hasOwnProperty.call(HOY, v) ? HOY[v] : (HOY[v] = camino(VIEJOS[v].k));
+      return c ? c + VIEJOS[v].mas : v;
+    });
+  }
   // Los módulos que ya no existen (menú unificado, 24-dic-2026) y dónde quedó lo suyo: un recorrido de antes que diga
   // «usr» o «aud» ilumina el módulo de hoy
   var MOD_ANTES = { usr: 'adm', aud: 'est' };
@@ -1210,7 +1262,7 @@
     // se cumple cuando ya se sabe qué opciones le tocan a quien entró (menu_sin(); el recorrido general lo espera)
     listo: sinListo,
     // la sección abierta (para el botón «?» de ayuda, portal/guia_tab.js): su clave, su nombre y su módulo
-    camino: camino,
+    camino: camino, alDia: alDia,
     actual: function () { var a = sw ? activo() : null; return a ? { k: a.k, t: nombre(a), v: a.v, m: a.m.k, mt: a.m.t } : null; },
     ensena: ensena,
     suelta: suelta,
