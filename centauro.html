@@ -83,7 +83,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=Public+Sans:wght@400;500;600&display=swap">
-<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=7ce95285f0"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=317efa5169"></script><script src="js/visor.js?v=dd9bc55815"></script><script src="js/acercar.js?v=4b5826f078"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/cfdi.js?v=971b013d7a"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/pilas.js?v=9b9a4d187b"></script><script src="js/seguimiento.js?v=e9e0938781"></script><script src="js/opinion-seg.js?v=4b4c0deb96"></script>
+<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=13ff50ef30"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=317efa5169"></script><script src="js/visor.js?v=dd9bc55815"></script><script src="js/acercar.js?v=4b5826f078"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/cfdi.js?v=971b013d7a"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/pilas.js?v=9b9a4d187b"></script><script src="js/seguimiento.js?v=e9e0938781"></script><script src="js/opinion-seg.js?v=4b4c0deb96"></script>
 <style>
 /* Portal PROFASE · Centauro (3-nov-2026; Héctor Daniel: «crea un nuevo menú en CRM llamado Centauro donde vayamos a correr esto»;
    portal/sql/198_centauro.sql). Lo de los programas de la bóveda de la oficina, hecho en el CRM:
@@ -4920,23 +4920,32 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     } catch (e) { /* la celda sigue diciendo de qué tipo es */ }
   }
   var M_SIM = { rojo: '✕', amar: '!', verde: '✓', gris: '—' }, M_COL = { rojo: 'Rojo', amar: 'Amarillo', verde: 'Verde', gris: 'Sin XML' };
-  function mHoy() { var h = fechaHoyMty(); return { a: +h.slice(0, 4), m: +h.slice(5, 7) }; }
+  // el año y el mes de hoy: se pregunta en cada mes de cada cliente (miles de veces al buscar), así que vale unos segundos (26-dic-2026)
+  var HOY_M = null, HOY_T = 0;
+  function mHoy() {
+    var t = Date.now();
+    if (!HOY_M || t - HOY_T > 5000 || t < HOY_T) { var h = fechaHoyMty(); HOY_M = { a: +h.slice(0, 4), m: +h.slice(5, 7) }; HOY_T = t; }
+    return HOY_M;
+  }
   // las facturas PPD sin pago cuentan cuando ya pasaron dos meses del mes en que se emitieron (antes, todavía están en plazo)
   function ppdCuenta(mes) { var h = mHoy(); return (h.a - M.anio) * 12 + (h.m - mes) > 2; }
-  function mCosas(x) {   // lo que cuenta de un mes: [[k, n]]
+  /* Lo que cuenta de un mes y su color se piden varias veces por mes al buscar, al filtrar y al pintar: se sacan una vez y se guardan
+     mientras sea el mismo renglón de la base, el mismo año y el mismo mes de hoy (26-dic-2026) */
+  var MES_YA = window.WeakMap ? new WeakMap() : null;
+  function mMes(x) {
+    var h = mHoy(), f = M.anio + '|' + h.a + '|' + h.m, y = MES_YA && MES_YA.get(x);
+    if (y && y.f === f) return y;
     var o = [];
     M_ORDEN.forEach(function (k) {
       var n = k === 'riesgos' ? +x.riesgos || 0 : +((x.k || {})[k]) || 0;
       if (n > 0 && (k !== 'ppd_sin_pago' || ppdCuenta(x.mes))) o.push([k, n]);
     });
-    return o;
+    y = { f: f, o: o, c: o.some(function (z) { return M_K[z[0]][1] === 'rojo'; }) ? 'rojo' : o.length ? 'amar' : +x.xml > 0 ? 'verde' : 'gris' };
+    if (MES_YA) MES_YA.set(x, y);
+    return y;
   }
-  function mColor(x) {
-    var c = mCosas(x);
-    if (c.some(function (y) { return M_K[y[0]][1] === 'rojo'; })) return 'rojo';
-    if (c.length) return 'amar';
-    return +x.xml > 0 ? 'verde' : 'gris';
-  }
+  function mCosas(x) { return mMes(x).o; }   // lo que cuenta de un mes: [[k, n]]
+  function mColor(x) { return mMes(x).c; }
   function mFila(c) {   // el color del año de un cliente (el peor de sus meses) y cuántas cosas trae
     var col = 'gris', n = 0, ks = {};
     (c.meses || []).forEach(function (x) {

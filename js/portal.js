@@ -103,6 +103,28 @@
     try { Object.defineProperty(NF, '__memo', { value: true }); } catch (e) { NF.__memo = true; }
     try { Object.defineProperty(I, 'NumberFormat', { value: NF, writable: true, configurable: true }); } catch (e) { I.NumberFormat = NF; }
   }
+  /* Y lo mismo con lo que se escribe con toLocale…String(idioma, opciones) (revisión de la noche del 26-dic-2026): el navegador
+     hace un formato nuevo en cada llamada (un monto, 35 millonésimas de segundo; una fecha, 90), y ya hecho cuesta 1 y 3. Una
+     lista de miles de montos lo pagaba en cada renglón, cada vez que se filtra o se ordena. Por definición del lenguaje el
+     texto es el mismo que con Intl.NumberFormat e Intl.DateTimeFormat; lo que no trae opciones, o es raro, sigue por el camino
+     del navegador. Lo comprueba herramientas/pruebas/pantallas/prueba_24h.py. */
+  function idioma(l) { return l === undefined || typeof l === 'string'; }
+  var N = Number.prototype, nat = N.toLocaleString;
+  if (typeof nat === 'function' && I.NumberFormat && I.NumberFormat.__memo) {
+    N.toLocaleString = function (locales, o) {
+      if (!o || typeof o !== 'object' || !idioma(locales)) return nat.apply(this, arguments);
+      return I.NumberFormat(locales, o).format(N.valueOf.call(this));
+    };
+  }
+  // qué tiene que traer para que el navegador no le agregue nada (si falta, le pone la fecha o la hora: ese camino es el suyo)
+  var TIENE = { toLocaleString: ['weekday', 'year', 'month', 'day', 'dateStyle'].concat(DE_HORA),
+                toLocaleDateString: ['weekday', 'year', 'month', 'day', 'dateStyle'], toLocaleTimeString: DE_HORA };
+  var HECHOS = {};   // por la zona del equipo: si cambia a medio día (un viaje), no se usa el formato de la otra
+  function zonaEquipo() { return new Date(2026, 0, 1).getTimezoneOffset() + '|' + new Date(2026, 6, 1).getTimezoneOffset(); }
+  function hecho(op) {
+    var z = op.timeZone ? '' : zonaEquipo();
+    return HECHOS[z] || (HECHOS[z] = memoIntl(Orig, null));
+  }
   var D = Date.prototype;
   [['toLocaleString', true, true], ['toLocaleTimeString', true, false], ['toLocaleDateString', false, 'fecha']].forEach(function (m) {
     var f = D[m[0]];
@@ -110,7 +132,12 @@
     D[m[0]] = function (locales, o) {
       var op = m[2] === false ? o : fechaDmy(locales, o, m[2]);
       if (op !== o && locales == null) locales = 'es-MX';
-      return sinComa(f.call(this, locales, ajusta(op, m[1])));
+      op = ajusta(op, m[1]);
+      if (op && typeof op === 'object' && idioma(locales) && trae(op, TIENE[m[0]]) && !(m[2] === 'fecha' ? op.timeStyle : m[2] === false && op.dateStyle)) {
+        var ms = D.getTime.call(this);
+        if (ms === ms) return sinComa(hecho(op)(locales, op).format(ms));
+      }
+      return sinComa(f.call(this, locales, op));
     };
   });
 
