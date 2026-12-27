@@ -1736,6 +1736,8 @@
       + ':is(.pt-desliza,.pt-tabla).pt-der{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent)}'
       + ':is(.pt-desliza,.pt-tabla).pt-izq{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent)}'
       + ':is(.pt-desliza,.pt-tabla).pt-izq.pt-der{-webkit-mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent)}';
+    css += '.pt-tabla.pt-velado{-webkit-mask-image:none!important;mask-image:none!important}'
+      + '.pt-velo{position:absolute;width:36px;pointer-events:none;z-index:5}@media print{.pt-velo{display:none}}';
     function pon() {
       if (document.getElementById('pt-pantallas')) return;
       var st = document.createElement('style'); st.id = 'pt-pantallas'; st.textContent = css;
@@ -1755,10 +1757,10 @@
       base = base || 'pt-desliza';
       // dentro de una pestaña escondida que guarda lo acomodado (data-guarda): lo mismo que con display:none (no se
       // desliza), sin pedirle al navegador que la acomode solo para medirla
-      if (P.enGuardado(t)) { clase(t, base, false); clase(t, 'pt-izq', false); clase(t, 'pt-der', false); return; }
+      if (P.enGuardado(t)) { clase(t, base, false); clase(t, 'pt-izq', false); clase(t, 'pt-der', false); if (t.__velo) sinVelo(t); return; }
       var cs = getComputedStyle(t);
       if (!/(auto|scroll)/.test(cs.overflowX) || t.scrollWidth <= t.clientWidth + 2) {
-        clase(t, base, false); clase(t, 'pt-izq', false); clase(t, 'pt-der', false); return;
+        clase(t, base, false); clase(t, 'pt-izq', false); clase(t, 'pt-der', false); if (t.__velo) sinVelo(t); return;
       }
       clase(t, base, true);
       if (centra) {
@@ -1771,6 +1773,65 @@
       }
       clase(t, 'pt-izq', t.scrollLeft > 4);
       clase(t, 'pt-der', t.scrollLeft + t.clientWidth < t.scrollWidth - 4);
+      if (base === 'pt-tabla') vela(t);
+    }
+    /* (revisión nocturna del 27-dic-2026) En Safari (iPhone, iPad y Mac), una tabla más alta que la pantalla se desvanece en la orilla con una
+       tirita pintada encima, no con mask-image: ese navegador vuelve a componer la tabla completa contra su máscara en cada cuadro al
+       deslizar (medido con WebKit a 390 px y 3x: de 99 a 112 ms por cuadro con ella y de 68 a 80 con la tirita; en Chrome no cuesta). Se ve igual: la tirita va del
+       color de atrás transparente al color de atrás en los mismos 36 px. Solo si lo de atrás es de un solo color; si no, se queda la máscara.
+       Prueba: herramientas/pruebas/webkit/prueba_velo.py. */
+    var SAFARI = false, mira = null;
+    try { SAFARI = !!(window.CSS && window.CSS.supports && window.CSS.supports('background', '-webkit-named-image(i)') && window.ResizeObserver); } catch (e) { /* no es */ }
+    function sinVelo(t) {
+      if (!t.__velo) return;
+      ['iz', 'de'].forEach(function (k) { if (t.__velo[k]) t.__velo[k].remove(); });
+      if (mira) mira.unobserve(t);
+      var l = t.__velo.caja.__velos, i = l ? l.indexOf(t) : -1;
+      if (i >= 0) l.splice(i, 1);
+      if (l && !l.length) { mira.unobserve(t.__velo.caja); t.__velo.caja.__velos = null; }
+      t.__velo = null; clase(t, 'pt-velado', false);
+    }
+    // el color que se ve detrás del recuadro, si es uno solo (sin imagen ni transparencia)
+    function atras(t) {
+      for (var e = t, c = null; e; e = e.parentElement) {
+        var cs = getComputedStyle(e), m = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(cs.backgroundColor);
+        if (cs.backgroundImage !== 'none' || cs.opacity !== '1' || !m) return null;
+        if (m[4] === '0') continue;
+        if (m[4] !== undefined) return null;
+        var k = m[1] + ',' + m[2] + ',' + m[3];
+        if (e !== t) return c && c !== k ? null : k;
+        c = k;                             // el fondo propio también se desvanecía: tiene que ser el mismo de atrás
+      }
+      return null;
+    }
+    function vela(t) {
+      if (!SAFARI) return;
+      if (window.devicePixelRatio < 2) { sinVelo(t); return; }   // en un monitor sencillo la máscara no pesa
+      var iz = t.classList.contains('pt-izq'), de = t.classList.contains('pt-der'), caja = t.offsetParent;
+      if (!(iz || de) || !caja || /^(TD|TH|TABLE)$/.test(caja.tagName) || t.clientHeight <= innerHeight || t.clientWidth < 72) { sinVelo(t); return; }
+      var c = atras(t);
+      if (!c) { sinVelo(t); return; }
+      var v = t.__velo;
+      if (!v || v.caja !== caja) {
+        sinVelo(t); v = t.__velo = { caja: caja };
+        if (!mira) mira = new ResizeObserver(function (es) { es.forEach(function (x) { if (x.target.__velo) vela(x.target); else if (x.target.__velos) x.target.__velos.forEach(vela); }); });
+        mira.observe(t);
+        if (!caja.__velos) { caja.__velos = []; mira.observe(caja); }   // si algo de arriba crece, la tirita se mueve con la tabla
+        if (caja.__velos.indexOf(t) < 0) caja.__velos.push(t);
+      }
+      [['iz', iz], ['de', de]].forEach(function (x) {
+        var k = x[0], el = v[k];
+        if (!x[1]) { if (el) { el.remove(); v[k] = null; } return; }
+        if (!el) { el = v[k] = document.createElement('i'); el.className = 'pt-velo'; el.setAttribute('aria-hidden', 'true'); el.style.left = el.style.top = '0px'; caja.appendChild(el); }
+        var bg = 'linear-gradient(to ' + (k === 'de' ? 'right' : 'left') + ',rgba(' + c + ',0),rgb(' + c + '))', alto = t.clientHeight + 'px';
+        if (el.__bg !== bg) { el.__bg = bg; el.style.backgroundImage = bg; }
+        if (el.style.height !== alto) el.style.height = alto;
+        var rt = t.getBoundingClientRect(), re = el.getBoundingClientRect();
+        var dx = rt.left + t.clientLeft + (k === 'de' ? t.clientWidth - 36 : 0) - re.left, dy = rt.top + t.clientTop - re.top;
+        if (Math.abs(dx) > 0.05) el.style.left = (parseFloat(el.style.left) || 0) + dx + 'px';
+        if (Math.abs(dy) > 0.05) el.style.top = (parseFloat(el.style.top) || 0) + dy + 'px';
+      });
+      clase(t, 'pt-velado', true);
     }
     /* Tablas anchas (revisión a fondo de Daniel, 31-oct-2026, 21:56): en el celular y el iPad una tabla que no cabe
        se desliza dentro de su recuadro, pero la última columna quedaba partida en la orilla sin que nada avisara que
@@ -1855,6 +1916,7 @@
       todas(true);
       if (window.MutationObserver && document.body) {
         new MutationObserver(function () { todas(false); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-selected', 'class'] });
+        if (SAFARI) new MutationObserver(function () { todas(false); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
       }
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arranca); else arranca();
