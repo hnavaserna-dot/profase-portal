@@ -273,6 +273,22 @@
   var P = { sb: sb, DOMINIO: DOMINIO, perfil: null, uid: null, consulta: false };
   window.PORTAL = P;
 
+  /* ---- Las funciones del servidor corren junto a la base (revisión nocturna del 27-dic-2026). quo-clientes, qchat, superconta y
+     las demás corrían cerca de quien las llama y de ahí hacían 4 o 5 viajes, uno tras otro, hasta la base, que está en Oregon. Ahora
+     se les pide que corran allá (forceFunctionRegion en la dirección): un solo viaje largo. Medido alternado con «Comprobar real»,
+     la misma pregunta: de 1.1 a 0.6 s. Va aquí una sola vez, para todas y para lo nuevo; nadie más escribe la región.
+     - chat-push se queda como siempre: es del chat y de las llamadas («Lo que no se toca»).
+     - Si esa región no contesta, la página sigue diez minutos como antes (sin pedir región); nunca repite sola una petición.
+     La cuida prueba_funciones_junto.py. ---- */
+  (function () {
+    var REGION = 'us-west-2', COMO_SIEMPRE = { 'chat-push': 1 }, sinRegion = 0;
+    P.fnJunto = function (n) {
+      n = String(n);
+      return COMO_SIEMPRE[n] || n.indexOf('?') >= 0 || Date.now() < sinRegion ? n : n + '?forceFunctionRegion=' + REGION;
+    };
+    P.fnCayo = function (e) { if (e && (e.name === 'FunctionsFetchError' || e.name === 'FunctionsRelayError')) sinRegion = Date.now() + 600000; };
+  })();
+
   /* ---- Las imágenes de la cubeta nunca se quedan en blanco (Héctor Daniel Nava, 30-nov-2026, 18:47 y 18:48, en Marketing ›
      Autorizar publicaciones: «Por qué no se ve? Corrígelo»; «Tanto es esta publicación como en todas; no puede volver a pasar
      esto»). Una imagen privada se ve con una liga firmada que vence (de 1 a 6 horas); si la pantalla se queda abierta más
@@ -988,7 +1004,10 @@
       if (des && des.get) Object.defineProperty(sb, 'functions', { configurable: true, get: function () {
         var f = des.get.call(sb), invoca = f.invoke.bind(f);
         f.invoke = function (fn) {
-          return P.consulta && MANDAN[fn] ? Promise.resolve({ data: null, error: { message: MSG_CONSULTA, status: 403 } }) : invoca.apply(null, arguments);
+          if (P.consulta && MANDAN[fn]) return Promise.resolve({ data: null, error: { message: MSG_CONSULTA, status: 403 } });
+          var con = P.fnJunto(fn), a = Array.prototype.slice.call(arguments);   // junto a la base (arriba, fnJunto)
+          a[0] = con;
+          return invoca.apply(null, a).then(function (r) { if (con !== fn) P.fnCayo(r && r.error); return r; });
         };
         return f;
       } });
