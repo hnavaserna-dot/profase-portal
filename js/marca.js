@@ -393,14 +393,65 @@
     }
     return out;
   }
+  /* (27-dic-2026) Con hojas grandes, comprimir se reparte: mientras el trabajador arma el XML de los renglones, un ayudante lo va comprimiendo, y otro,
+     los textos. Es el mismo compresor con las mismas piezas en el mismo orden: el archivo sale igual, byte por byte. A lo más 6 piezas de 1 MB
+     esperando, para no llenar la memoria. Solo con 100 mil renglones o más y en
+     una computadora con 4 núcleos o más; en el celular, como siempre. Si un ayudante no arranca, se comprime aquí mismo; si se cae a medias, el camino de antes. */
+  function ayudantes(cuantos) {
+    var CODIGO = "var w,o,n,lee;self.onmessage=async function(e){var d=e.data;try{"
+      + "if(d.t==='hola'){postMessage({hola:1});return;}"
+      + "if(d.t==='abre'){var c=new CompressionStream('gzip');w=c.writable.getWriter();var r=c.readable.getReader();o=[];n=0;"
+      + "lee=(async function(){for(;;){var q=await r.read();if(q.done)return;o.push(q.value);n+=q.value.length;}})();return;}"
+      + "if(d.t==='parte'){await w.ready;w.write(d.b).catch(function(){});await w.ready;postMessage({va:1});return;}"
+      + "if(d.t==='cierra'){await w.close();await lee;var z=new Uint8Array(n),k=0;o.forEach(function(q){z.set(q,k);k+=q.length;});o=null;postMessage({z:z},[z.buffer]);}"
+      + "}catch(x){postMessage({err:String(x&&x.message||x)});}};";
+    var A = { libres: [], todos: [] }, url = URL.createObjectURL(new Blob([CODIGO], { type: 'text/javascript' }));
+    function uno() {
+      return new Promise(function (ok) {
+        var w; try { w = new Worker(url); } catch (e) { return ok(); }
+        var t = setTimeout(ok, 2000);
+        w.onerror = function (e) { try { e.preventDefault(); } catch (x) { /* nada */ } clearTimeout(t); ok(); };
+        w.onmessage = function () { clearTimeout(t); A.todos.push(w); A.libres.push(w); ok(); };
+        w.postMessage({ t: 'hola' });
+      });
+    }
+    A.cierra = function () { A.todos.forEach(function (w) { w.terminate(); }); A.libres = []; try { URL.revokeObjectURL(url); } catch (e) { /* ya no está */ } };
+    A.comprime = async function (partes) {
+      var w = A.libres.pop(), te = new TextEncoder(), faltan = 0, u = 0, avisa = null, mal = null, z = null;
+      function sigue() { if (avisa) { var f = avisa; avisa = null; f(); } }
+      function espera() { return new Promise(function (ok) { avisa = ok; }); }
+      w.onerror = function (e) { try { e.preventDefault(); } catch (x) { /* nada */ } mal = 'ayudante'; sigue(); };
+      w.onmessage = function (e) { if (e.data.va) faltan--; else if (e.data.z) z = e.data.z; else mal = e.data.err || 'ayudante'; sigue(); };
+      w.postMessage({ t: 'abre' });
+      for (var p of partes) {
+        var b = typeof p === 'string' ? te.encode(p) : p; u += b.length; faltan++; w.postMessage({ t: 'parte', b: b }, [b.buffer]);
+        while (faltan >= 6 && !mal) await espera();
+        if (mal) throw new Error(mal);
+      }
+      while (faltan > 0 && !mal) await espera();   // todas las piezas adentro antes de cerrar
+      if (mal) throw new Error(mal);
+      w.postMessage({ t: 'cierra' });
+      while (!z && !mal) await espera();
+      if (mal) throw new Error(mal);
+      A.libres.push(w);
+      var n = z.length; if (n < 18 || z[0] !== 31 || z[1] !== 139 || z[3] !== 0) throw new Error('compresor');
+      var v = new DataView(z.buffer, n - 8); if (v.getUint32(4, true) !== u % 4294967296) throw new Error('compresor');   // ni una letra de menos
+      return { z: z.subarray(10, n - 8), crc: v.getUint32(0, true), u: u };
+    };
+    return Promise.all(Array.from({ length: cuantos }, uno)).then(function () { return A; });
+  }
   async function libroRapido(x, M) {
-    var lista = [], hay = {}, te = new TextEncoder(), LETRAS = 1 << 20;
-    function pon(nombre, datos) {
+    var lista = [], hay = {}, te = new TextEncoder(), LETRAS = 1 << 20, AY = null;
+    var renglones = M.worksheets.reduce(function (n, w) { return n + w.rows.length; }, 0);
+    if (renglones >= (self.__QC_AYUDA_DESDE || 100000) && (self.__QC_NUCLEOS || navigator.hardwareConcurrency || 1) >= 4 && typeof Worker === 'function'
+        && !self.__QC_TACTIL && !(navigator.deviceMemory < 4) && !/iPhone|iPad|Android|Mobile/.test(navigator.userAgent || ''))
+      try { AY = await ayudantes(2); } catch (e) { AY = null; }
+    function pon(nombre, datos, grande) {
       // las carpetas, como las pone el .zip de ExcelJS
       for (var i = nombre.indexOf('/'); i >= 0; i = nombre.indexOf('/', i + 1)) {
         var c = nombre.slice(0, i + 1); if (!hay[c]) { hay[c] = 1; lista.push({ n: c, dir: true }); }
       }
-      lista.push({ n: nombre, d: datos });
+      lista.push({ n: nombre, d: datos, g: grande });
     }
     function sencilla(r) {
       var cs = r.cells;
@@ -475,10 +526,11 @@
       return { z: z.subarray(10, n - 8), crc: v.getUint32(0, true), u: u };
     }
     var zip = { append: function (d, op) {
+      var g = false;
       if (typeof d === 'string' && op.base64) { var q = atob(d), u = new Uint8Array(q.length); for (var i = 0; i < q.length; i++) u[i] = q.charCodeAt(i); d = [u]; }
-      else if (typeof d === 'string') { var m = /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(op.name), w = m && M.worksheets.filter(function (y) { return String(y.id) === m[1]; })[0]; d = w && w.__todas ? hojaXml(d, w) : deTexto(d); }
+      else if (typeof d === 'string') { var m = /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(op.name), w = m && M.worksheets.filter(function (y) { return String(y.id) === m[1]; })[0]; g = w && w.__todas ? w.__todas.length > 20000 : d.length > 4 * LETRAS; d = w && w.__todas ? hojaXml(d, w) : deTexto(d); }
       else d = [d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength)];
-      pon(op.name, d);
+      pon(op.name, d, g);
     } };
     // los mismos pasos que XLSX.write() de ExcelJS 4.4.0, en su orden
     x.prepareModel(M, {});
@@ -498,8 +550,12 @@
       if (central) { v.setUint32(38, a.dir ? 16 : 0, true); v.setUint32(42, a.pos, true); }
       b.set(nom, central ? 46 : 30); return b;
     }
+    if (AY) {   // las grandes, dos a la vez (la hoja y sus textos); el que acaba toma la que sigue
+      var gr = lista.filter(function (a) { return a.g; });
+      try { await Promise.all(AY.libres.slice().map(async function () { for (var a; (a = gr.shift());) { a.c = await AY.comprime(a.d); a.d = null; } })); } finally { AY.cierra(); }
+    }
     for (var i = 0; i < lista.length; i++) {
-      var a = lista[i]; if (!a.dir) { var c = await comprime(a.d); a.d = null; a.z = c.z; a.crc = c.crc; a.u = c.u; }
+      var a = lista[i]; if (!a.dir) { var c = a.c || await comprime(a.d); a.c = null; a.d = null; a.z = c.z; a.crc = c.crc; a.u = c.u; }
       a.pos = pos; var h = cabeza(false, a); trozos.push(h); pos += h.length; if (a.z) { trozos.push(a.z); pos += a.z.length; }
       cen.push(cabeza(true, a)); a.z = a.z ? { length: a.z.length } : null;
     }
@@ -535,9 +591,9 @@
      a 1.4 s al bajarlos); en el trabajador, el mismo archivo y la pantalla sigue respondiendo. */
   var XLSX_APARTE = 1000;
   var TRABAJO_XLSX = "importScripts(" + JSON.stringify(EXCELJS_URL) + ");" + pintaRenglones.toString() + ";" + estilosUnicos.toString() + ";"
-    + modelosRapidos.toString() + ";" + libroRapido.toString() + ";var M=null,G={},LENTO=false,VA=typeof CompressionStream==='function';"
+    + modelosRapidos.toString() + ";" + ayudantes.toString() + ";" + libroRapido.toString() + ";var M=null,G={},LENTO=false,VA=typeof CompressionStream==='function';"
     + "onmessage=async function(e){var d=e.data;try{"
-    + "if(d.t==='base'){M=d.m;LENTO=!!d.lento||!VA;M.worksheets.forEach(function(w){w.rows=[];w.__b=[];w.__x=[];});return;}"
+    + "if(d.t==='base'){M=d.m;LENTO=!!d.lento||!VA;self.__QC_TACTIL=!!d.tactil;M.worksheets.forEach(function(w){w.rows=[];w.__b=[];w.__x=[];});return;}"
     + "if(d.t==='filas'){var a=M.worksheets[d.h].rows,f=d.f;for(var i=0;i<f.length;i++)a.push(f[i]);return;}"
     // los anotados: se arman en una hoja aparte, igual que aquí, y se toma su row.model
     + "if(d.t==='bloque'){var w=M.worksheets[d.h],mr=LENTO?null:modelosRapidos(function(){return new ExcelJS.Workbook().addWorksheet('t');},d,G);"
@@ -570,7 +626,7 @@
           m.dimensions = null;
           m.tables = m.tables.map(function (t) { return Object.assign({}, t, { rows: [] }); });
         });
-        w.postMessage({ t: 'base', m: base, lento: !!lento });
+        w.postMessage({ t: 'base', m: base, lento: !!lento, tactil: /Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1 });   // el iPad dice que es una Mac
         var t = performance.now();
         for (var h = 0; h < hojas.length && !fin; h++) {
           // los renglones ya armados, como los junta ExcelJS (row.model de cada uno que tenga algo), por partes
