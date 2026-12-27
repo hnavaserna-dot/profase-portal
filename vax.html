@@ -411,8 +411,24 @@ button.mov:hover .cu{background:var(--surface-2)}
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function falla(e, que) { return window.PORTAL && PORTAL.falla ? PORTAL.falla(e, que) : (String((e && (e.message || e.error_description || e.msg)) || '').replace(/^.*?ERROR:\s*/, '') || 'No se pudo. Qué hacer: vuelve a intentar en un momento.'); }
   async function rpc(fn, args) { var r = await P.sb.rpc(fn, args || {}); if (r.error) throw r.error; return r.data; }
-  function avisa(t) { $('aviso').textContent = t; $('aviso').hidden = false; clearTimeout(avisa.t); avisa.t = setTimeout(function () { $('aviso').hidden = true; }, 9000); try { if (VE) VE.pie(t); } catch (e) {} }
+  // el aviso común del portal, que siempre queda a la vista (el renglón de arriba no se veía al marcar un punto de abajo); sig: el botón de lo
+  // que sigue, { t, hace } (regla 2 de «Todo a la mano», 27-dic-2026). Si la pieza no está, el renglón de arriba, como antes
+  function avisa(t, sig) {
+    try { if (VE) VE.pie(t); } catch (e) {}
+    if (P && P.avisoChico) { P.avisoChico({ id: 'vax', texto: t, tipo: / no subió/.test(t) ? 'mal' : 'bien', boton: sig && sig.t, accion: sig && sig.hace, ms: / no subió/.test(t) ? 0 : sig ? 15000 : 7000 }); return; }
+    $('aviso').textContent = t; $('aviso').hidden = false; clearTimeout(avisa.t); avisa.t = setTimeout(function () { $('aviso').hidden = true; }, 9000);
+  }
   function error(t) { t = window.PORTAL && PORTAL.conQueHacer ? PORTAL.conQueHacer(t) : t; $('error').textContent = t; $('error').hidden = !t; if (t) { clearTimeout(error.t); error.t = setTimeout(function () { $('error').hidden = true; }, /Qué hacer/.test(t) ? 30000 : 12000); try { $('error').scrollIntoView({ block: 'nearest' }); } catch (e) {} } }
+  function abreDe(v, t, id) { COLA = cosasDe(v).filter(function (z) { return z.t === t; }); var k = COLA.findIndex(function (z) { return z.id === id; }); if (k >= 0) abreCosa(k); }
+  // lo que sigue en una VAX: el siguiente punto que te toca o, con todo listo, registrar la entrega
+  function siguePunto(vid) {
+    var v = vaxDe(vid); if (!v || v.estado !== 'curso') return null;
+    var p = v.puntos.filter(function (x) { return (GER ? ['rev', 'falta', 'prep'] : ['falta', 'prep']).indexOf(x.estado) >= 0; }).sort(function (a, b) { return (b.estado === 'rev') - (a.estado === 'rev') || a.n - b.n; })[0];
+    if (p) return { t: 'Ver el siguiente: punto ' + p.n, hace: function () { abreDe(v, 'p', p.id); } };
+    return GER && v.puntos.some(function (x) { return x.estado === 'listo'; }) ? { t: 'Registrar la entrega', hace: function () { registra(v); } } : null;
+  }
+  // el botón de «Qué sigue» de la empresa abierta (registrar el oficio, completar los datos o registrar un movimiento)
+  function sigueVax() { var b = $('u-oficio') || $('u-mov'); return b ? { t: b.textContent.replace(/^\+\s*/, '').trim(), hace: function () { b = $(b.id); if (b) b.click(); } } : null; }
   function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
   var F2 = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   function dinero(v) { return v == null || v === '' || isNaN(v) ? '—' : '$' + F2.format(Number(v)); }
@@ -797,7 +813,7 @@ button.mov:hover .cu{background:var(--surface-2)}
         var id = await rpc('vax_guarda', { p: { id: v ? v.id : null, empresa_id: v ? v.empresa_id : B.valor()[0], vez: $('n-vez').value, estado: e, cerrada: $('n-cie').value, citatorio: ini ? '' : $('n-cit').value, notificacion: ini ? '' : $('n-not').value,
           dias: $('n-dia').value, oficio: $('n-of').value, revision: $('n-re').value, ejercicio: ini ? '' : $('n-ej').value, mes_de: ini ? '' : $('n-md').value, mes_a: ini ? '' : $('n-ma').value, impuestos: escogidos('n-imp'), saldos: $('n-sal').checked,
           dim: !!($('n-dim') && $('n-dim').checked), prepara: escogidos('n-pre')[0], auditor: $('n-aud').value, nota: $('n-nota').value, responsables: rs.filter(function (x) { return x !== '_fuera'; }), fuera: rs.indexOf('_fuera') >= 0 ? (fuera || 'Fuera del equipo') : '' } });
-        EMPRESAS = null; SUCIO = false; await recarga(true); cierra(); abreUna(id); avisa(v ? 'Listo: quedaron los datos.' : 'Listo: quedó registrada. Los días ya se cuentan.');
+        EMPRESAS = null; SUCIO = false; await recarga(true); cierra(); abreUna(id); avisa(v ? 'Listo: quedaron los datos.' : 'Listo: quedó registrada. Los días ya se cuentan.', sigueVax());
       } catch (er) { mal('n-e', er); b.disabled = false; }
     };
   }
@@ -857,14 +873,15 @@ button.mov:hover .cu{background:var(--surface-2)}
       try {
         var r = await rpc('vax_mov_guarda', { p: p }), tx = 'Listo: quedó en la cronología.';
         if (ARCH) { try { await sube(ARCH, { vax_id: v.id, mov_id: r.mov_id, clase: t === 'entrega' ? 'acuse' : 'documento' }); } catch (e) { tx = 'El movimiento quedó, pero el documento no subió: ' + falla(e); } }
-        SUCIO = false; await recarga(true); cierra(); if (UNA == null) UNA = v.id; SUBT = 'crono'; TIPO = ''; pinta(); avisa(tx);
+        SUCIO = false; await recarga(true); cierra(); if (UNA == null) UNA = v.id; SUBT = 'crono'; TIPO = ''; pinta();
+        avisa(tx, !m && !ARCH && r && r.mov_id ? { t: 'Subir su documento', hace: function () { var z = vaxDe(v.id); if (z) abreDe(z, 'm', r.mov_id); } } : sigueVax());
       } catch (er) { mal('m-e', er); b.disabled = false; }
     };
   }
   function pregunta(t, x, et2, boton, fn, peligro) {
     abre('<h3 id="dlg-t">' + esc(t) + '</h3><p>' + esc(x) + '</p><div class="campo"><label for="q-m">' + esc(et2) + '</label><textarea id="q-m" maxlength="600"></textarea></div><div class="msg mal" id="q-e" hidden></div><div class="acciones"><button class="btn" type="button" id="q-no">Cancelar</button><button class="btn ' + (peligro ? 'peligro' : 'acento') + '" type="button" id="q-si">' + esc(boton) + '</button></div>', 'q-m', true);
     $('q-no').onclick = cierra;
-    $('q-si').onclick = async function () { var b = this; b.disabled = true; try { await fn($('q-m').value); await recarga(true); cierra(); pinta(); avisa('Listo.'); } catch (e) { mal('q-e', e); b.disabled = false; } };
+    $('q-si').onclick = async function () { var b = this; b.disabled = true; try { await fn($('q-m').value); await recarga(true); cierra(); pinta(); avisa(/^Quitar/.test(t) ? 'Listo: se quitó.' : 'Listo: quedó agregado.', sigueVax()); } catch (e) { mal('q-e', e); b.disabled = false; } };
   }
   function agregaPunto(v) { pregunta('Agregar un punto', 'Lo que pide el oficio y no está en los 14.', 'Qué pide', 'Agregar', function (t) { return rpc('vax_punto_agrega', { p: { vax_id: v.id, nombre: t } }); }); }
 
@@ -1076,7 +1093,7 @@ button.mov:hover .cu{background:var(--surface-2)}
     try { if (window.parent && window.parent !== window && window.parent.__vaxCuenta) window.parent.__vaxCuenta(CONSULTA ? 0 : ROL === 'dir' ? 0 : deLaPila(DEROL[ROL].b).length + deLaPila('vencido').length); } catch (e) {}
     pintaSelects(); if (!sinPintar && !VE) pinta();
   }
-  async function pasa(id, e, t, b) { b.disabled = true; try { await rpc('vax_punto_guarda', { p: { id: id, estado: e } }); await recarga(); avisa(t); } catch (er) { error(falla(er)); b.disabled = false; } }
+  async function pasa(id, e, t, b) { b.disabled = true; var vid = UNA; try { await rpc('vax_punto_guarda', { p: { id: id, estado: e } }); await recarga(); avisa(t, siguePunto(vid)); } catch (er) { error(falla(er)); b.disabled = false; } }
   $('todo').addEventListener('click', function (e) {
     var b;
     if ((b = e.target.closest('[data-cosa]'))) {
