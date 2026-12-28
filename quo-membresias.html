@@ -5698,6 +5698,26 @@ function cqResumen(r){
 }
 /* El Drive adicional que falta por cobrar (24-dic-2026: antes dependía de un solo correo). Lo trae la lista de Quo (drive) */
 function cqDrive(id){ return ((CQ.d&&CQ.d.drive)||[]).filter(function(g){ return g.cuenta_id===id; }); }
+/* El cobro por transferencia que está abierto (27-dic-2026): Quo ya le mandó sus datos por correo; de aquí se copian para WhatsApp */
+function cqTransf(id){ return ((CQ.d&&CQ.d.transferencias)||[]).find(function(t){ return t.cuenta_id===id && t.clabe; })||null; }
+function cqTransfTexto(t){
+  return ['Quo · cuenta '+t.cuenta_id, 'Importe exacto: '+money(t.falta), 'CLABE: '+t.clabe, t.banco?'Banco: '+t.banco:'', t.beneficiario?'Beneficiario: '+t.beneficiario:'', t.referencia?'Concepto: '+t.referencia:'',
+    t.limite?'Fecha límite: '+String(t.limite).slice(0,10).split('-').reverse().join('/'):'', 'En cuanto llegue se activa solo.'].filter(Boolean).join('\n');
+}
+function cqTransfHtml(r){
+  const t=r.a?cqTransf(r.a.id):null; if(!t) return '';
+  const parte=Number(t.falta)<Number(t.total);
+  return '<h4 class="cq-h">Transferencia en camino</h4><p class="cq-mu">'+(t.que==='drive'?'Su Drive adicional':t.que==='renueva'?'Su renovación':'Su compra')+': <b>'+money(t.total)+'</b> con IVA'
+    +(t.limite?', a más tardar el '+esc(cqFecha(t.limite)):'')+'. '+(parte?'Ya llegó una parte; faltan <b>'+money(t.falta)+'</b>. ':'')
+    +(t.avisado==='sin_correo'?'Nadie de la cuenta tiene su correo confirmado, así que no le llegaron sus datos. Qué hacer: cópialos y mándaselos.':'Sus datos ya le llegaron por correo. Al caer el dinero se activa solo; no hay que marcarlo.')+'</p>'
+    +'<p><button type="button" class="btn sm" data-cq-transf="'+esc(t.cuenta_id)+'">Copiar datos para transferir</button></p>';
+}
+async function cqTransfCopia(b){
+  const t=cqTransf(Number(b.getAttribute('data-cq-transf'))); if(!t) return;
+  const x=cqTransfTexto(t);
+  try{ await navigator.clipboard.writeText(x); b.textContent='Copiado: pégalo en WhatsApp'; }
+  catch(e){ const a=document.createElement('textarea'); a.className='fld'; a.rows=8; a.readOnly=true; a.style.width='100%'; a.value=x; a.setAttribute('aria-label','Datos para transferir'); b.parentNode.replaceChild(a, b); a.focus(); a.select(); }
+}
 function cqDriveHtml(r){
   const l=r.a?cqDrive(r.a.id):[]; if(!l.length) return '';
   return '<h4 class="cq-h">Drive adicional por cobrar</h4><div class="cq-tw"><table class="cq-t cq-mini"><thead><tr><th>Qué es</th><th>Con su cobro del</th><th class="r">Con IVA</th><th></th></tr></thead><tbody>'
@@ -5919,7 +5939,7 @@ function cqFicha(k){
   const pos=lista.indexOf(k);
   const pest=r.tipo==='solicitud'
     ? [{id:'sol', t:'La solicitud', html:cqTabSolicitud(r)}]
-    : [{id:'pagos', t:'Membresía', html:cqDriveHtml(r)+cqTabPagos(r)}].concat(r.a && clSus(r.a).length ? [{id:'linea', t:'Compra en línea', html:cqTabLinea(r)}] : [], [
+    : [{id:'pagos', t:'Membresía', html:cqTransfHtml(r)+cqDriveHtml(r)+cqTabPagos(r)}].concat(r.a && clSus(r.a).length ? [{id:'linea', t:'Compra en línea', html:cqTabLinea(r)}] : [], [
        {id:'usuarios', t:'Usuarios', html:cqTabUsuarios(r)},
        {id:'rfc', t:'RFC', html:cqTabRfc(r)},
        {id:'cuenta', t:'Cuenta', html:cqTabCuenta(r)},
@@ -5942,8 +5962,9 @@ function cqFicha(k){
     acciones:acc.length?acc:null, pieTexto:ro?'Solo consulta':'',
     alCerrar:function(){ if(CQV===v) CQV=null; } });
   v.scrim.addEventListener('click', function(ev){
-    const b=ev.target.closest('[data-cq-pago],[data-cq-drive],#cq-ligar,[data-cq-acceso],[data-cq-quita],[data-cq-cuenta],[data-cqa],[data-cqa-u]'); if(!b) return;
+    const b=ev.target.closest('[data-cq-pago],[data-cq-transf],[data-cq-drive],#cq-ligar,[data-cq-acceso],[data-cq-quita],[data-cq-cuenta],[data-cqa],[data-cqa-u]'); if(!b) return;
     if(b.id==='cq-ligar'){ cqLigar(r, b); return; }
+    if(b.hasAttribute('data-cq-transf')){ cqTransfCopia(b); return; }
     if(b.hasAttribute('data-cq-drive')){ cqDrivePagado(r, b); return; }
     if(b.hasAttribute('data-cqa-u')){ const u=b.getAttribute('data-cqa-u'); cierra(); cqaFicha(u, (r.a.usuarios||[]).map(function(x){ return x.usuario; })); return; }
     if(b.hasAttribute('data-cqa')){
