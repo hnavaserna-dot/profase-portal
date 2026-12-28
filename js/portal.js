@@ -1206,10 +1206,17 @@
         });
       } catch (e) { /* otro sitio */ }
     });
-    cosas.forEach(function (q) {
-      if (!q.height || q.right <= r.left || q.left >= r.right || q.top >= r.bottom || q.bottom <= r.top) return;
-      alto = Math.max(alto, innerHeight - q.top + 10);
-    });
+    // y ya subidos, tampoco con lo que queda arriba de eso (27-dic-2026: en Q Chat subían del pie de la ventana y tapaban «Mandar»)
+    for (var vuelta = 0, sube = true; sube && vuelta < 4; vuelta++) {
+      sube = false;
+      var pie = alto ? innerHeight - alto : r.bottom, techo = pie - r.height, va = alto;
+      cosas.forEach(function (q) {
+        if (!q.height || q.right <= r.left || q.left >= r.right || q.top >= pie || q.bottom <= techo) return;
+        var n = innerHeight - q.top + 10;
+        if (n > va && (!vuelta || innerHeight - n - r.height >= 0)) { va = n; sube = true; }
+      });
+      alto = va;
+    }
     if (alto) c.style.bottom = Math.round(alto) + 'px';
     avLugar(Math.round(innerHeight - c.getBoundingClientRect().top + 8));
     avHuecos(c.getBoundingClientRect());
