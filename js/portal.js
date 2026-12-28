@@ -1136,6 +1136,7 @@
        o.ms       se quita solo a los o.ms (15 s por omisión; 0 = hasta que lo quiten); se queda mientras el puntero
                   o el dedo esté encima
        o.alCerrar lo que pasa al picar ✕ (además de quitarlo)
+       o.tal      el texto de un error va tal cual, sin ponerle «Qué hacer» (P.errorVisto: su pantalla ya lo armó)
      Regresa {el, cierra()}.
      - Siempre lleva ✕, que solo lo quita.
      - Un botón quita el aviso y hace lo suyo DESPUÉS del clic (setTimeout): así el mismo clic ya no cierra lo que el
@@ -1181,6 +1182,7 @@
     if (!c) { c = document.createElement('div'); c.id = 'pa-avisos'; c.setAttribute('aria-live', 'polite'); document.body.appendChild(c); }
     return c;
   }
+  var AV_PIES = '.segv .sg-foot, [data-pie-ventana], .pregunta .acciones:last-child, .pregunta .acciones.pegadas, .dlg .bts';
   // que no se encimen con lo que ya flota abajo (la pastilla de la llamada, las reuniones por cerrar)
   function avAcomoda() {
     var c = document.getElementById('pa-avisos'); if (!c) return;
@@ -1195,12 +1197,13 @@
     // ni con los botones de abajo de una ventana abierta (la ventana común de js/seguimiento.js), aquí o en una pantalla
     // en su marco: en el celular el aviso tapaba «Guardar» (11-nov-2026, al pasar los paneles a la ventana común)
     // y el pie de cualquier otra ventana que lo pida con data-pie-ventana (el seguimiento de la opinión, js/opinion-seg.js, 432)
-    [].forEach.call(document.querySelectorAll('.segv .sg-foot, [data-pie-ventana]'), function (x) { cosas.push(x.getBoundingClientRect()); });
+    // y los botones de la ventana propia de cada pantalla (.pregunta; .dlg en Comisiones), que un error se queda hasta su ✕ (27-dic-2026)
+    [].forEach.call(document.querySelectorAll(AV_PIES), function (x) { cosas.push(x.getBoundingClientRect()); });
     [].forEach.call(document.querySelectorAll('iframe'), function (f) {
       try {
         if (!marcoSeVe(f) || !f.contentDocument) return;
         var fr = f.getBoundingClientRect();
-        [].forEach.call(f.contentDocument.querySelectorAll('.segv .sg-foot, [data-pie-ventana]'), function (x) {
+        [].forEach.call(f.contentDocument.querySelectorAll(AV_PIES), function (x) {
           var q = x.getBoundingClientRect();
           cosas.push({ top: fr.top + q.top, bottom: fr.top + q.bottom, left: fr.left + q.left, right: fr.left + q.right, height: q.height });
         });
@@ -1485,7 +1488,7 @@
     var mal = !o.html && o.tipo !== 'bien' && o.tipo !== 'aviso' && (o.tipo === 'mal' || P.esError(String(o.texto || '') + ' ' + String(o.detalle || '')));
     if (mal) {
       var tx0 = String(o.texto || '').trim(), de0 = String(o.detalle || '').trim(), full;
-      if (/Qué hacer/.test(tx0 + ' ' + de0)) full = tx0 + (de0 ? ' ' + de0 : '');
+      if (o.tal || /Qué hacer/.test(tx0 + ' ' + de0)) full = tx0 + (de0 ? ' ' + de0 : '');
       else full = de0 ? P.falla(de0, tx0) : P.falla(tx0);
       var iq = full.indexOf('Qué hacer:');
       o = Object.assign({}, o, { texto: iq > 0 ? full.slice(0, iq).trim() : full, detalle: iq > 0 ? full.slice(iq).trim() : '' });
@@ -1495,7 +1498,10 @@
       if (ir) { o.boton = ir.texto; o.accion = ir.accion; }
     }
     var c = avCaja();
-    if (o.id) { var viejo = c.querySelector('[data-pa="' + String(o.id).replace(/["\\]/g, '') + '"]'); if (viejo) viejo.remove(); }
+    // uno nuevo quita al de antes con su mismo id y, si salió bien, también al error de esa pantalla (P.errorVisto)
+    if (o.id) [o.id].concat(mal ? [] : [o.id + '-error']).forEach(function (id) {
+      var viejo = c.querySelector('[data-pa="' + String(id).replace(/["\\]/g, '') + '"]'); if (viejo) viejo.remove();
+    });
     var el = document.createElement('div');
     el.className = 'pa-av' + (mal ? ' mal' : ''); el.setAttribute('role', mal ? 'alert' : 'status'); el.setAttribute('data-aviso-chico', '');
     if (o.id) el.setAttribute('data-pa', String(o.id));
@@ -1545,6 +1551,62 @@
       if (n !== avN) avCambio(); else avAcomoda();
       if (!n) clearInterval(avTic); }, 1000);
     return { el: el, cierra: cierra };
+  };
+  /* ---- El error de una pantalla, siempre a la vista (27-dic-2026; Héctor Daniel Nava, con su prompt «los errores de 29
+     pantallas, también a la vista»). Cada pantalla enseña su error en su renglón (#error), hasta arriba: si ya habías bajado,
+     o con una ventana encima, no se veía. P.errorVisto(renglon, texto, pantalla) se llama al final de su error(): si el
+     renglón no se alcanza a ver completo, el mismo texto sale también en el aviso común, en rojo y hasta su ✕; si se ve (o ya lo
+     dice la ventana que está abierta), no sale nada más: nunca dos veces.
+     - Se mira un instante después, por si quien avisa cierra su ventana, desliza la página o lo escribe en su ventana ahí mismo.
+     - Uno solo por pantalla, con su propio id («<pantalla>-error»): si lo que falla es volver a leer, el «Listo» de lo que sí
+       quedó no se borra; un «Listo» nuevo de esa pantalla sí quita el error de antes (P.avisoChico). Con el texto vacío se quita.
+     - El mismo error que ya está puesto no se vuelve a poner solo, y el que se quitó con su ✕ no regresa hasta que la persona
+       vuelva a picar o escribir algo en esa pantalla (las lecturas que corren solas).
+     - Una pantalla escondida (ya estás en otra) no saca nada, y durante un recorrido guiado espera a que termine.
+     construir.py (exige_error_a_la_vista()) lo cuida y prueba_listo_a_la_vista.py lo comprueba. ---- */
+  var evAv = null, evTx = '', evPuesto = 0, evReloj = 0, evQuitado = '', evGesto = 0;
+  ['pointerdown', 'keydown', 'change'].forEach(function (n) { addEventListener(n, function () { evGesto = Date.now(); evQuitado = ''; }, true); });
+  // ¿se ve ese punto, aquí y en cada página de afuera? (el encabezado pegado y las ventanas también lo tapan)
+  function evPunto(el, x, y) {
+    for (var w = window, d = el; ;) {
+      var q = w.document.elementFromPoint(x, y);
+      if (!q || (q !== d && !d.contains(q))) return false;
+      var f = w.frameElement; if (!f) return true;
+      var b = f.getBoundingClientRect(); x += b.left + f.clientLeft; y += b.top + f.clientTop; d = f; w = w.parent;
+    }
+  }
+  function evSeVe(el) {
+    try {
+      if (!el.getClientRects().length) return false;
+      var r = el.getBoundingClientRect(), x = r.left + r.width / 2, m = Math.min(8, r.height / 2);
+      return evPunto(el, x, r.top + m) && evPunto(el, x, r.bottom - m);
+    } catch (e) { return true; }   // otro sitio: como siempre, solo en su renglón
+  }
+  // ¿ya lo dice, a la vista, la ventana abierta? (el pie de la ventana común, #sSaved, o el mensaje que trae cada ventana)
+  function evYaDicho(el, t) {
+    return [].some.call(document.querySelectorAll('#sSaved, .msg, [role="alert"]'), function (m) {
+      return m !== el && m.textContent.indexOf(t) >= 0 && evSeVe(m);
+    });
+  }
+  function evRecorrido() {
+    try { return !!(document.querySelector('.rc-capa') || window.top.document.querySelector('.rc-capa')); } catch (e) { return false; }
+  }
+  function evQuita() { var a = evAv; evAv = null; evTx = ''; if (a) a.cierra(); }
+  P.errorVisto = function (el, t, pantalla) {
+    clearTimeout(evReloj);
+    t = String(t == null ? '' : t);
+    if (!t || !el) { evQuitado = ''; evQuita(); return; }
+    function mira() {
+      if (el.hidden || el.textContent !== t) return;   // ya se quitó, o ya dice otra cosa
+      if (evRecorrido()) { evReloj = setTimeout(mira, 2000); return; }
+      var f = null; try { f = window.frameElement; } catch (e) { /* otro sitio */ }
+      if (f && !marcoSeVe(f)) return;
+      if (evSeVe(el) || evYaDicho(el, t)) { evQuita(); return; }
+      if (t === evQuitado || (evAv && evAv.el.isConnected && t === evTx && evGesto <= evPuesto)) return;
+      evTx = t; evPuesto = Date.now();
+      evAv = P.avisoChico({ id: pantalla + '-error', texto: t, tipo: 'mal', tal: true, ms: 0, alCerrar: function () { evAv = null; evTx = ''; evQuitado = t; } });
+    }
+    evReloj = setTimeout(mira, 60);
   };
   // un aviso de solo texto (por ejemplo «Ojo: ahora se empalma con otra cita tuya»)
   // (si es un error, la red de arriba le pone su «Qué hacer» y se queda hasta su ✕)
