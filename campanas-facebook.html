@@ -596,7 +596,7 @@ button,select,input,textarea{font:inherit;color:inherit}
      memoria de esta página cuando se acerca a la vista (uno a la vez; nunca se guarda en el navegador) y de ahí se ve sin
      trabarse; si la liga vence o falla, se pide otra y sigue donde iba; suena uno a la vez y se pausa si sale de la vista;
      mientras suena, el portal no se recarga por una versión nueva ni le salta nada encima (PORTAL.escribiendo). */
-  var VID = {}, MEM = {}, MALMEM = {}, REINT = {}, COLA = [], BAJANDO = false, REPINTA = false, VIO = null, VEO = null;
+  var VID = {}, MEM = {}, MALMEM = {}, REINT = {}, COLA = [], BAJANDO = false, REPINTA = false, VIO = null, VEO = null, VCE = null;
   function completa() {
     try { if (document.fullscreenElement || document.webkitFullscreenElement) return true; } catch (e) {}
     return Object.keys(VID).some(function (k) { return !!VID[k].webkitDisplayingFullscreen; });
@@ -616,6 +616,7 @@ button,select,input,textarea{font:inherit;color:inherit}
     v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
     v.setAttribute('aria-label', nombre || 'Reel de la publicación'); v.setAttribute('data-vr', r);
     v.addEventListener('play', function () {
+      if (!v.__src) pideVideo(v, true);   // le picaron antes de que se pidiera: se pide y sigue
       v.__suena = true;
       Object.keys(VID).forEach(function (k) { var o = VID[k]; if (o !== v && !o.paused) { try { o.pause(); } catch (e) {} } });   // uno a la vez
       avisaOcupado();
@@ -625,8 +626,25 @@ button,select,input,textarea{font:inherit;color:inherit}
     v.addEventListener('ended', function () { v.__suena = false; alParar(v, r); });
     v.addEventListener('error', function () { var iba = !!v.__suena; v.__suena = false; avisaOcupado(); arregla(v, r, iba); });
     v.addEventListener('webkitendfullscreen', function () { alParar(v, r); });   // el iPhone salió de pantalla completa
-    ponSrc(v, enMemoria(r) ? MEM[r] : URLS[r], 0, false);
     return v;
+  }
+  /* (28-dic-2026, revisión nocturna) El video se pide cuando su tarjeta queda cerca de la vista, no todos al abrir la pestaña: «Publicadas» pedía
+     36 pedazos de video de un jalón y las imágenes que sí se ven esperaban a que acabaran. Al llegar a él ya está ahí, igual que siempre. */
+  function pideVideo(v, sigue) {
+    if (v.__src) return;
+    var r = v.getAttribute('data-vr');
+    ponSrc(v, enMemoria(r) ? MEM[r] : URLS[r], 0, !!sigue);
+  }
+  function pideLosDe(caja) { caja.querySelectorAll('video.reel').forEach(function (v) { pideVideo(v); }); }
+  function cuandoSeAcerque(c) {   // en un carrusel, todos los suyos a la vez (el de la siguiente foto ya está al deslizar)
+    var caja = c.closest('.carr') || c;
+    if (!('IntersectionObserver' in window)) { pideLosDe(caja); return; }
+    if (!VCE) {
+      var ve = function (es) { es.forEach(function (e) { if (e.isIntersecting) { VCE.unobserve(e.target); pideLosDe(e.target); } }); };
+      try { VCE = new IntersectionObserver(ve, { root: document, rootMargin: '1200px 0px' }); }   // dentro del marco: la orilla que cuenta es la de esta página
+      catch (e) { VCE = new IntersectionObserver(ve, { rootMargin: '1200px 0px' }); }
+    }
+    VCE.observe(caja);
   }
   // parado al principio o al final: si ya está en memoria, se cambia a esa copia (a media reproducción no se toca)
   function aMemoria(v, r) {
@@ -738,6 +756,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       hay[k] = 1;
       if (v.parentNode !== c) { c.textContent = ''; c.appendChild(v); }
       if (v.__falla) fallaVideo(v, r);
+      if (!v.__src) cuandoSeAcerque(c);
       observa(v);
     });
     if (!final) return;
