@@ -116,21 +116,26 @@ function mesesVacios(B){
     if(!(primero.get(ci) <= p)) primero.set(ci, p);
     if(!(hasta.get(ci) >= p)) hasta.set(ci, p);
   }
-  const tiene = (ci, p) => { const x = con.get(ci); return !!x && x.has(p); };
-  const es = (ci, p) => { const a = primero.get(ci); return !!a && p>=a && p<=hasta.get(ci) && !tiene(ci, p); };
   const desde = B.anios && B.anios.length ? B.anios[0]+"-01" : "";
   const lista = [];
   for(const [ci,a] of primero){
     let [y,m] = a.split("-").map(Number); const z = hasta.get(ci);
     for(let n=0; n<240; n++){
       const p = y+"-"+String(m).padStart(2,"0"); if(p > z) break;
-      if(p >= desde && !tiene(ci, p)) lista.push([ci, p]);
+      if(p >= desde && !con.get(ci).has(p)) lista.push([ci, p]);
       if(++m > 12){ m = 1; y++; }
     }
   }
-  return {es, primero, hasta, lista};
+  return vaciosDe({con, primero, hasta, lista});
 }
-function construir(B, C){
+// (29-dic-2026) lo que contesta mesesVacios(): sus listas y «es» (¿ese mes de ese cliente viene en $0?), que se vuelve a armar aquí con las
+// listas que manda el trabajador aparte (una función no se puede mandar)
+function vaciosDe({con, primero, hasta, lista}){
+  const es = (ci, p) => { const a = primero.get(ci); if(!a || p<a || p>hasta.get(ci)) return false; const x = con.get(ci); return !(x && x.has(p)); };
+  return {es, primero, hasta, lista, con};
+}
+function construir(B, C){ return arma(B, C, null); }
+function arma(B, C, V){   // V: los meses en $0, si quien llama ya los tiene (aparte)
   if(!B.mov) return B;                       // archivo anterior: ya trae los hallazgos calculados
   const rangos = rangosDe(C.nominaRangos), rangosB = C.bimestral ? rangosDe(C.bimestralRangos) : [];
   const rangosP = C.pagoProv && B.ca ? rangosDe(C.pagoRangos) : [];
@@ -167,7 +172,7 @@ function construir(B, C){
     for(let q=desde; q<=12; q++){ const p = atras(y,m,q), v = mP.get(p); if(v) return {p, v}; }
     return null;
   };
-  const VAC = mesesVacios(B);
+  const VAC = V || mesesVacios(B);
   const mov = tabla3(B.mov, r=>r[3]), ultimo = new Map(), pares = [], enPares = new Map();
   // las parejas cliente-cuenta en el orden en que aparecen (como antes, con «cliente|cuenta» de llave)
   const par = (ci, ct) => { let x = enPares.get(ci); if(!x){ x = new Set(); enPares.set(ci, x); } if(x.has(ct)) return false; x.add(ct); pares.push([ci,ct]); return true; };
@@ -350,6 +355,31 @@ function soloMias(B, mias){
    archivo, no una copia) y construir({txt, rfcs, crit}) le pasa el texto de las balanzas tal cual llegó: allá se lee, se quitan
    las empresas que no le tocan y se calcula, mientras la pantalla lee lo capturado. Regresa lo mismo que construir(B, C). Si el
    navegador no deja, si falla o si tarda más de 6 s, regresa null y la pantalla lo calcula aquí, como siempre. */
+/* (29-dic-2026, revisión nocturna) Y las balanzas ya no se leen en la pantalla para abrir: leer sus ~4.4 MB (más de cien mil renglones chicos)
+   le costaba memoria y una traba de hasta 0.4 s antes de enseñar la tabla, y la tabla no las usa: usa los hallazgos, que ya calcula el
+   trabajador. todo() regresa además {base, vac, hora}: la base sin sus tres listas grandes (PESADAS: solo dice si vienen), los meses en
+   $0 y la hora de los datos. perezosa() arma con eso el mismo objeto de siempre: la primera vez que alguien usa mov, sal o ca (la
+   pantalla, ya con la tabla a la vista, en un rato libre) se leen del texto y quedan puestas. */
+const PESADAS = ["mov", "sal", "ca"];
+async function aparte(m){
+  const J = JSON.parse(m.txt); let B = await desempaca(J);
+  if(m.rfcs) B = soloMias(B, new Set(m.rfcs));
+  if(!m.ligera || !B || !B.mov || !(J.json && typeof J.json==="object")) return {d:construir(B, m.crit)};
+  const V = mesesVacios(B), base = {};
+  Object.keys(B).forEach(k=>{ base[k] = PESADAS.includes(k) ? !!B[k] : B[k]; });
+  return {d:arma(B, m.crit, V), base, vac:{con:V.con, primero:V.primero, hasta:V.hasta, lista:V.lista}, hora:J.refreshedAt||""};
+}
+function perezosa(base, lee){
+  const B = {}, hay = PESADAS.filter(k=>k in base);
+  const pon = (k, v) => Object.defineProperty(B, k, {value:v, enumerable:true, configurable:true, writable:true});
+  const todas = () => { const T = lee(); hay.forEach(k=>pon(k, T[k])); };
+  Object.keys(base).forEach(k=>{
+    if(!PESADAS.includes(k)) pon(k, base[k]);
+    else if(!base[k]) pon(k, undefined);
+    else Object.defineProperty(B, k, {enumerable:true, configurable:true, get(){ todas(); return B[k]; }});
+  });
+  return B;
+}
 const YO = (typeof document!=="undefined" && document.currentScript && document.currentScript.src) || "";
 function trabajador(){
   let w = null, url = null;
@@ -357,28 +387,28 @@ function trabajador(){
   try{
     if(YO && typeof Worker==="function"){
       url = URL.createObjectURL(new Blob(["self.window=self;importScripts("+JSON.stringify(YO)+");onmessage=async function(e){try{"
-        + "var m=e.data,V=self.PROFASE_VARCALC,B=await V.desempaca(JSON.parse(m.txt));"
-        + "if(m.rfcs)B=V.soloMias(B,new Set(m.rfcs));postMessage({d:V.construir(B,m.crit)});"
-        + "}catch(x){postMessage({err:1});}};"], {type:"text/javascript"}));
+        + "postMessage(await self.PROFASE_VARCALC.aparte(e.data));}catch(x){postMessage({err:1});}};"], {type:"text/javascript"}));
       w = new Worker(url);
       w.onerror = cierra;
     }
   }catch(e){ cierra(); }
-  return {
-    construir(m){
+  const pide = m => {
       if(!w || !m || typeof m.txt!=="string") { cierra(); return Promise.resolve(null); }
       return new Promise(ok=>{
         const fin = d => { clearTimeout(t); cierra(); ok(d || null); }, t = setTimeout(fin, 6000);
         // lo que manda el trabajador no trae origen ni ventana; lo que sí los trae viene de otro lado y no cuenta
-        w.onmessage = function(e){ if(e.origin || e.source) return; fin(e.data && e.data.d); };
+        w.onmessage = function(e){ if(e.origin || e.source) return; fin(e.data && e.data.d ? e.data : null); };
         w.onerror = e => { try{ e.preventDefault(); }catch(x){} fin(null); };
         try{ w.postMessage(m); }catch(e){ fin(null); }
       });
-    },
+  };
+  return {
+    construir: m => pide(m).then(x => x && x.d),
+    todo: m => pide(Object.assign({ligera:true}, m)),   // {d, base, vac, hora}; sin base si las balanzas vienen de la forma de antes
     cierra
   };
 }
 
 window.PROFASE_VARCALC = { CRIT_EXCEL, normCrit, rangosDe, enRango, acreedoraDe, r2, sentidoDe, cargarCriterios, MESES_ES, rubroDe,
-  mesesVacios, construir, desempaca, cifras, soloMias, trabajador };
+  mesesVacios, vaciosDe, construir, desempaca, cifras, soloMias, trabajador, aparte, perezosa };
 })();

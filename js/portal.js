@@ -3673,6 +3673,36 @@
       return r && !r.error && r.data && r.data.cols && typeof r.data.cols[col] === 'string' ? r.data.cols[col] : null;
     } catch (e) { return null; }
   }
+  /* (29-dic-2026, revisión nocturna) Ponerse al día en una sola vuelta. Con la colección ya guardada aquí, si alguien había cambiado un
+     solo renglón se volvía a pedir la lista completa de versiones (12 pedidos de 1,000 renglones cada uno) y luego los que cambiaron.
+     docs_cambios() (portal/sql/825) da de una vez la huella de la colección y solo los renglones que cambiaron después del último que
+     hay aquí, cada uno con su lugar. Se juntan, se saca la huella de lo que quedó y solo se usa si es idéntica a la de la base; si no
+     (se borró algo, cambió casi todo, la función no está o falló), null y se hace lo de siempre. Los renglones que no cambiaron son
+     los mismos objetos (mismaQue). Regresa {filas, nuevas}. */
+  var CON_CAMBIOS = true;
+  async function soloCambios(col, lista) {
+    if (!CON_CAMBIOS || !SUBTLE || !GUARDA_COLS[col] || !lista || !lista.length) return null;
+    try {
+      var desde = '', i, j = 0, k = 0;
+      for (i = 0; i < lista.length; i++) if (lista[i].updated_at > desde) desde = lista[i].updated_at;
+      var r = await sb.rpc('docs_cambios', { p_col: col, p_desde: desde });
+      if (r.error) { if (r.error.code === 'PGRST202' || r.error.code === '42883' || r.status === 404) CON_CAMBIOS = false; return null; }
+      var d = r.data;
+      if (!d || typeof d.h !== 'string' || !Array.isArray(d.c)) return null;
+      var c = d.c, por = {}, viejas = lista, out = lista;
+      if (c.length) {
+        c.forEach(function (x) { por[x.id] = 1; });
+        viejas = lista.filter(function (x) { return por[x.id] !== 1; }); out = [];
+        for (i = 0; i < d.n; i++) {
+          if (j < c.length && c[j].i === i) { out.push({ id: c[j].id, version: c[j].version, updated_at: c[j].updated_at, txt: c[j].txt }); j++; }
+          else if (k < viejas.length) out.push(viejas[k++]);
+          else return null;
+        }
+        if (j !== c.length || k !== viejas.length) return null;
+      } else if (d.n !== lista.length) return null;
+      return (await huella(firmaLarga(out))) === d.h ? { filas: out, nuevas: c.length } : null;
+    } catch (e) { return null; }
+  }
   var GUARDA_PEND = {};
   /* lo guarda un momento después (en un rato libre), con su huella; regresa una promesa que se cumple al terminar */
   function guardaCol(col, filas) {
@@ -3721,6 +3751,8 @@
     var uid = uidCols(); if (!uid) return true;
     try { return localStorage.getItem(marcaCols(uid)) === '1'; } catch (e) { return true; }
   }
+  // (29-dic-2026) ¿es la primera vez en este navegador (nada guardado de quien entró)? Variaciones pide primero lo ligero (variaciones.html)
+  P.primeraVezCols = function () { return !hayMarcaCols(); };
   function ponMarcaCols(uid) { try { if (uid) localStorage.setItem(marcaCols(uid), '1'); } catch (e) {} }
   function colAlDia(col) {
     var e = ESPEJO[col] || (ESPEJO[col] = { filas: null, vuelo: null, lista: null, t: 0, guardado: false });
@@ -3740,6 +3772,13 @@
         }
         if (g) {
           arranco(col);   // lo guardado: ya va la pregunta de su huella
+          var sc = await soloCambios(col, g.filas);   // (29-dic-2026) la huella y lo que cambió, en una sola vuelta
+          if (sc) {
+            e.filas = {}; sc.filas.forEach(function (x) { e.filas[x.id] = x; });
+            e.lista = sc.filas; e.t = Date.now(); e.deGuardado = !sc.nuevas;
+            if (sc.nuevas) guardaCol(col, sc.filas);
+            return sc.filas;
+          }
           var hb = await huellaBase(col);
           e.filas = {};
           g.filas.forEach(function (x) { e.filas[x.id] = x; });
@@ -3754,6 +3793,15 @@
           e.lista = todo; e.t = Date.now(); e.deGuardado = false;
           guardaCol(col, todo);
           return todo;
+        }
+      }
+      if (!g) {   // (29-dic-2026) la pantalla ya la tiene y algo cambió: solo eso, en una vuelta
+        var s2 = await soloCambios(col, e.lista);
+        if (s2) {
+          if (s2.nuevas) { e.filas = {}; s2.filas.forEach(function (x) { e.filas[x.id] = x; }); guardaCol(col, s2.filas); }
+          e.deGuardado = !s2.nuevas && !!e.deGuardado;
+          e.lista = s2.filas; e.t = Date.now();
+          return s2.filas;
         }
       }
       var lista = await todaLaCol(col, 'id,version,updated_at');

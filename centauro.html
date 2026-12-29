@@ -83,7 +83,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=Public+Sans:wght@400;500;600&display=swap">
-<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=9ff3ffcc97"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=e4e39160cc"></script><script src="js/visor.js?v=dd9bc55815"></script><script src="js/acercar.js?v=4b5826f078"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/cfdi.js?v=971b013d7a"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/pilas.js?v=9b9a4d187b"></script><script src="js/seguimiento.js?v=e9e0938781"></script><script src="js/opinion-seg.js?v=4b4c0deb96"></script>
+<script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=bf875af0b0"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=e4e39160cc"></script><script src="js/visor.js?v=dd9bc55815"></script><script src="js/acercar.js?v=4b5826f078"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/cfdi.js?v=971b013d7a"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/paginas.js?v=e513b826ce"></script><script src="js/pilas.js?v=9b9a4d187b"></script><script src="js/seguimiento.js?v=e9e0938781"></script><script src="js/opinion-seg.js?v=4b4c0deb96"></script>
 <style>
 /* Portal PROFASE · Centauro (3-nov-2026; Héctor Daniel: «crea un nuevo menú en CRM llamado Centauro donde vayamos a correr esto»;
    portal/sql/198_centauro.sql). Lo de los programas de la bóveda de la oficina, hecho en el CRM:
@@ -3819,13 +3819,13 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
                  en_wf: ['En el WorkFlow', 'ok'], automatica: ['Automática en trámite', ''] };
   var DV_ISR_P = ['sin_pedir', 'pedida_sin_wf', 'automatica_negada', 'por_revisar', 'se_compensa', 'devuelto'];
   function isrPasa(x, sinK) {
-    var g = DV.f, q = nfc(g.q);
+    var g = DV.f, q = dvQ();
     if (!sinK && /^isr_/.test(DV.k) && x.estado !== DV.k.slice(4)) return false;
     if (g.cli.length && g.cli.indexOf(x.rfc) < 0) return false;
     if (g.grupo.length && g.grupo.indexOf(x.grupo || '') < 0) return false;
     if (g.cont.length && !g.cont.some(function (y) { return (x.contadores || '').split(', ').indexOf(y) >= 0; })) return false;
     if (g.ej.length && g.ej.indexOf(String(x.ejercicio || '')) < 0) return false;
-    if (q && nfc((x.cliente || '') + ' ' + x.rfc + ' ' + (x.grupo || '') + ' ' + (x.contadores || '') + ' ' + x.ejercicio + ' ' + ((DV_ISR[x.estado] || [''])[0])).indexOf(q) < 0) return false;
+    if (q && dvTxt(x, function () { return (x.cliente || '') + ' ' + x.rfc + ' ' + (x.grupo || '') + ' ' + (x.contadores || '') + ' ' + x.ejercicio + ' ' + ((DV_ISR[x.estado] || [''])[0]); }).indexOf(q) < 0) return false;
     return true;
   }
   function isrPersona(x) { return x.persona === 'fisica' ? 'Persona física' : 'Persona moral'; }
@@ -3840,12 +3840,22 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
   function vLimpia() { DV.f = { cli: [], grupo: [], cont: [], tipo: [], imp: [], ej: [], k: [], wf: [], q: '' }; }
   vLimpia();
   var FV = null, PV = null;
-  function vCli(rfc) { return DV.clientes.filter(function (c) { return c.rfc === rfc; })[0] || { rfc: rfc, cliente: rfc }; }
+  /* 29-dic-2026 (revisión nocturna; «Comprobar real»: escribir en el buscador se trababa 0.5 s en la laptop y 0.8 en la lenta): por cada
+     trámite se recorría la lista completa de clientes y se volvía a limpiar (acentos, mayúsculas) el mismo texto, y eso unas quince veces
+     por cada letra. Ahora los clientes van por RFC y el texto en que se busca se limpia una sola vez por renglón, mientras no llegue otra
+     lista. Lo mismo, en el mismo orden. */
+  var DV_CLI = null, DV_CLI_DE = null, DV_TXT = new WeakMap(), DV_Q = null, DV_QN = '';
+  function vCli(rfc) {
+    if (DV_CLI_DE !== DV.clientes) { DV_CLI = new Map(); DV_CLI_DE = DV.clientes; DV.clientes.forEach(function (c) { if (!DV_CLI.has(c.rfc)) DV_CLI.set(c.rfc, c); }); }
+    return DV_CLI.get(rfc) || { rfc: rfc, cliente: rfc };
+  }
+  function dvQ() { if (DV_Q !== DV.f.q) { DV_Q = DV.f.q; DV_QN = nfc(DV.f.q); } return DV_QN; }
+  function dvTxt(o, arma) { var t = DV_TXT.get(o); if (t === undefined) DV_TXT.set(o, t = nfc(arma())); return t; }
   // 369: las de ISR que se piden a mano también van al WorkFlow (la automática no)
   function vWf(t) { var ic = (t.impuesto || '') + ' ' + (t.concepto || '');
     return t.caso ? t.caso.estado_txt : (/valor agregado|\biva\b/i.test(ic) || (/\bisr\b|sobre la renta/i.test(ic + ' ' + (t.tipo || '')) && /manual/i.test(t.tipo || '')) ? 'Sin caso' : 'No aplica'); }
   function vPasa(t, sinK) {
-    var g = DV.f, q = nfc(g.q), c = vCli(t.rfc);
+    var g = DV.f, q = dvQ(), c = vCli(t.rfc);
     if (!sinK) {
       if (DV.k === 'proceso' && t.k !== 'proceso') return false;
       if (DV.k === 'requerimiento' && t.k !== 'requerimiento') return false;
@@ -3862,7 +3872,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     if (g.ej.length && g.ej.indexOf(String(t.ejercicio || '')) < 0) return false;
     if (g.k.length && g.k.indexOf(t.k) < 0) return false;
     if (g.wf.length && g.wf.indexOf(vWf(t)) < 0) return false;
-    if (q && nfc((c.cliente || '') + ' ' + t.rfc + ' ' + (c.grupo || '') + ' ' + (c.contadores || '') + ' ' + t.folio + ' ' + (t.concepto || '') + ' ' + (t.periodo || '')).indexOf(q) < 0) return false;
+    if (q && dvTxt(t, function () { return (c.cliente || '') + ' ' + t.rfc + ' ' + (c.grupo || '') + ' ' + (c.contadores || '') + ' ' + t.folio + ' ' + (t.concepto || '') + ' ' + (t.periodo || ''); }).indexOf(q) < 0) return false;
     return true;
   }
   /* 514 (24-nov-2026, Héctor Daniel Nava: «Si dale»): lo que seguía en proceso y en la revisión completa ya no salió en el SAT
@@ -3873,11 +3883,11 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
      sin revisarse bien con algo en camino, 15 sin nada; una e.firma que no abre, desde el primer intento) y dice por qué y qué
      hacer. «solo»: solo los que ya llevan días (la pila); sin él, también lo que falló una vez (la lista de abajo). */
   function dvCliPasa(c) {
-    var g = DV.f, q = nfc(g.q);
+    var g = DV.f, q = dvQ();
     if (g.cli.length && g.cli.indexOf(c.rfc) < 0) return false;
     if (g.grupo.length && g.grupo.indexOf(c.grupo || '') < 0) return false;
     if (g.cont.length && !g.cont.some(function (x) { return (c.contadores || '').split(', ').indexOf(x) >= 0; })) return false;
-    if (q && nfc((c.cliente || '') + ' ' + c.rfc + ' ' + (c.grupo || '') + ' ' + (c.contadores || '')).indexOf(q) < 0) return false;
+    if (q && dvTxt(c, function () { return (c.cliente || '') + ' ' + c.rfc + ' ' + (c.grupo || '') + ' ' + (c.contadores || ''); }).indexOf(q) < 0) return false;
     return true;
   }
   function dvSinRevisar(solo) {
