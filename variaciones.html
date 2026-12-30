@@ -1206,7 +1206,8 @@ const ANIO_B = BASE.anioBase || ANIO;   // el año que va sin apellido en la lla
 // pantalla a la vista se deja listo de fondo (ver «adelantaBusca»). El mismo texto de siempre.
 const FILA_BUSCA = {get busca(){ return this._b || (this._b = norm(this.cliente+" "+this.rfc+" "+this.contador+" "+this.sigla+" "+
   (this.grupo==="—" ? "" : this.grupo)+" "+this.cta+" "+this.nombre+" "+this.rubro)); }};
-const FILAS = D.filas.map((r,ix)=>{
+// (30-dic-2026, revisión nocturna) de 1,500 en 1,500, soltando la pantalla entre una tanda y otra: todos de una vez eran la mayor traba al abrir
+const filaDe = (r,ix)=>{
   const cl = D.clientes[r[1]], ct = D.cuentas[r[3]];
   // en las acreedoras el cambio es el aumento del mes (abonos − cargos): positivo aumentó, negativo disminuyó
   // (js/variaciones-calculo.js, cifras(): lo mismo que sale en la «Bitácora Variación» del Excel de hallazgos)
@@ -1221,7 +1222,9 @@ const FILAS = D.filas.map((r,ix)=>{
           sentido: acr && dif!==null ? sentidoDe(dif) : "",
           baseneg: ap!==null && ap<0,
           _b: null};
-});
+};
+const FILAS = [];
+for(let i=0; i<D.filas.length; i++){ if(i && i%1500===0) await new Promise(r=>setTimeout(r, 0)); FILAS.push(filaDe(D.filas[i], i)); }
 const PORRID = new Map(FILAS.map(f=>[f.rid,f]));
 await new Promise(r=>setTimeout(r, 0));   // (4-dic-2026) los hallazgos y sus listas (clientes, grupos, casos…), en dos tareas
 const tagTxt = t => !t ? "" : t.startsWith("CONTRA CERO") ? "Comparado contra $0" : t.startsWith("MES ANTERIOR SIN BALANZA") ? "Mes anterior sin balanza" : t.startsWith("SALDO CONTRARIO") ? "Saldo contrario a su naturaleza" : t.startsWith("VARIACIÓN DE SALDO") ? "Variación de saldo" : t.startsWith("ROMPE") ? "Rompe patrón nómina" : t.startsWith("BIMESTRAL") ? "Bimestral"
@@ -1366,12 +1369,15 @@ function exclusionCalc(f){
 /* Revisión nocturna del 17-nov-2026: lo de cada hallazgo se calcula una vez mientras las exclusiones no cambien (antes, en
    cada pintada, otra vez para todos: con los datos de verdad, ~0.13 s de cada una). Si llegan otras exclusiones (SIL nuevo) o
    la Gerencia excluye o regresa una aquí (exclOlvida), se vuelve a calcular. Mismo resultado. */
-let EXCL = new WeakMap(), EXCL_DE = null;
+/* (30-dic-2026, revisión nocturna) y solo para las cuentas que alguna exclusión nombra (la cuenta va en su llave): de las demás ya se sabe que no hay, sin
+   armar sus tres llaves; era una cuarta parte de la primera pintada. */
+let EXCL = new WeakMap(), EXCL_DE = null, EXCL_CTAS = new Set();
 const exclOlvida = () => { EXCL = new WeakMap(); EXCL_DE = null; };
 function exclusionDe(f){
   if(!f || typeof f !== "object") return exclusionCalc(f);
-  if(EXCL_DE !== SIL){ EXCL = new WeakMap(); EXCL_DE = SIL; }
-  if(EXCL.has(f)) return EXCL.get(f);
+  if(EXCL_DE !== SIL){ EXCL = new WeakMap(); EXCL_DE = SIL; EXCL_CTAS = new Set(Object.keys(SIL).flatMap(k=>k.split("|"))); }
+  if(typeof f.cta === "string" && !EXCL_CTAS.has(f.cta)) return null;
+  const ya = EXCL.get(f); if(ya !== undefined) return ya;
   const s = exclusionCalc(f); EXCL.set(f, s); return s;
 }
 const silenciado = f => !!exclusionDe(f);
@@ -1938,7 +1944,9 @@ function pintaPilas(){
   // la lista del botón: los de la pila que está puesta (en el orden en que se ven) o, sin pila, los que te tocan
   const sel = PILAS_V.find(pilaOn);
   const meta = PILAS_V.find(p=>p.k===toca);
-  const lista = sel ? NAV.slice() : FILAS.length ? ordenaComo(base.filter(f=>meta.est.includes(lee(f.rid).i))) : [];
+  // (30-dic-2026, revisión nocturna) cuántos son se sabe sin ordenarlos: el orden se saca al picar el botón (era otra ordenada completa en cada pintada)
+  const suyos = sel ? NAV.slice() : base.filter(f=>meta.est.includes(lee(f.rid).i));
+  let enOrden = sel ? suyos : null; const lista = () => enOrden || (enOrden = ordenaComo(suyos));
   const puedeMover = !soloLectura && (puedeEst() || comentaAlgo());
   const dueno = gc ? "Tu trabajo · Gerencia Contable" : mios ? "Tu trabajo · tus clientes" : "Cómo va la revisión";
   PROFASE_PILAS.pinta(host, {
@@ -1946,9 +1954,9 @@ function pintaPilas(){
     meta: fNum.format(rfcs.size)+(rfcs.size===1?" cliente":" clientes")+" · "+S.anio+(D.generado?" · datos al "+fHora(D.generado):""),
     pilas, alPicar: k=>{ const p = PILAS_V.find(x=>x.k===k); S.estC = new Set(); S.estI = pilaOn(p) ? new Set() : new Set(p.est);
       S.marcadas.clear(); if(S.vista!=="mov" && S.vista!=="cta") mostrarVista("mov"); pintarPila(); },
-    boton: {t: !puedeMover ? "Ver uno por uno" : sel ? "Revisar estos" : gc ? "Empezar a contestar" : "Empezar a revisar", n: lista.length,
-      alPicar: ()=>{ if(!lista.length) return; if(S.vista!=="mov") mostrarVista("mov");
-        mSeguimiento(lista[0], {lista: lista.map(r=>({rid:r})), donde: sel ? "en «"+(pilas.find(x=>x.k===sel.k)||{}).t+"»" : "por revisar"}); }},
+    boton: {t: !puedeMover ? "Ver uno por uno" : sel ? "Revisar estos" : gc ? "Empezar a contestar" : "Empezar a revisar", n: suyos.length,
+      alPicar: ()=>{ if(!suyos.length) return; const l = lista(); if(S.vista!=="mov") mostrarVista("mov");
+        mSeguimiento(l[0], {lista: l.map(r=>({rid:r})), donde: sel ? "en «"+(pilas.find(x=>x.k===sel.k)||{}).t+"»" : "por revisar"}); }},
     nota: puedeMover ? "Abre el primero; con «Guardar y siguiente ›» pasas al que sigue sin salir de la ventana." : "Abre el primero; con ‹ › pasas al siguiente.",
     extra: [botonGrafica()]
   });
@@ -2050,6 +2058,18 @@ const idxR = () => {
   for(const [ci,ct,p,v] of (BASE.mov||[])) mov.set(ci+"|"+ct+"|"+p, v);
   for(const [ci,ct,p,v] of (BASE.sal||[])) sal.set(ci+"|"+ct+"|"+p, v);
   return IDX_R = {cli, cta, mov, sal, ca:null};
+};
+// (30-dic-2026, revisión nocturna) el mismo índice, en ratos libres y a pedazos (de una vez trababa ~0.15 s): true cuando ya quedó. Si alguien lo pide antes, idxR() lo arma completo
+let IDX_P = null;
+const idxRPoco = d => {
+  if(IDX_R){ IDX_P = null; return true; }
+  const listas = [BASE.mov||[], BASE.sal||[]], P = IDX_P || (IDX_P = {m:[new Map(), new Map()], k:0, i:0});
+  for(; P.k<2; P.k++, P.i=0) for(const l = listas[P.k], m = P.m[P.k]; P.i<l.length;){
+    const [ci,ct,p,v] = l[P.i++]; m.set(ci+"|"+ct+"|"+p, v);
+    if(P.i%1000===0 && d && d.timeRemaining()<2) return false;
+  }
+  IDX_R = {cli:new Map(BASE.clientes.map((c,i)=>[c[1],i])), cta:new Map(BASE.cuentas.map((c,i)=>[c[0],i])), mov:P.m[0], sal:P.m[1], ca:null}; IDX_P = null;
+  return true;
 };
 // los cargos y abonos de cada cliente, cuenta y mes (revisión de la noche del 15-nov-2026): pagoActual() recorría BASE.ca
 // completo por cada provisión revisada de «Resueltas» (la pestaña se trababa 1.8 s en «Comprobar real»); ahora se arma una
@@ -4693,8 +4713,8 @@ else { const h1 = document.querySelector("main .titlebar h1"); if(h1) h1.hidden 
      celular no: ahí se siguen armando al abrirla, para no ocupar memoria si nunca se abre. Los mismos índices: la misma pestaña. */
   const enCelular = EN_CEL;
   if(!enCelular && typeof requestIdleCallback === "function"){
-    const pasosR = [()=>idxR(), ()=>idxCa(), ()=>idxBase()];
-    const sigueR = () => { const f = pasosR.shift(); if(!f) return; try{ f(); }catch(e){} if(pasosR.length) requestIdleCallback(sigueR); };
+    const pasosR = [d=>idxRPoco(d), ()=>idxCa(), ()=>idxBase()];
+    const sigueR = d => { const f = pasosR[0]; if(!f) return; let ya = true; try{ ya = f(d)!==false; }catch(e){} if(ya) pasosR.shift(); if(pasosR.length) requestIdleCallback(sigueR); };
     requestIdleCallback(sigueR);
   }
 })();
