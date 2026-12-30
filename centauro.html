@@ -1071,7 +1071,21 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     });
   }
   uxBarras();
-  function vacio(tb, cols, t) { tb.innerHTML = '<tr><td colspan="' + cols + '" class="vacio">' + esc(t) + '</td></tr>'; }
+  function vacio(tb, cols, t) { tb.innerHTML = '<tr><td colspan="' + cols + '" class="vacio">' + esc(t) + '</td></tr>'; tb.PUESTO = null; }
+  /* 30-dic-2026 (revisión nocturna, velocidad; «Comprobar real»: escribir en el buscador de Devoluciones se trababa 0.6 s): un recuadro que
+     sale igual no se vuelve a armar. Regresa si cambió, para volver a ponerle sus botones. */
+  function ponHtml(el, html) { if (el.PUESTO === html) return false; el.innerHTML = html; el.PUESTO = html; return true; }
+  /* Lo que se pinta después de escribir en un buscador, por turnos: lo primero al momento y lo demás en su propia tarea, para que la
+     letra que sigue no espere. Cada paso pinta con lo que haya en ese momento; si llega otra letra, lo que faltaba lo pinta la nueva. */
+  function porTurnos(quien, pasos) {
+    var yo = quien.turno = (quien.turno || 0) + 1, i = 0;
+    quien.falta = true;
+    (function sigue() {
+      if (quien.turno !== yo) return;
+      pasos[i++]();
+      if (i < pasos.length) setTimeout(sigue, 0); else quien.falta = false;
+    })();
+  }
 
   /* ---------- Excel (y su PDF al lado, con la marca PROFASE) ---------- */
   function excel(btn, titulo, head, filas, anchos, lineas) {
@@ -2304,7 +2318,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     if (FN) FN.pinta();
     pilas69b(); pinta69b();
   }
-  uxBusca('n-q', function (v) { N.q = v; if (PN) PN.inicio(); pilas69b(); pinta69b(); });
+  uxBusca('n-q', function (v) { N.q = v; if (PN) PN.inicio(); porTurnos(N, [pinta69b, pilas69b]); });
   uxMas('n-mas', [uxComo('Cómo se revisa la lista 69-B', 'n-como')]);
   $('x-69b').onclick = function () {
     var l = N.vis || N.filas;
@@ -3630,7 +3644,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
   function aniosHasta2022(hoy) { var L = []; for (var y = Math.max(2026, hoy); y >= 2022; y--) L.push(y); return L; }
   function fechaHoyMty() { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (e) { return new Date().toISOString().slice(0, 10); } }
   $('f-anio').onchange = function () { F.anio = this.value ? +this.value : 0; F.k = ''; F.p = ''; listaF().catch(function (e) { error(falla(e)); }); };
-  uxBusca('f-q', function (v) { F.f.q = v; if (PF) PF.inicio(); if (FF) FF.pinta(); pintaKpisF(); pintaF(); });
+  uxBusca('f-q', function (v) { F.f.q = v; if (PF) PF.inicio(); porTurnos(F, [pintaF, pintaKpisF, function () { if (FF) FF.pinta(); }]); });
   uxMas('f-mas', [uxComo('Cómo se arma la revisión fiscal', 'f-como')]);
   $('x-riesgos').onclick = function () {
     var l = F.vis || [], btn = this;
@@ -3792,7 +3806,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     if (FH) FH.pinta();
     pintaKpisH(); pintaH();
   }
-  uxBusca('h-q', function (v) { H.f.q = v; if (PH) PH.inicio(); if (FH) FH.pinta(); pintaKpisH(); pintaH(); });
+  uxBusca('h-q', function (v) { H.f.q = v; if (PH) PH.inicio(); porTurnos(H, [pintaH, pintaKpisH, function () { if (FH) FH.pinta(); }]); });
   uxMas('h-mas', [uxComo('Cómo funciona la ficha contra el SAT', 'h-como')]);
   $('x-ficha').onclick = function () {
     var l = H.vis || [], btn = this, PAD = function (c) { var k = hPadron(c); return { activo: 'Activo', suspendido: 'Suspendido', cancelado: 'Cancelado', otro: 'Revisar', sincsf: 'Sin constancia todavía', nopudo: 'No se pudo bajar' }[k] || k; };
@@ -3972,18 +3986,18 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
       : 'El día en que Centauro vio el cambio en el SAT.') + '">' + esc(dvDesdeTxt(t, h)) + '</div>';
   }
   function docDev(t) { var c = vCli(t.rfc); return t.ruta ? { ruta: t.ruta, nombre: 'Resolución ' + (c.cliente || t.rfc) + ' ' + t.folio + '.pdf' } : null; }
-  function pintaV() {
+  function pintaV() { pintaTram(); pintaIsr(); pintaVMas(); }
+  function pintaTram() {
     var l = visiblesV();
     if (document.activeElement !== $('dv-q') && $('dv-q').value !== (DV.f.q || '')) $('dv-q').value = DV.f.q || '';
     DV.vis = l;
     var x = { '': 'Devoluciones', nocuadra: 'No cuadran con el WorkFlow', proceso: 'En proceso', requerimiento: 'En requerimiento', pago: 'En proceso de pago', listas: 'Autorizadas o pagadas', negadas: 'Negadas o desistidas', yano: 'Ya no salen en el SAT', norev: 'Sin revisar en el SAT', fuera: 'Centauro no las revisa' };
-    pintaIsr();
     $('dv-h').textContent = x[DV.k] || 'Devoluciones';
     $('dv-sub').textContent = cuenta(l.length, 'trámite', 'trámites') + (DV.al ? ' · el SAT se revisó por última vez el ' + fechaHora(DV.al) : '');
     $('x-devol').disabled = !DV.tram.length && !DV.isr.length;
     var tb = $('dv-lista'), pag = PV ? PV.corta(l) : l;
     if (!l.length) vacio(tb, 8, DV.tram.length ? 'Nada con estos filtros.' : (DV.cargado ? 'Todavía no hay trámites: el robot está revisando a los clientes de la tabla de devoluciones.' : 'Cargando…'));
-    else tb.innerHTML = pag.map(function (t) {
+    else if (ponHtml(tb, pag.map(function (t) {
       var c = vCli(t.rfc), k = DV_K[t.k] || ['', ''], h = (t.historia || []).filter(function (y) { return y.antes; });
       return '<tr><td data-l="Cliente"><span class="rs">' + esc(c.cliente || t.rfc) + '</span><div class="mut">' + esc(t.rfc + (c.grupo ? ' · ' + c.grupo : '')) + '</div>'
         + (c.contadores ? '<div class="mut">' + esc(c.contadores) + '</div>' : '') + '</td>'
@@ -3998,23 +4012,24 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
               + (t.caso.monto != null ? '<div class="mut">Devuelto: ' + dinero(t.caso.monto) + '</div>' : '') : '<span class="mut">' + esc(vWf(t)) + '</span>')
         + (t.difs || []).map(function (f) { return '<div>' + chip(DV_DIF[f.que] || 'Revisar', f.que === 'sat_autorizo' || f.que === 'sat_en_pago' || f.que === 'sin_caso' || f.que === 'sin_caso_isr' ? 'ojo' : 'mal') + '</div>'; }).join('') + '</td>'
         + '<td>' + (t.ruta ? '<button class="btn chico" type="button" data-dvres="' + esc(String(t.id)) + '">Ver la resolución</button>' : '') + '</td></tr>';
-    }).join('');
-    tb.querySelectorAll('[data-dvres]').forEach(function (b) { b.onclick = function () { var t = DV.tram.filter(function (z) { return String(z.id) === b.getAttribute('data-dvres'); })[0]; if (t) visorDecl().ver(docDev(t), b); }; });
+    }).join(''))) tb.querySelectorAll('[data-dvres]').forEach(function (b) { b.onclick = function () { var t = DV.tram.filter(function (z) { return String(z.id) === b.getAttribute('data-dvres'); })[0]; if (t) visorDecl().ver(docDev(t), b); }; });
+  }
+  function pintaVMas() {
     // las del WorkFlow que el SAT no enseña y los clientes que no se pudieron revisar
     var cs = DV.casos.filter(function (w) { return !DV.f.cli.length || DV.f.cli.indexOf(w.rfc) >= 0; });
     $('dv-casos-c').hidden = !cs.length || (DV.k && DV.k !== 'nocuadra');
     $('dv-casos-s').textContent = cuenta(cs.length, 'devolución', 'devoluciones') + ' · ya se revisó todo lo que da el SAT de ese cliente';
-    $('dv-casos').innerHTML = cs.map(function (w) { var c = vCli(w.rfc);
+    ponHtml($('dv-casos'), cs.map(function (w) { var c = vCli(w.rfc);
       return '<tr><td data-l="Cliente"><span class="rs">' + esc(c.cliente || w.rfc) + '</span><div class="mut">' + esc(w.rfc) + '</div></td><td data-l="Mes que se solicita">' + esc(w.impuesto === 'isr' ? 'ISR · ejercicio ' + w.ejercicio : mes(w.mes)) + '</td>'
         + '<td data-l="Solicitud" class="nowrap">' + esc(fecha(w.solicitud)) + '</td><td data-l="En el WorkFlow">' + esc(w.estado_txt) + '</td>'
-        + '<td data-l="Contador y gerente">' + esc([w.contador, w.gerente].filter(Boolean).join(' · ')) + '</td></tr>'; }).join('');
+        + '<td data-l="Contador y gerente">' + esc([w.contador, w.gerente].filter(Boolean).join(' · ')) + '</td></tr>'; }).join(''));
     // 516: los que llevan días sin poderse revisar (con su pila, solo esos) o que fallaron, con por qué y qué hacer
     var np = dvSinRevisar(DV.k === 'norev');
     $('dv-nopudo-c').hidden = !np.length || (!!DV.k && DV.k !== 'norev');
     $('dv-tram-c').hidden = /^isr_/.test(DV.k) || DV.k === 'norev' || DV.k === 'fuera';
     $('dv-nopudo-h').textContent = DV.k === 'norev' ? 'Sin revisar en el SAT' : 'No se pudieron revisar';
     $('dv-nopudo-s').textContent = cuenta(np.length, 'cliente', 'clientes') + ' · mientras no se revisen, no llega el aviso si el SAT niega una devolución o la tiene por desistida; el robot lo vuelve a intentar solo';
-    $('dv-nopudo').innerHTML = np.map(function (c) {
+    if (ponHtml($('dv-nopudo'), np.map(function (c) {
       var t = c.tramo || {}, a = t.atraso;
       var porque = a ? '<b>' + esc(a.motivo.charAt(0).toUpperCase() + a.motivo.slice(1)) + '.</b><div class="mut">Qué hacer: ' + esc(a.haz) + '.</div>'
                      : esc(t.mensaje || 'No se pudo entrar al SAT') + '<div class="mut">Qué hacer: el robot lo vuelve a intentar solo; si sigue igual, pica «Revisar ahora con el SAT».</div>';
@@ -4023,18 +4038,16 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
         + (c.contadores ? '<div class="mut">' + esc(c.contadores) + '</div>' : '') + '</td>'
         + '<td data-l="Por qué y qué hacer">' + (a && a.atrasado ? chip('Sin revisar' + (a.camino ? ', con trámites en camino' : ''), 'mal') + ' ' : '') + porque + '</td>'
         + '<td data-l="Se revisó bien por última vez" class="nowrap">' + esc(ok) + (t.revisado ? '<div class="mut">Último intento: ' + esc(fechaHora(t.revisado)) + '</div>' : '') + '</td>'
-        + '<td>' + (DV.puede && !CONSULTA ? '<button class="btn chico" type="button" data-dvpide="' + esc(c.rfc) + '">Revisar ahora con el SAT</button>' : '') + '</td></tr>'; }).join('');
-    document.querySelectorAll('#s-devoluciones [data-dvpide]').forEach(function (b) { b.onclick = function () { pideDev(b.getAttribute('data-dvpide'), b); }; });
+        + '<td>' + (DV.puede && !CONSULTA ? '<button class="btn chico" type="button" data-dvpide="' + esc(c.rfc) + '">Revisar ahora con el SAT</button>' : '') + '</td></tr>'; }).join(''))) document.querySelectorAll('#s-devoluciones [data-dvpide]').forEach(function (b) { b.onclick = function () { pideDev(b.getAttribute('data-dvpide'), b); }; });
     // 516: los que tienen devoluciones en el WorkFlow y Centauro no revisa (con «Abrir la ficha», donde se captura lo que falta)
     var fl = dvFuera();
     $('dv-fuera-c').hidden = !fl.length || (!!DV.k && DV.k !== 'fuera');
     $('dv-fuera-s').textContent = cuenta(fl.length, 'cliente', 'clientes') + ' · no llega el aviso si el SAT niega una devolución o la tiene por desistida';
-    $('dv-fuera').innerHTML = fl.map(function (c) {
+    if (ponHtml($('dv-fuera'), fl.map(function (c) {
       return '<tr><td data-l="Cliente"><span class="rs">' + esc(c.cliente || c.rfc) + '</span><div class="mut">' + esc(c.rfc + (c.grupo ? ' · ' + c.grupo : '')) + '</div>'
         + (c.contadores ? '<div class="mut">' + esc(c.contadores) + '</div>' : '') + '</td>'
         + '<td data-l="Por qué y qué hacer"><b>' + esc(c.motivo.charAt(0).toUpperCase() + c.motivo.slice(1)) + '.</b><div class="mut">Qué hacer: ' + esc(c.haz) + '.</div></td>'
-        + '<td>' + (c.empresa ? '<button class="btn chico" type="button" data-dvficha="' + esc(String(c.empresa)) + '">Abrir la ficha</button>' : '') + '</td></tr>'; }).join('');
-    document.querySelectorAll('#s-devoluciones [data-dvficha]').forEach(function (b) { b.onclick = function () {
+        + '<td>' + (c.empresa ? '<button class="btn chico" type="button" data-dvficha="' + esc(String(c.empresa)) + '">Abrir la ficha</button>' : '') + '</td></tr>'; }).join(''))) document.querySelectorAll('#s-devoluciones [data-dvficha]').forEach(function (b) { b.onclick = function () {
       var id = b.getAttribute('data-dvficha');
       try { var A = window.top !== window.self ? window.top.PROFASE_ABRE : null; if (A && A['base-clientes'] && A['base-clientes'](id)) return; } catch (e) {}
       avisa('Ábrela en Clientes › Base de clientes: busca la razón social y, en su ficha, «Devoluciones de IVA».');
@@ -4052,7 +4065,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     $('dv-isr-s').textContent = cuenta(l.length, 'saldo a favor', 'saldos a favor') + ' · de la declaración anual vigente; avisa desde el ejercicio 2023';
     var tb = $('dv-isr');
     if (!l.length) { vacio(tb, 7, 'Nada con estos filtros.'); return; }
-    tb.innerHTML = l.map(function (x) {
+    if (ponHtml(tb, l.map(function (x) {
       var d = DV_ISR[x.estado] || [x.estado, ''], t = x.tramite, c = x.caso;
       var alta = DV.nueva && !CONSULTA && x.empresa && ['sin_pedir', 'pedida_sin_wf', 'automatica_negada'].indexOf(x.estado) >= 0;
       return '<tr><td data-l="Cliente"><span class="rs">' + esc(x.cliente || x.rfc) + '</span><div class="mut">' + esc(x.rfc + (x.grupo ? ' · ' + x.grupo : '')) + '</div>'
@@ -4063,8 +4076,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
         + '<td data-l="En el SAT">' + (t ? esc(t.tipo) + '<div class="mut">Número de control ' + esc(t.folio) + ' · ' + esc(t.estado || (DV_K[t.k] || [''])[0]) + '</div>' : '<span class="mut">Sin trámite</span>') + '</td>'
         + '<td data-l="En el WorkFlow">' + (c ? esc(c.estado_txt) + '<div class="mut">' + esc(c.titulo) + '</div>' : '<span class="mut">No está</span>') + '</td>'
         + '<td>' + (alta ? '<button class="btn chico" type="button" data-dvisr="' + esc(x.empresa + ':' + x.ejercicio) + '">Dar de alta en el WorkFlow</button>' : '') + '</td></tr>';
-    }).join('');
-    tb.querySelectorAll('[data-dvisr]').forEach(function (b) { b.onclick = function () {
+    }).join(''))) tb.querySelectorAll('[data-dvisr]').forEach(function (b) { b.onclick = function () {
       var arg = 'devisr:' + b.getAttribute('data-dvisr');
       try { var A = window.top !== window.self ? window.top.PROFASE_ABRE : null; if (A && A['workflow-trabajo'] && A['workflow-trabajo'](arg)) return; } catch (e) {}
       avisa('Ábrelo en Workflow › Panel de trabajo › «Nueva devolución» › ISR.');
@@ -4098,10 +4110,11 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     if (FV) FV.pinta();
     pintaKpisV(); pintaV();
   }
-  uxBusca('dv-q', function (v) { DV.f.q = v; if (PV) PV.inicio(); if (FV) FV.pinta(); pintaKpisV(); pintaV(); });
+  uxBusca('dv-q', function (v) { DV.f.q = v; if (PV) PV.inicio(); porTurnos(DV, [pintaTram, pintaKpisV, pintaIsr, pintaVMas, function () { if (FV) FV.pinta(); }]); });
   uxMas('dv-mas', [uxComo('Cómo funciona Devoluciones', 'dv-como'),
                    ['Revisar ahora con el SAT', function () { pideDev(DV.f.cli.length === 1 ? DV.f.cli[0] : '', null); }, 'Escoge un cliente en FILTROS y el robot vuelve a revisar sus devoluciones con el SAT']]);
   $('x-devol').onclick = function () {
+    if (DV.falta) pintaIsr();   // se picó mientras todavía se ponía al día lo que se escribió (los trámites ya están)
     var l = DV.vis || [], btn = this;
     libroExcel(btn, 'Devoluciones', [
       { nombre: 'Trámites', titulo: 'Devoluciones · los trámites del SAT', head: ['Cliente', 'RFC', 'Grupo', 'Contador', 'Tipo de solicitud', 'Número de control', 'Tipo de trámite', 'Impuesto',
@@ -4330,7 +4343,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     if (FCT) FCT.pinta();
     pintaKpisCT(); pintaCT();
   }
-  uxBusca('ct-q', function (v) { CT.f.q = v; if (PCT) PCT.inicio(); if (FCT) FCT.pinta(); pintaKpisCT(); pintaCT(); });
+  uxBusca('ct-q', function (v) { CT.f.q = v; if (PCT) PCT.inicio(); porTurnos(CT, [pintaCT, pintaKpisCT, function () { if (FCT) FCT.pinta(); }]); });
   uxMas('ct-mas', [uxComo('Cómo funciona Certificados', 'ct-como'),
                    ['Revisar ahora', function () { pideCert(CT.f.cli.length === 1 ? CT.f.cli[0] : '', null); }, 'Escoge un cliente en FILTROS y el robot vuelve a revisar sus certificados con el SAT']]);
   $('x-cert').onclick = function () {

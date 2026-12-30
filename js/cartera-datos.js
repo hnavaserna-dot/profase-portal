@@ -234,7 +234,8 @@
       try {
         var db = await abre();
         return await new Promise(function(res){
-          var t = db.transaction('docs', 'readwrite'), st = t.objectStore('docs'), q = st.getAllKeys();
+          // (30-dic-2026, revisión nocturna) solo las llaves de esa empresa («id#…»): se leían todas, por cada empresa que se guarda
+          var t = db.transaction('docs', 'readwrite'), st = t.objectStore('docs'), q = st.getAllKeys(IDBKeyRange.bound(id + '#', id + '$', false, true));
           q.onsuccess = function(){ (q.result || []).forEach(function(k){ if (typeof k === 'string' && k.indexOf(id + '#') === 0 && k !== id + '#' + firma) st.delete(k); }); st.put(v, id + '#' + firma); };
           t.oncomplete = function(){ res(true); }; t.onerror = function(){ res(false); }; t.onabort = function(){ res(false); };
         });

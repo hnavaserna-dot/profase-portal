@@ -525,9 +525,9 @@ button,select,input,textarea{font:inherit;color:inherit}
     if (!desdeMenu) { try { if (window.parent !== window && window.parent.__mktSub) window.parent.__mktSub(t); } catch (e) { /* abierta sola */ } }
     try { if (P && P.franjaAlDia) P.franjaAlDia(); } catch (e) { /* sin franja */ }
     if (t === 'met') pintaMet();
-    if (t === 'res') { pintaRes(); if (!QUO || Date.now() - QUO_HORA > 5 * 60000) cargaQuo(); }
+    if (t === 'res') { quoAlDia(); pintaRes(); }
     if (t === 'msj') pintaMsj();
-    if (t === 'cos') { pintaCos(); if (!COS) cargaCos().then(pintaCos).catch(function (e) { error(falla(e)); }); if (!QUO || Date.now() - QUO_HORA > 5 * 60000) cargaQuo(); }
+    if (t === 'cos') { pintaCos(); if (!COS) cargaCos().then(pintaCos).catch(function (e) { error(falla(e)); }); quoAlDia(); }
   }
   document.querySelector('.tabs').addEventListener('click', function (e) { var b = e.target.closest('button[data-t]'); if (b) abreTab(b.getAttribute('data-t')); });
   // el menú de afuera (mkt_tab.js) pide la pestaña; «ver:<id>» abre ese mensaje
@@ -837,8 +837,25 @@ button,select,input,textarea{font:inherit;color:inherit}
       if (!d || d.ok !== true) throw new Error((d && d.error) || 'No se pudo traer lo de Quo. Qué hacer: vuelve a intentar en un momento.');
       QUO = d; QUO_HORA = Date.now();
     } catch (e) { QUO_ERR = falla(e); }
+    if (!ABIERTA) return;   // todavía se está armando: abreTab() la pinta con lo que ya llegó
     if (TAB === 'res') pintaRes();
     if (TAB === 'cos') pintaCos();
+  }
+  /* 30-dic-2026 (revisión nocturna, velocidad; «Comprobar real»: Resultados esperaba de 1.1 a 3.7 s a que Quo mandara su lista de
+     cuentas, que se pedía hasta picar la pestaña): se pide una sola vez aunque la pidan dos pestañas, se adelanta en un rato libre
+     al abrir Marketing (en la computadora y el iPad) y, si se abre directo en Resultados o en Costos, junto con lo demás. Lo mismo
+     de siempre: a los 5 minutos se vuelve a pedir. */
+  var QUO_VUELO = null, ABIERTA = false;
+  function quoAlDia() {
+    if (QUO_VUELO || (QUO && Date.now() - QUO_HORA <= 5 * 60000)) return;
+    QUO_VUELO = cargaQuo().then(function () { QUO_VUELO = null; }, function () { QUO_VUELO = null; });
+  }
+  function quoAdelanta() {
+    try {
+      var c = navigator.connection;
+      if (Math.min(screen.width || 0, screen.height || 0) < 600 || (c && (c.saveData || c.type === 'cellular'))) return;
+      if (window.requestIdleCallback) requestIdleCallback(quoAlDia, { timeout: 2500 }); else setTimeout(quoAlDia, 400);
+    } catch (e) { /* se pide al abrir su pestaña */ }
   }
   function susDe(a) { return (a && a.suscripciones) || []; }
   // Solo cuentan las que se registraron solas en www.quosistemas.com: lo que trae lo que hacemos en redes (Héctor Daniel Nava,
@@ -1826,6 +1843,7 @@ button,select,input,textarea{font:inherit;color:inherit}
       var u = await P.listo; if (!u) return;
       if (P.adelanta) P.adelanta([['mkt_estado']]); // junto y ya (js/portal.js, 26-dic-2026)
       var pMet = cargaMet(), pInter = cargaInter(); pMet.catch(function () {}); pInter.catch(function () {});
+      if (/[?&]t=(res|cos)/.test(location.search)) quoAlDia();
       if (window.top === window.self) $('logo').hidden = false;
       EST = await rpc('mkt_estado');
       if (!EST || !EST.ve) throw new Error('Esta pantalla no está abierta para tu usuario. Qué hacer: si la necesitas, pídesela a la dirección.');
@@ -1839,9 +1857,11 @@ button,select,input,textarea{font:inherit;color:inherit}
       await Promise.all([pMet, pInter, t0 && t0[1] === 'cos' ? cargaCos().catch(function () {}) : null]);
       // todo se arma escondido y se enseña de una vez, en el lugar de «Cargando…» (así nada brinca al abrir)
       barras();
+      ABIERTA = true;
       abreTab(t0 ? t0[1] : TAB, true);
       $('cargando').hidden = true; $('todo').hidden = false;
       pintaGraf();
+      quoAdelanta();
     } catch (e) { $('cargando').hidden = true; error(falla(e)); }
   }
   document.addEventListener('visibilitychange', function () { if (!document.hidden && EST && EST.ve && $('dlg').hidden) cargaTodo().catch(function () {}); });
