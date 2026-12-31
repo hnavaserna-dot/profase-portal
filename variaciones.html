@@ -1568,21 +1568,48 @@ function ponPorPartes(tb, filas, desde){
   const caja = tb.closest("main > *");
   const parte = {
     puestas: () => i,
-    para(){ if(id) cancelAnimationFrame(id); id = 0; if(tb.__parte === parte) tb.__parte = null; },
+    para(){ if(id) cancelAnimationFrame(id); if(resp) clearTimeout(resp); id = resp = 0; if(tb.__parte === parte) tb.__parte = null; },
     termina(){ parte.para(); if(i < filas.length) pon(filas.length); }
   };
-  let vista = 0;
+  /* (31-dic-2026, revisión nocturna; «Comprobar real» ya dice en Safari qué se trabó) En el iPhone y el iPad acomodar la tabla después de cada parte
+     tarda de 0.12 a 0.18 s y, un cuadro tras otro, la pantalla se quedaba 0.5 a 0.8 s sin contestar. Si la parte de antes tardó, se deja un respiro
+     (45 ms) para que entren los toques y los relojes; donde va rápido (la computadora), igual que siempre: una parte por cuadro. Y con la pantalla
+     escondida (data-escondida en su marco; ver recortaEscondida, abajo) no se pone nada: sigue al volver. */
+  let vista = 0, resp = 0, ult = 0;
   const sigue = () => {
     id = 0;
+    if(PAUSA_ESC && MARCO_V.hasAttribute("data-escondida")) return;
+    const t = performance.now(), tardo = ult && t - ult > 90; ult = 0;
+    if(tardo){ resp = setTimeout(()=>{ resp = 0; id = requestAnimationFrame(sigue); }, 45); return; }
     // mientras la pantalla espera sin verse (VAR_MUESTRA), no se pone nada; se sigue un cuadro después de que se ve (el
     // cuadro en que aparece ya acomoda toda la pantalla: no se le suma una parte)
     if(caja && caja.style.visibility === "hidden") vista = 0;
-    else if(vista++ >= 1) pon(Math.min(filas.length, i + PARTES.parte));
+    else if(vista++ >= 1){ pon(Math.min(filas.length, i + PARTES.parte)); ult = t; }
     if(i < filas.length) id = requestAnimationFrame(sigue); else if(tb.__parte === parte) tb.__parte = null;
   };
+  parte.sigue = () => { if(tb.__parte === parte && !id && !resp){ vista = 0; id = requestAnimationFrame(sigue); } };
   tb.__parte = parte;
   id = requestAnimationFrame(sigue);
 }
+/* (31-dic-2026, revisión nocturna; «Comprobar real»: regresar a Variaciones ya abierta en el iPhone y el iPad se trababa 0.5 a 0.7 s todas las noches; ahí
+   Safari vuelve a acomodar y a pintar toda la tabla aunque la pantalla se haya escondido guardando lo acomodado.) Solo con pantalla de dedo: al esconderse,
+   si la tabla está completa y se ve su principio, se quitan los renglones de abajo de los primeros 60 y, al volver, entran por partes, con el mismo
+   mecanismo de siempre (ponPorPartes): lo que la lee o la cambia primero la termina de poner. Los mismos renglones, en el mismo lugar. */
+let PAUSA_ESC = false;   // true donde se recorta: solo ahí espera a que se vuelva a ver
+const MARCO_V = (()=>{ try{ return window.frameElement || null; }catch(e){ return null; } })();
+(function recortaEscondida(){
+  if(!MARCO_V || !window.MutationObserver || !window.matchMedia || matchMedia("(hover:hover) and (pointer:fine)").matches) return;
+  const DEJA = 60; PAUSA_ESC = true;
+  new MutationObserver(()=>{
+    const tb = document.getElementById("tb"); if(!tb) return;
+    if(!MARCO_V.hasAttribute("data-escondida")){ if(tb.__parte && tb.__parte.sigue) tb.__parte.sigue(); return; }
+    const f = tb.__filas;
+    if(tb.__parte || !f || f.length <= DEJA + 40 || tb.rows.length !== f.length || tb.children.length !== f.length) return;
+    if((document.scrollingElement || document.documentElement).scrollTop > 40 || (tb.contains(document.activeElement))) return;
+    const q = document.createRange(); q.setStartBefore(tb.children[DEJA]); q.setEndAfter(tb.lastElementChild); q.deleteContents();
+    ponPorPartes(tb, f, DEJA);
+  }).observe(MARCO_V, {attributes:true, attributeFilter:["data-escondida"]});
+})();
 function pintarAbriendo(){ PARTES.ok = true; try{ pintar(); } finally { PARTES.ok = false; } }
 /* (29-dic-2026, revisión nocturna; «Comprobar real»: picar una pila se trababa 0.4 s en la laptop lenta, 0.7 en el iPhone y 0.8 en el celular) Lo
    mismo al picar una pila, un filtro, el año o al buscar, si se ve el principio de la tabla: primero los renglones que llenan la pantalla
