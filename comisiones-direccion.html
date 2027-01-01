@@ -287,10 +287,26 @@ button.vck:hover{border-color:var(--ok)}
 button.vck:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #t-com tr.visto td,#t-uti tr.visto td{background:var(--ok-soft)}
 .vq{display:none}
+/* Pagos con comisión (Héctor Daniel, 31-dic-2026): lo facturado y lo que se pagó, separados a la vista; el comentario de los
+   costos va debajo de la cantidad del costo. La clase «fp» solo la lleva la tabla cuando enseña los pagos. */
+#t-com.fp .cc{display:block;white-space:normal;font-size:12px;font-weight:400;line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+@media (min-width:701px){
+  #t-com.fp th.gr{text-align:center;font-size:12px;font-weight:700;letter-spacing:.06em;padding:7px 10px}
+  #t-com.fp th.gr.gf{background:var(--navy-soft);color:var(--ink);border-bottom:2px solid var(--band-dim)}
+  #t-com.fp th.gr.gp{background:var(--accent-soft);color:var(--accent-ink);border-bottom:2px solid var(--accent)}
+  #t-com.fp .f1{border-left:2px solid var(--band-dim)}
+  #t-com.fp .p1{border-left:4px solid var(--accent)}
+  #t-com.fp th.pg{background:var(--accent-soft);color:var(--accent-ink)}
+  #t-com.fp tr:not(.visto) td.pg{background:var(--navy-soft)}
+  #t-com.fp td.cos .cc{text-align:right;min-width:150px;max-width:260px;margin:4px 0 0 auto}
+}
 #com-vistos,#uti-vistos{font-size:12.5px;padding:3px 10px}
 @media (pointer:coarse){.vck{width:34px;height:34px;font-size:18px}}
 .vacio{padding:20px 14px;color:var(--muted)}
 .suma{display:flex;gap:10px;align-items:baseline;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--line);font-weight:700}
+.suma{flex-wrap:wrap;gap:6px 26px}
+.suma .par{display:inline-flex;gap:10px;align-items:baseline}
+.suma .par[hidden]{display:none}
 .suma .l{color:var(--muted);font-weight:600;font-size:12.5px;text-transform:uppercase;letter-spacing:.03em}
 /* El resultado del mes (utilidad) */
 .estadoR{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:0}
@@ -489,6 +505,14 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   table.resp td.w{grid-column:1/-1}
   table.resp td.ac{grid-column:1/-1}
   table.resp td.ac .acciones{justify-content:flex-start}
+  /* Pagos con comisión: la tarjeta en dos bloques, «Lo facturado» y «Lo que se pagó», cada uno con su título */
+  #t-com.fp tbody tr::before,#t-com.fp tbody tr::after{grid-column:1/-1;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:6px 10px;border-radius:7px;margin-top:8px}
+  #t-com.fp tbody tr::before{content:"Lo facturado";order:1;background:var(--navy-soft);color:var(--ink);border-left:4px solid var(--band-dim)}
+  #t-com.fp tbody tr::after{content:"Lo que se pagó";order:3;background:var(--accent-soft);color:var(--accent-ink);border-left:4px solid var(--accent)}
+  #t-com.fp td.fg{order:2}
+  #t-com.fp td.pg{order:4}
+  #t-com.fp td.f1,#t-com.fp td.p1{grid-column:1}
+  #t-com.fp td.cos.con{grid-column:1/-1}
   #t-com tr.visto,#t-uti tr.visto{background:var(--ok-soft)}
   #t-com tr.visto td,#t-uti tr.visto td{background:transparent}
   #t-com td.vto,#t-uti td.vto{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px;padding:0}
@@ -653,7 +677,7 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
       <div id="c-blk-lista">
         <div class="tabla"><table class="resp" id="t-com"><thead></thead><tbody></tbody></table></div>
         <div class="vacio" id="com-vacia" hidden>Nada en este mes.</div>
-        <div class="suma"><span class="l">Suma del mes</span><span class="num" id="com-suma">–</span></div>
+        <div class="suma"><span class="par" id="com-costo-p" hidden><span class="l">Costo del mes</span><span class="num" id="com-costo">–</span></span><span class="par"><span class="l" id="com-suma-l">Suma del mes</span><span class="num" id="com-suma">–</span></span></div>
       </div>
       <!-- la cuenta del mes -->
       <div id="c-blk-cuenta" hidden><div class="res" id="r-com"></div></div>
@@ -854,6 +878,13 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
   function fecha(s) { return PROFASE_FECHA.dia(s); }
   function fechaHora(s) { return PROFASE_FECHA.fechaHora(s); }
   function dinero(n) { n = Number(n || 0); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  // El costo de un pago: los costos de su factura en la misma proporción que se pagó (pago sin IVA ÷ subtotal). Si la factura
+  // se paga completa es el costo completo; así, utilidad del pago = sin IVA − costo, y la comisión sale de esa utilidad.
+  function costoPago(p) {
+    var sub = Number(p.sub || 0), siva = Number(p.monto_siva || 0);
+    return Math.round((sub ? siva * Number(p.costos || 0) / sub : siva * (1 - Number(p.coef || 0))) * 100) / 100;
+  }
+  function costoMes(L) { return Math.round((L || []).reduce(function (t, p) { return t + costoPago(p); }, 0) * 100) / 100; }
   function dineroH(n) { return '<span class="' + (Number(n) < 0 ? 'neg' : '') + '">' + esc(dinero(n)) + '</span>'; }
   function pct(n) { return (Number(n || 0) * 100).toLocaleString('es-MX', { maximumFractionDigits: 2 }) + ' %'; }
   function num(v) { var n = parseFloat(String(v == null ? '' : v).replace(/[$,%\s]/g, '')); return isFinite(n) ? n : null; }
@@ -1883,23 +1914,33 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     var tb = $('t-com');
     if (COM.tab === 'pagos') {
       $('h-com').textContent = 'Pagos con comisión';
-      $('com-ayuda').textContent = 'Los pagos que entraron en ' + mes.toLowerCase() + ' de las facturas incluidas, con su comisión. Salen solos de los pagos que se registran en Tesorería.'
+      $('com-ayuda').textContent = 'Los pagos que entraron en ' + mes.toLowerCase() + ' de las facturas incluidas, con su comisión. Salen solos de los pagos que se registran en Tesorería. De cada uno, primero lo facturado y luego lo que se pagó, con el costo que le toca a ese pago y su comentario; abajo, el costo y la comisión del mes.'
         + (V ? (V.puede ? ' Palomea en «Visto» cada pago que ya revisaron contra el estado de cuenta del banco: su renglón se pinta de verde para todos los que ven esta pestaña.'
                         : ' Los renglones en verde ya se revisaron contra el estado de cuenta del banco.') : '');
-      tb.tHead.innerHTML = '<tr>' + (V ? '<th class="vto">Visto</th>' : '') + '<th>Folio</th><th>Fecha del pago</th><th>Razón social</th><th class="monto">Subtotal</th><th class="monto">Costos</th><th class="monto">Utilidad</th><th class="monto">Monto</th><th class="monto">Sin IVA</th><th class="monto">Comisión</th><th>Comentarios</th></tr>';
+      // Dos bloques a la vista: lo facturado (subtotal, costos y utilidad de la factura) y lo que se pagó (monto, sin IVA, el costo
+      // que le toca a ese pago con su comentario, y la comisión). Abajo, el costo y la comisión del mes.
+      tb.classList.add('fp');
+      tb.tHead.innerHTML = '<tr>' + (V ? '<th class="vto" rowspan="2">Visto</th>' : '') + '<th rowspan="2">Folio</th><th rowspan="2">Fecha del pago</th><th rowspan="2">Razón social</th>'
+        + '<th class="gr gf f1" colspan="3" data-sin-orden>Lo facturado</th><th class="gr gp p1" colspan="4" data-sin-orden>Lo que se pagó</th></tr>'
+        + '<tr><th class="monto fg f1">Subtotal</th><th class="monto fg">Costos</th><th class="monto fg">Utilidad</th><th class="monto pg p1">Monto</th><th class="monto pg">Sin IVA</th><th class="monto pg">Costo</th><th class="monto pg">Comisión</th></tr>';
       tb.tBodies[0].innerHTML = (d.pagos || []).map(function (p) {
-        var xv = V && COM.vm[p.aplicacion_id];
+        var xv = V && COM.vm[p.aplicacion_id], cc = String(p.comentario || '').trim();
         return '<tr' + (xv ? ' class="visto" title="' + esc(vTxt(xv)) + '"' : '') + '>' + (V ? celdaV(p, V) : '') + '<td data-l="Folio"><strong>' + (esc(p.folio) || 'Sin folio') + '</strong></td><td data-l="Fecha del pago" style="white-space:nowrap">' + esc(fecha(p.fecha)) + '</td>'
-          + '<td class="w" data-l="Razón social"><span class="rs">' + esc(p.razon) + '</span></td><td class="monto" data-l="Subtotal">' + esc(dinero(p.sub)) + '</td>'
-          + '<td class="monto" data-l="Costos">' + esc(dinero(p.costos)) + '</td><td class="monto" data-l="Utilidad">' + dineroH(p.utilidad) + '</td>'
-          + '<td class="monto" data-l="Monto">' + esc(dinero(p.monto)) + (p.efectivo ? ' <span class="chip ojo">Efectivo</span>' : '') + '</td><td class="monto" data-l="Sin IVA">' + esc(dinero(p.monto_siva)) + '</td>'
-          + '<td class="monto" data-l="Comisión"><strong>' + dineroH(p.comision) + '</strong></td><td class="w" data-l="Comentarios"><span class="mut">' + esc(p.comentario) + '</span></td></tr>';
+          + '<td class="w" data-l="Razón social"><span class="rs">' + esc(p.razon) + '</span></td><td class="monto fg f1" data-l="Subtotal">' + esc(dinero(p.sub)) + '</td>'
+          + '<td class="monto fg" data-l="Costos">' + esc(dinero(p.costos)) + '</td>'
+          + '<td class="monto fg" data-l="Utilidad">' + dineroH(p.utilidad) + '</td>'
+          + '<td class="monto pg p1" data-l="Monto">' + esc(dinero(p.monto)) + (p.efectivo ? ' <span class="chip ojo">Efectivo</span>' : '') + '</td><td class="monto pg" data-l="Sin IVA">' + esc(dinero(p.monto_siva)) + '</td>'
+          + '<td class="monto pg cos' + (cc ? ' con' : '') + '" data-l="Costo" data-orden="' + esc(dinero(costoPago(p))) + '">' + esc(dinero(costoPago(p))) + (cc ? '<span class="cc">' + esc(cc) + '</span>' : '') + '</td>'
+          + '<td class="monto pg" data-l="Comisión"><strong>' + dineroH(p.comision) + '</strong></td></tr>';
       }).join('');
       $('com-sub').textContent = plural((d.pagos || []).length, 'pago', 'pagos') + ' en ' + mes.toLowerCase();
       $('com-suma').innerHTML = dineroH(r.comisiones);
+      $('com-suma-l').textContent = 'Comisión del mes';
+      $('com-costo').innerHTML = dineroH(costoMes(d.pagos)); $('com-costo-p').hidden = false;
       $('com-vacia').hidden = (d.pagos || []).length > 0;
       $('com-vacia').textContent = 'No entraron pagos de facturas incluidas en ' + mes.toLowerCase() + '.';
     } else {
+      tb.classList.remove('fp'); $('com-costo-p').hidden = true; $('com-suma-l').textContent = 'Suma del mes';
       var tipo = COM.tab === 'reembolso' ? 1 : 2, L = R.filter(function (x) { return x.tipo === tipo; });
       $('h-com').textContent = tipo === 1 ? 'Reembolsos' : 'Deducciones';
       $('com-ayuda').textContent = (tipo === 1 ? 'Lo que se le regresa a la comisión del mes (suma). Se captura con «+ Agregar reembolso».' : 'Lo que se le descuenta a la comisión del mes (resta): los anticipos de la comisión y los descuentos. Se captura con «− Agregar deducción»; un anticipo va en el mes de la comisión que se adelanta.') + (CAPTURA ? ' Pica un renglón para cambiarlo o borrarlo.' : '');
@@ -4041,9 +4082,9 @@ table.acu td.monto small.ent.na{color:var(--accent-ink)}
     if (COM.tab === 'pagos') {
       var L = d.pagos || [];
       excel(b, 'Pagos con comision ' + per + ' PROFASE', 'Pagos con comisión', [(T.t_comisiones || ''), 'Periodo: ' + per, L.length + ' pagos'],
-        ['Folio', 'Fecha pago', 'Razón social', 'Subtotal', 'Costos', 'Utilidad', 'Monto', 'Monto sin IVA', 'Comisión', 'Efectivo', 'Comentarios'],
-        L.map(function (p) { return [p.folio || '', fecha(p.fecha), p.razon || '', p.sub, p.costos, p.utilidad, p.monto, p.monto_siva, p.comision, p.efectivo ? 'Sí' : 'No', p.comentario || '']; }),
-        [4, 5, 6, 7, 8, 9], [12, 13, 40, 14, 14, 14, 14, 14, 14, 9, 30], [['Suma del periodo', '', '', '', '', '', '', '', (d.resumen || {}).comisiones, '', '']]);
+        ['Folio', 'Fecha pago', 'Razón social', 'Subtotal', 'Costos de la factura', 'Utilidad de la factura', 'Monto', 'Monto sin IVA', 'Costo del pago', 'Comisión', 'Efectivo', 'Comentarios del costo'],
+        L.map(function (p) { return [p.folio || '', fecha(p.fecha), p.razon || '', p.sub, p.costos, p.utilidad, p.monto, p.monto_siva, costoPago(p), p.comision, p.efectivo ? 'Sí' : 'No', p.comentario || '']; }),
+        [4, 5, 6, 7, 8, 9, 10], [12, 13, 40, 14, 18, 18, 14, 14, 14, 14, 9, 30], [['Suma del periodo', '', '', '', '', '', '', '', costoMes(L), (d.resumen || {}).comisiones, '', '']]);
     } else {
       var tipo = COM.tab === 'reembolso' ? 1 : 2, R = (d.reembolsos || []).filter(function (x) { return x.tipo === tipo; }), tit = tipo === 1 ? 'Reembolsos' : 'Deducciones';
       excel(b, tit + ' ' + per + ' PROFASE', tit, [(T.t_comisiones || ''), 'Periodo: ' + per, R.length + ' renglones'],
