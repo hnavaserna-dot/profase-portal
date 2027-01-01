@@ -78,7 +78,7 @@
     x.onload = function () { var j = lee(x); if (!j) return; marca(cerrado(j)); if (cerrado(j)) lleva(); };
     x.send(null);
   } catch (e) { /* si cierre.json no llega, la página sigue normal */ }
-})();</script><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Portal PROFASE · Calendario</title><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=edf9a444ee"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=e4e39160cc"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=9b9a4d187b"></script><script src="js/paginas.js?v=e513b826ce"></script></head><body>
+})();</script><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Portal PROFASE · Calendario</title><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><script src="js/supabase.js?v=bb37eb706b"></script><script src="js/portal.js?v=84736c816e"></script><script src="js/tabla-pegada.js?v=decef7391d"></script><script src="js/ordenar.js?v=4a84dcc60f"></script><script src="js/fecha-campo.js?v=d8c2466ad4"></script><script src="js/marca.js?v=e4e39160cc"></script><script src="js/buscador.js?v=bdda9a797c"></script><script src="js/filtros.js?v=58a392caf4"></script><script src="js/pilas.js?v=9b9a4d187b"></script><script src="js/paginas.js?v=e513b826ce"></script></head><body>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -1043,10 +1043,12 @@ button.kpi:focus-visible{outline-offset:-3px}
   }
   async function cargaOtros(){
     AG.otros=Date.now();
-    try{ var r=await P.sb.rpc('ren_lista',{p_cerrados:false}); AG.ren=!r.error&&Array.isArray(r.data)?r.data:[]; }catch(e){ AG.ren=[]; }
-    try{ AG.tareas=await leeTareas(); }catch(e){ AG.tareas=[]; }
-    // Recordatorios (107_recordatorios_agenda.sql, la pantalla de otro chat): los que me tocan, en su próximo aviso
-    try{ var rc=await P.sb.rpc('rcd_lista',{p_vista:'mios'}); AG.rcd=!rc.error&&Array.isArray(rc.data)?rc.data.filter(function(x){ return x.estado==='activo'&&x.proxima; }):[]; }catch(e){ AG.rcd=[]; }
+    // (1-ene-2027) las tres listas a la vez (antes, una tras otra); cada una, si falla, sale vacía como siempre
+    await Promise.all([
+      (async function(){ try{ var r=await P.sb.rpc('ren_lista',{p_cerrados:false}); AG.ren=!r.error&&Array.isArray(r.data)?r.data:[]; }catch(e){ AG.ren=[]; } })(),
+      (async function(){ try{ AG.tareas=await leeTareas(); }catch(e){ AG.tareas=[]; } })(),
+      // Recordatorios (107_recordatorios_agenda.sql, la pantalla de otro chat): los que me tocan, en su próximo aviso
+      (async function(){ try{ var rc=await P.sb.rpc('rcd_lista',{p_vista:'mios'}); AG.rcd=!rc.error&&Array.isArray(rc.data)?rc.data.filter(function(x){ return x.estado==='activo'&&x.proxima; }):[]; }catch(e){ AG.rcd=[]; } })()]);
     render();
   }
 
@@ -1994,9 +1996,14 @@ button.kpi:focus-visible{outline-offset:-3px}
     if(AG.pendiente){ q0=AG.pendiente; AG.pendiente=null; }
     abreDesde(q0);
     // al día: al volver a la pestaña (si pasó más de un minuto) y cada 2 minutos mientras se ve
-    function alDia(){ if(document.hidden) return; if(Date.now()-AG.hora>60000) cargaAgenda(true); if(Date.now()-AG.otros>600000) cargaOtros(); }
+    // (1-ene-2027) escondida detrás de otra opción no pregunta (PORTAL.aLaVista, la regla de todas); al volver a ella se pone al día
+    var dormida=false;
+    function seVe(){ return window.PORTAL&&PORTAL.aLaVista?PORTAL.aLaVista():!document.hidden; }
+    function alDia(){ if(!seVe()) return; dormida=false; if(Date.now()-AG.hora>60000) cargaAgenda(true); if(Date.now()-AG.otros>600000) cargaOtros(); }
+    function despierta(){ if(dormida) alDia(); }
     document.addEventListener('visibilitychange', alDia);
-    setInterval(function(){ if(!document.hidden&&Date.now()-AG.hora>110000) cargaAgenda(true); }, 30000);
+    setInterval(function(){ if(!seVe()) dormida=true; else if(Date.now()-AG.hora>110000) cargaAgenda(true); }, 30000);
+    window.addEventListener('profase-despierta', despierta); window.addEventListener('resize', despierta);   // al enseñarse, su marco cambia de tamaño
     window.addEventListener('focus', alDia);
   }
 

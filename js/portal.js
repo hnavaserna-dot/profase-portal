@@ -4150,6 +4150,20 @@
   }
   // la pantalla que se esconde guardando lo acomodado no cambia de tamaño al volver: quien la enseña la despierta (20-nov-2026)
   P.despierta = despierta;
+  /* Y las demás tampoco siempre cambian de tamaño (1-ene-2027, revisión nocturna): en Chrome, si la ventana sigue midiendo lo mismo, al volver a
+     una opción no llega «resize» y su pantalla se quedaba con lo de antes hasta su siguiente vuelta (20 s; un minuto en Accesos o en «Al día con Quo
+     Contabilita»). Aquí el navegador mismo dice que el marco volvió a verse, sin preguntar cada rato; si no alcanzó a quedarse atrás, no pide nada. */
+  (function () {
+    if (window.parent === window || !window.IntersectionObserver) return;
+    var seVio = null;
+    try {
+      new IntersectionObserver(function (es) {
+        var v = es[es.length - 1].isIntersecting;
+        if (v && seVio === false) despierta();
+        seVio = v;
+      }).observe(document.documentElement);
+    } catch (e) { /* navegador viejo: como antes */ }
+  })();
   function arranca() {
     if (reloj) return;
     reloj = setInterval(function () { if (aLaVista()) { dormida = false; vuelta(); } else dormida = true; }, CADA);
