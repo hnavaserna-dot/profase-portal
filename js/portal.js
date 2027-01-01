@@ -1807,12 +1807,54 @@
       + ':is(.pt-desliza,.pt-tabla).pt-izq.pt-der{-webkit-mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent)}';
     css += '.pt-tabla.pt-velado{-webkit-mask-image:none!important;mask-image:none!important}'
       + '.pt-velo{position:absolute;width:36px;pointer-events:none;z-index:5}@media print{.pt-velo{display:none}}';
+    /* La pastilla del iPhone plegable (Héctor Daniel Nava, 31-dic-2026, 21:16, con una captura de su iPhone Duo cerrado:
+       «la hora y lo de la red y Wi-Fi me están obstruyendo en el menú y en la pantalla inicial… Observa dónde está mi
+       foto de perfil»). En la app de la pantalla de inicio, el Duo no aparta una franja arriba para la hora (el área
+       segura de arriba mide 0): pone la campana, la hora y la red en una pastilla que flota sobre la esquina de arriba a
+       la derecha (en su captura, de 386 a 440 px de una pantalla de 461, y hasta 160 px de alto) y tapaba su foto, el
+       botón de claro/oscuro y el menú de la foto. Aquí se aparta esa esquina UNA sola vez, para todas las pantallas:
+       html.pf-isla y --pf-isla (el ancho apartado). El encabezado recorre sus íconos a la izquierda de la pastilla, y el
+       menú de la foto y los avisos de arriba se abren a su izquierda. Lo nuevo que se fije arriba a la derecha usa
+       var(--pf-isla,0px). herramientas/pruebas/pantallas/prueba_pastilla.py (profase-datos) lo comprueba. */
+    css += 'html.pf-isla{--pf-isla:84px}'
+      + 'html.pf-isla header.band .wrap{padding-right:max(var(--pf-isla),env(safe-area-inset-right,0px))!important}'
+      + 'html.pf-isla .pu-aviso{right:calc(var(--pf-isla) + 4px);max-width:min(380px,calc(100% - var(--pf-isla) - 18px))}'
+      + '@media (max-width:900px){html.pf-isla .pu-dd{right:calc(var(--pf-isla) + 2px);width:min(270px,calc(100vw - var(--pf-isla) - 14px))}}';
     function pon() {
       if (document.getElementById('pt-pantallas')) return;
       var st = document.createElement('style'); st.id = 'pt-pantallas'; st.textContent = css;
       (document.head || document.documentElement).appendChild(st);
     }
     pon();
+    // ¿Hay pastilla flotando arriba a la derecha? Solo en el plegable, en la app de la pantalla de inicio (en Safari la
+    // página no llega hasta arriba) y cuando el teléfono no aparta franja arriba. Se pregunta cada vez que cambia la
+    // pantalla, porque cambia al abrirlo, cerrarlo o girarlo.
+    P.isla = function () {
+      try {
+        if (!P.plegable()) return false;
+        var sola = navigator.standalone === true || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+        if (!sola) return false;
+        var d = document.createElement('div');
+        d.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px)';
+        document.documentElement.appendChild(d);
+        var arriba = parseFloat(getComputedStyle(d).paddingTop) || 0;
+        d.parentNode.removeChild(d);
+        return arriba < 12;
+      } catch (e) { return false; }
+    };
+    function isla() {
+      var h = document.documentElement, si = P.isla();
+      if (si !== h.classList.contains('pf-isla')) {
+        h.classList.toggle('pf-isla', si);
+        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+      }
+    }
+    isla();
+    var islaT = 0;
+    function islaLuego() { clearTimeout(islaT); islaT = setTimeout(isla, 200); }
+    window.addEventListener('resize', islaLuego);
+    window.addEventListener('orientationchange', islaLuego);
+    window.addEventListener('pageshow', islaLuego);
     var TIRAS = '[role="tablist"],nav.tabs,.tabs,.wtabs,.qsw,.subtabs,.seg,.wmv';
     // [role="group"]: tiras de botones como los meses de Comisiones de dirección, los filtros del chat y las secciones de
     // la campanita (revisión a fondo, 31-oct-2026: se cortaban en la orilla sin aviso y el mes escogido quedaba fuera).
