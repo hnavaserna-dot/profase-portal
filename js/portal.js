@@ -1842,12 +1842,113 @@
         return arriba < 12;
       } catch (e) { return false; }
     };
+    /* El guardián de la pastilla (Héctor Daniel Nava, 31-dic-2026, 22:06, con otra captura de su Duo: la ventanita del
+       chat se abría debajo de la pastilla y no podía picar sus botones; «todo mejor córrelo… a la misma altura que
+       pusiste la barra de arriba»; de dos opciones quedó la 1: lo que se abre encima respeta la línea y el contenido de
+       la página conserva todo el ancho). El portal fija encima de la pantalla más de cien cosas (ventanas, paneles,
+       menús, avisos, el chat): en vez de una regla para cada una, aquí se mira qué quedó fijo en la esquina apartada
+       y se recorre a la izquierda, hasta la misma línea del encabezado (si no cabe, además se angosta). Vale para lo
+       de hoy y lo nuevo, también dentro de una pestaña en marco. Solo corre con html.pf-isla. No toca el encabezado
+       (ya se acomoda solo), los fondos de pantalla completa (se recorre la ventana de adentro), las piezas del
+       recorrido guiado que se colocan sobre lo que iluminan, ni nada que lleve data-pf-isla="no". Cuando lo recorrido
+       ya no estaría en la esquina (se cerró o lo movieron), se suelta. prueba_pastilla.py lo comprueba. */
+    var ISLA_AN = 84, ISLA_AL = 164, ISLA_NO = 'header.band,.rc-luz,.rc-muro,.rc-flecha,.rc-sa,#pt-jalar,[data-pf-isla="no"]';
+    var islaMarc = [], islaRaf = 0, islaMo = null, islaVeces = 0, islaDesde = 0, islaT3 = 0;
+    function islaZona() {       // la esquina apartada, en las medidas de esta ventana (una pestaña en marco vive más abajo)
+      try {
+        var t = window.top, x1 = t.innerWidth, x0 = x1 - ISLA_AN, y0 = 0, y1 = ISLA_AL, w = window, r;
+        while (w !== t) {
+          if (!w.frameElement) return null;
+          r = w.frameElement.getBoundingClientRect(); x0 -= r.left; x1 -= r.left; y0 -= r.top; y1 -= r.top; w = w.parent;
+        }
+        if (x1 <= 0 || y1 <= 0 || x0 >= window.innerWidth || y0 >= window.innerHeight) return null;
+        return { x0: x0, y0: Math.max(0, y0), x1: Math.min(x1, window.innerWidth), y1: Math.min(y1, window.innerHeight) };
+      } catch (e) { return null; }
+    }
+    function islaToca(r, z) { return r.width > 0 && r.height > 0 && r.right > z.x0 + 0.5 && r.left < z.x1 && r.bottom > z.y0 + 0.5 && r.top < z.y1; }
+    function islaSuelta(e) {
+      var g = e.__pfIsla; if (!g) return;
+      if (g.tr) e.style.setProperty('translate', g.tr, g.trp); else e.style.removeProperty('translate');
+      if (g.mw) e.style.setProperty('max-width', g.mw, g.mwp); else e.style.removeProperty('max-width');
+      e.__pfIsla = null;
+    }
+    function islaPon(e, z) {
+      if (!e.__pfIsla) {
+        e.__pfIsla = { tr: e.style.getPropertyValue('translate'), trp: e.style.getPropertyPriority('translate'),
+          mw: e.style.getPropertyValue('max-width'), mwp: e.style.getPropertyPriority('max-width') };
+        if (islaMarc.indexOf(e) < 0) islaMarc.push(e);
+      }
+      var lim = z.x0 - 4, r = e.getBoundingClientRect(), d;
+      if (r.width > lim - 8) { e.style.setProperty('max-width', Math.max(220, Math.floor(lim - 8)) + 'px', 'important'); r = e.getBoundingClientRect(); }
+      d = Math.min(r.right - lim, Math.max(0, r.left));
+      if (d > 0.5) e.style.setProperty('translate', (-Math.ceil(d)) + 'px 0', 'important');
+    }
+    function islaPasa() {
+      islaRaf = 0;
+      var h = document.documentElement, z = h.classList.contains('pf-isla') ? islaZona() : null, i, e, x, y, j, pila, t;
+      var ahora = Date.now();
+      if (ahora - islaDesde > 1000) { islaDesde = ahora; islaVeces = 0; }
+      if (++islaVeces > 40) { clearTimeout(islaT3); islaT3 = setTimeout(islaPide, 1000); return; }   // nunca en bucle
+      try {
+        // lo ya recorrido se suelta y se vuelve a medir donde estaría: si sigue en la esquina, se recorre otra vez
+        var antes = islaMarc; islaMarc = [];
+        for (i = 0; i < antes.length; i++) {
+          e = antes[i]; islaSuelta(e);
+          if (z && e.isConnected && islaToca(e.getBoundingClientRect(), z)) islaPon(e, z);
+        }
+        if (z) {
+          var memo = new Map(), an = window.innerWidth, al = window.innerHeight;
+          var fija = function (n) {        // el recuadro fijo que lo contiene (o él mismo)
+            var c = [], q = n, v;
+            while (q && q.nodeType === 1 && q !== h && q !== document.body) {
+              if (memo.has(q)) { v = memo.get(q); break; }
+              c.push(q);
+              if (getComputedStyle(q).position === 'fixed') { v = q; break; }
+              q = q.parentElement;
+            }
+            v = v || null;
+            for (var k = 0; k < c.length; k++) memo.set(c[k], v);
+            return v;
+          };
+          var completa = function (n) { var r = n.getBoundingClientRect(); return r.width >= an - 2 && r.height >= al - 2; };
+          for (x = z.x0 + 6; x < z.x1; x += 13) for (y = z.y0 + 6; y < z.y1; y += 13) {
+            pila = document.elementsFromPoint(x, y);
+            for (j = 0; j < pila.length; j++) {
+              e = pila[j]; t = fija(e);
+              if (!t) continue;
+              if (completa(t)) {          // un fondo de pantalla completa: se recorre la ventana de adentro
+                if (e === t) continue;
+                var q = e; while (q.parentElement && q.parentElement !== t) q = q.parentElement;
+                while (completa(q) && q !== e) { var q2 = e; while (q2.parentElement && q2.parentElement !== q) q2 = q2.parentElement; q = q2; }
+                if (completa(q)) continue;
+                t = q;
+              }
+              if (t.__pfIsla || (t.matches && t.matches(ISLA_NO)) || (t.closest && t.closest('[data-pf-isla="no"]'))) continue;
+              if (islaToca(t.getBoundingClientRect(), z)) islaPon(t, z);
+            }
+          }
+        }
+      } catch (err) {}
+      if (islaMo) islaMo.takeRecords();     // lo que cambió el guardián no lo vuelve a despertar
+    }
+    function islaPide() { if (!islaRaf) islaRaf = (window.requestAnimationFrame || setTimeout)(islaPasa, 16); }
+    function islaVigila(si) {
+      if (si && !islaMo && window.MutationObserver) {
+        islaMo = new MutationObserver(islaPide);
+        islaMo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open'] });
+        try { if (window.top !== window) window.top.addEventListener('scroll', islaLuegoPasa, { passive: true }); } catch (e) {}
+      } else if (!si && islaMo) { islaMo.disconnect(); islaMo = null; }
+      islaPide();
+    }
+    var islaT2 = 0;
+    function islaLuegoPasa() { clearTimeout(islaT2); islaT2 = setTimeout(islaPide, 120); }
     function isla() {
       var h = document.documentElement, si = P.isla();
       if (si !== h.classList.contains('pf-isla')) {
         h.classList.toggle('pf-isla', si);
         try { window.dispatchEvent(new Event('resize')); } catch (e) {}
       }
+      islaVigila(si);
     }
     isla();
     var islaT = 0;
