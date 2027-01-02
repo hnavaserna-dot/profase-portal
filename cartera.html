@@ -1800,8 +1800,8 @@ async function arrancaYa(recarga){
     if(i<0) cierraOv(); else cargaUuids([abierto]).then(()=>pintaModal()); }
   if(recarga||aplHaceFalta()||S.sort==='apl'||S.vista!=='res'){ await aplCalienta(); render(); carPinta(true); }
   else {
-    APL_LUEGO=true; render(); carPinta(true);   // ya se ve; lo de abajo, por partes y sin trabar
-    try{ await dejaPintar(); if(!(await completa())) return await otraVez(); await aplCalienta(); }finally{ APL_LUEGO=false; }
+    APL_LUEGO=true; LISTA_PRIMERA=true; try{ render(); }finally{ LISTA_PRIMERA=false; } carPinta(true);   // ya se ve; lo de abajo, por partes y sin trabar
+    try{ await dejaPintar(); await completaLista(); if(!(await completa())) return await otraVez(); await aplCalienta(); }finally{ APL_LUEGO=false; }
     if(S.vista==='res'){ LISTA_SUCIA=true; if(document.getElementById('ov').hidden) await listaPartes(); else listaLuego(); }
   }
   precargaApl();
@@ -2168,16 +2168,20 @@ function render(o){
   if(MAS){ const n=ESTC.ok&&yoApruebo()?ESTC.marcas.filter(m=>m.estado==='por_aprobar').length:0;
     MAS.nb.hidden=!n; MAS.nb.textContent=n?F.int.format(n):''; MAS.b.title=n?plural(n,'cosa por aprobar en Excluidos','cosas por aprobar en Excluidos'):''; }
   if(FB) FB.pinta();
-  const v=document.getElementById('vista'); v.innerHTML='';
+  // (2-ene-2027) la tabla de empresas que ya está se queda en su lugar mientras se arma lo demás: si son las mismas empresas en el mismo orden, solo se le cambian las celdas que cambiaron
+  const v=document.getElementById('vista'), ve=document.getElementById('car-emp'), vieja=LISTA_PAREJA&&ve&&ve.parentNode===v&&ve.__cab?ve:null;
+  if(vieja) [...v.childNodes].forEach(n=>{ if(n!==vieja) n.remove(); }); else v.innerHTML='';
+  const pon=n=>{ if(vieja) v.insertBefore(n,vieja); else v.appendChild(n); };
   const cu=document.getElementById('car-cuenta');
   if(cu) cu.textContent=plural(new Set(rows.map(r=>r.cli)).size,'empresa','empresas')+' · '+plural(rows.length,'documento','documentos');
   // arriba solo tres cifras; lo demás (rubros, antigüedad e impuestos) con «Ver más del resumen» (5-nov-2026, pedido de Fernando)
   // «Por depurar»: las pilas de lo que hay que atender en las empresas (5-nov-2026); la línea de las canceladas en el SAT
   // pasó a ser su primera pila
   PEND=(o&&o.PEND)||pendLista(P3.sinEst);
-  const pl=el('section'); pl.id='car-pend'; v.appendChild(pl); pintaPend(pl);
-  v.appendChild((o&&o.RES)||resumenArriba(base,rows,P3.sinAge));
-  v.appendChild(tablaEmpresas(S.pend&&S.pend!=='pap'?rows.filter(r=>((PEND.emp.get(r.cli)||{})[S.pend]||0)>0):rows));
+  const pl=el('section'); pl.id='car-pend'; pon(pl); pintaPend(pl);
+  pon((o&&o.RES)||resumenArriba(base,rows,P3.sinAge));
+  const te=tablaEmpresas(S.pend&&S.pend!=='pap'?rows.filter(r=>((PEND.emp.get(r.cli)||{})[S.pend]||0)>0):rows);
+  if(!vieja) v.appendChild(te); else if(!empPareja(vieja,te)) vieja.replaceWith(te);
   if(!(o&&o.sinModal) && S.cliente!=null && !document.getElementById('ov').hidden) pintaModal();
   pintaAplAv(); aplPideSiHace();   // con muchas empresas, lo «Confirmado (CFDI)» se trae cuando algo de la pantalla ya lo usa (10-nov-2026)
 }
@@ -2344,6 +2348,34 @@ function barraAge(ag){
     z.title=AGE4[i].lab+' · '+F.mxn.format(x); b.appendChild(z); });
   return b;
 }
+/* 2-ene-2027 (revisión nocturna; «Comprobar real»: la Depuración se ve entre 1.8 y 2.1 s en la laptop, 2.3 a 2.9 en el iPad y 3.2 a 3.9 en el celular, y casi la mitad de
+   la traba de antes de verse era acomodar de una vez las ~195 empresas): al abrir, la primera vez, se ponen las primeras LISTA_1, que llenan cualquier pantalla de sobra, y las demás
+   en cuanto el navegador las enseñó, por tandas (completaLista). La cuenta, el total, el orden y los renglones son los mismos; si en medio se vuelve a pintar (una pila, un filtro),
+   la lista nueva ya va completa. */
+let LISTA_1=40, LISTA_PRIMERA=false, LISTA_RESTO=null;   // let: su prueba (cartera_primeras.py) lo baja
+async function completaLista(){
+  const x=LISTA_RESTO; LISTA_RESTO=null; if(!x) return;
+  for(let i=0;i<x.lst.length;i+=60){
+    if(!x.bd.isConnected) return;   // se volvió a pintar completa
+    const f=document.createDocumentFragment(); x.lst.slice(i,i+60).forEach(o=>f.appendChild(x.renglon(o))); x.bd.appendChild(f);
+    await listaRespira();
+  }
+}
+/* 2-ene-2027 (revisión nocturna; «Comprobar real»: el celular se trababa 0.7 s, ya con la lista a la vista, cada vez que llegaba algo de fondo): lo que llega después de
+   abrir (qué se revisó, los folios, las aplicaciones) volvía a quitar y acomodar las ~195 empresas para cambiar casi siempre solo «N por depurar». Con las mismas
+   empresas, el mismo orden y las mismas columnas, se cambian nada más las celdas que salen distintas de la tabla recién armada; si no, entra la nueva completa. Queda igual
+   que pintarla completa (extra/cartera_pareja.py). Lo que se pica lee lo de hoy al picarlo, así que una celda que no cambió sigue sirviendo. */
+let LISTA_PAREJA=true;   // let: su prueba compara contra pintarla completa
+function empPareja(vieja,nueva){
+  if(!nueva.__cab||vieja.__cab!==nueva.__cab) return false;
+  const a=vieja.querySelector('table.temp'), b=nueva.querySelector('table.temp'); if(!a||!b) return false;
+  const A=a.tBodies[0].rows, B=b.tBodies[0].rows, n=A.length; if(n!==B.length) return false;
+  for(let i=0;i<n;i++) if(A[i].dataset.cli!==B[i].dataset.cli) return false;
+  const celdas=(x,y)=>{ for(let j=x.cells.length-1;j>=0;j--) if(!x.cells[j].isEqualNode(y.cells[j])) x.replaceChild(y.cells[j],x.cells[j]); };
+  for(let i=0;i<n;i++) if(!A[i].isEqualNode(B[i])) celdas(A[i],B[i]);
+  const fa=a.tFoot.rows[0], fb=b.tFoot.rows[0]; if(!fa.isEqualNode(fb)) celdas(fa,fb);
+  return true;
+}
 function tablaEmpresas(rows){
   const c=el('div','card'); c.id='car-emp';
   const lst=porEmpresa(rows).sort(ordEmp);
@@ -2367,7 +2399,7 @@ function tablaEmpresas(rows){
   { const e=el('th','ab'); e.setAttribute('aria-label',conMenu?'Estatus y abrir':'Abrir'); tr.appendChild(e); }
   th.appendChild(tr); tb.appendChild(th);
   const bd=el('tbody');
-  lst.forEach(o=>{
+  const renglon=o=>{
     const r=el('tr','click'); r.dataset.cli=o.k;
     const c0=el('td'); const e=el('div','emp'); e.appendChild(el('b',null,o.nom));
     const sb=el('div','esub'); sb.appendChild(el('span','rfc',o.rfc));
@@ -2391,8 +2423,11 @@ function tablaEmpresas(rows){
       bt.onclick=ev=>{ ev.stopPropagation(); menuEmpresa(o.k); }; ab.appendChild(bt); }
     ab.appendChild(el('span','chev','›')); r.appendChild(ab);
     r.onclick=()=>abreCliente(o.k,{pend:S.pend&&S.pend!=='pap'?S.pend:null});
-    bd.appendChild(r);
-  });
+    return r;
+  };
+  const de1=LISTA_PRIMERA&&lst.length>LISTA_1*1.5?LISTA_1:lst.length;
+  lst.slice(0,de1).forEach(o=>bd.appendChild(renglon(o)));
+  LISTA_RESTO=de1<lst.length?{bd,lst:lst.slice(de1),renglon}:null;
   tb.appendChild(bd);
   const ft=el('tfoot'), fr=el('tr'), t=k=>lst.reduce((a,o)=>a+o[k],0);
   fr.appendChild(el('td',null,'Total · '+plural(lst.length,'empresa','empresas')));
@@ -2400,6 +2435,7 @@ function tablaEmpresas(rows){
   fr.appendChild(el('td','n xc',F.int.format(t('n')))); fr.appendChild(el('td','agc')); fr.appendChild(el('td','ab'));
   ft.appendChild(fr); tb.appendChild(ft);
   sc.appendChild(tb); c.appendChild(sc);
+  c.__cab=[lst.length,!!PV.cols,S.sort,S.dir,!!conMenu].join('|');   // empPareja: con otra cabecera entra la tabla nueva
   return c;
 }
 
