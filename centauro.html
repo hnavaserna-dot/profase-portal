@@ -1087,6 +1087,13 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     })();
   }
 
+  /* Hace algo cuando ya se vio lo que se acaba de pintar: así se acomoda en dos partes y no en una larga. En una pantalla escondida no hay cuadros: va por reloj. */
+  function trasVerse(fn) {
+    var ya = false, haz = function () { if (!ya) { ya = true; fn(); } };
+    if (window.requestAnimationFrame) requestAnimationFrame(function () { setTimeout(haz, 0); });
+    setTimeout(haz, 300);
+  }
+
   /* ---------- Excel (y su PDF al lado, con la marca PROFASE) ---------- */
   function excel(btn, titulo, head, filas, anchos, lineas) {
     return libroExcel(btn, titulo, [{ nombre: titulo, head: head, filas: filas, anchos: anchos }], lineas);
@@ -4114,7 +4121,13 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     }
     if (PV) PV.inicio();
     if (FV) FV.pinta();
-    pintaKpisV(); pintaV();
+    pintaKpisV();
+    /* 2-ene-2027 (revisión nocturna; «Comprobar real»: al abrir se trababa de 0.2 a 0.8 s): los trámites se ven ya y las tablas de más abajo (el saldo a favor
+       de ISR son más de 200 renglones) se ponen en cuanto el navegador enseñó esa primera parte. Si entró por una pila de ellas, todo de una vez. */
+    if (DV.k || !DV.tram.length) { pintaV(); return; }
+    pintaTram(); DV.falta = true;
+    var yo = DV.turno = (DV.turno || 0) + 1;
+    trasVerse(function () { if (DV.turno !== yo) return; pintaIsr(); pintaVMas(); DV.falta = false; });
   }
   uxBusca('dv-q', function (v) { DV.f.q = v; if (PV) PV.inicio(); porTurnos(DV, [pintaTram, pintaKpisV, pintaIsr, pintaVMas, function () { if (FV) FV.pinta(); }]); });
   uxMas('dv-mas', [uxComo('Cómo funciona Devoluciones', 'dv-como'),
@@ -5276,7 +5289,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     $('m-nota').textContent = (EST && EST.solo_semaforo ? 'Los clientes de tu equipo' : 'Cada cliente que ves') + ', mes por mes, con lo que ya trae Centauro (los XML de la bóveda, sus canceladas, la lista 69-B y la revisión fiscal). '
       + (EST && EST.solo_semaforo ? 'Pica un mes para ver qué trae, por qué y qué hacer. Si un cliente pasa a rojo, te llega un aviso.' : 'Pica un mes para ver qué trae, por qué y qué hacer, y a qué reporte ir.') + (M.al ? ' Al día al ' + fechaHora(M.al) + '.' : '');
   }
-  async function listaM() {
+  async function listaM(abre) {   // abre: al abrir en enero; si el año no trae nada en rojo ni en amarillo no pinta nada y regresa true (cargaSemaforo)
     var mi = (M.seq = (M.seq || 0) + 1);
     vacio($('m-lista'), 13, 'Cargando…');
     var r = await rpc('cen_decl_semaforo', { p: { anio: M.anio } }) || {};
@@ -5285,6 +5298,7 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     await Promise.all([segCargaM(), riesgosM()]);
     if (mi !== M.seq) return;
     M.filas = (r.filas || []).map(function (c) { c._r = mFila(c); return c; });
+    if (abre && !M.filas.some(function (c) { return c._r.col === 'rojo' || c._r.col === 'amar'; })) return true;
     M.al = r.al || null; M.cargado = true;
     M.anios = (r.anios || []).map(Number);
     var lst = M.anios.slice(); if (lst.indexOf(M.anio) < 0) { lst.push(M.anio); lst.sort(function (a, b) { return b - a; }); }
@@ -5299,9 +5313,16 @@ tr.pica{cursor:pointer}tr.pica:hover td{background:var(--surface-2)}tr.pica.sel 
     // 299: desde el aviso de que un cliente pasó a rojo (ese cliente en ese año) o el de varios (la pila «En rojo»)
     var ab = null; try { ab = JSON.parse(sessionStorage.getItem('cen-sem-abre') || 'null'); sessionStorage.removeItem('cen-sem-abre'); } catch (e) { ab = null; }
     if (ab && ab.anio) M.anio = +ab.anio;
-    if (M.anio === null) M.anio = mHoy().a || new Date().getFullYear();
+    var prim = M.anio === null, antes = 0;
+    if (prim) M.anio = mHoy().a || new Date().getFullYear();
     if (ab) { mLimpia(); M.k = ab.k === 'rojo' ? 'rojo' : ''; }
-    await listaM();
+    /* 2-ene-2027 (revisión nocturna): de enero a marzo, mientras el año nuevo no tenga nada en rojo ni en amarillo, abre en el anterior, como se veía en diciembre: si no, lo que
+       falta corregir del año pasado parecía haber desaparecido. El año se escoge arriba como siempre. Los dos se piden a la vez. */
+    if (prim && +fechaHoyMty().slice(5, 7) <= 3) {
+      antes = M.anio - 1;
+      if (window.PORTAL && PORTAL.adelanta) PORTAL.adelanta([['cen_decl_semaforo', { p: { anio: antes } }], ['cen_seg_lista', { p: { que: 'semaforo', anio: antes } }], ['cen_decl_sem_porque', { p: { que: 'riesgos', anio: antes } }]]);
+    }
+    if (await listaM(!!antes)) { M.anio = antes; await listaM(); }
     if (ab && ab.rfc && M.filas.some(function (c) { return c.rfc === ab.rfc; })) {
       M.f.cli = [ab.rfc]; if (PM) PM.inicio(); if (FM) FM.pinta(); pintaKpisM(); pintaM();
       if (ab.mes >= 1 && ab.mes <= 12) segM(ab.rfc, +ab.mes);   // 360: el aviso del seguimiento de ese mes, con su ventana
